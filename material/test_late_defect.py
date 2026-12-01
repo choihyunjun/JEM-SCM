@@ -264,7 +264,7 @@ class PriceReregistrationTests(LateDefectBase):
         origin, ok_move = self.accepted_receipt()
         self.defect(origin, self.store, 5)
         self.price.reset_mock()
-        result = self.reprice(ok_move, use_integrated_only=True)
+        result = self.reprice(ok_move)
         self.assertTrue(result['success'], result)
         detail = self.jobs(ok_move).last().payload['detail'][0]
         self.assertEqual((detail['rcvQt'], detail['rcvUm'], detail['rcvgAm']), (995, 100, 99500))
@@ -368,3 +368,25 @@ class DefectTabTests(LateDefectBase):
             'case_ids': [case.pk], f'quantity_{case.pk}': 10, 'request_key': str(uuid.uuid4())})
         self.assertRedirects(response, reverse('material:stock_return') + '?tab=ship')
         self.assertEqual(self.stock(self.bad), D(0))
+
+
+class IntegratedPriceOnlyTests(LateDefectBase):
+    """ERP 단가의 기준은 통합단가다. 거래처단가·품목단가는 찾지 않는다."""
+
+    def test_only_the_integrated_price_is_asked_and_the_latest_applied_one_wins(self):
+        from material.erp_api import fetch_erp_item_price
+        rows = {'resultData': [
+            {'useYn': '1', 'unitUm': 120, 'vatUm': 132, 'appDt': '20260101'},
+            {'useYn': '1', 'unitUm': 150, 'vatUm': 165, 'appDt': '20261101'},
+            {'useYn': '1', 'unitUm': 999, 'vatUm': 1099, 'appDt': '20991231'},   # 아직 적용 전인 단가
+            {'useYn': '0', 'unitUm': 777, 'vatUm': 855, 'appDt': '20261120'},    # 사용 안 함
+        ]}
+        with patch('material.erp_api.call_erp_api', return_value=(True, rows, None)) as call:
+            self.assertEqual(fetch_erp_item_price('RM-P1', 'V001'), (150.0, 165.0))
+        self.assertEqual([c.args[0] for c in call.call_args_list], ['/apiproxy/api20A00S01801'])
+
+    def test_no_integrated_price_means_not_registered(self):
+        from material.erp_api import fetch_erp_item_price
+        with patch('material.erp_api.call_erp_api', return_value=(True, {'resultData': []}, None)) as call:
+            self.assertEqual(fetch_erp_item_price('RM-P1', 'V001'), (0, 0))
+        self.assertEqual(call.call_count, 1)

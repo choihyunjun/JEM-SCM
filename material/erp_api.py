@@ -146,7 +146,7 @@ def _build_erp_remark(trx):
     return 'SCM 입고'
 
 
-def register_erp_incoming(trx, qty, warehouse_code, erp_order_no='', erp_order_seq='', use_integrated_only=False,
+def register_erp_incoming(trx, qty, warehouse_code, erp_order_no='', erp_order_seq='',
                           manual_unit_price=None, manual_vat_price=None):
     """
     ERP 입고정보 등록
@@ -155,7 +155,6 @@ def register_erp_incoming(trx, qty, warehouse_code, erp_order_no='', erp_order_s
     - warehouse_code: 입고창고 코드 (예: '2000')
     - erp_order_no: ERP 발주번호 (있으면 발주입고, 없으면 예외입고)
     - erp_order_seq: ERP 발주순번
-    - use_integrated_only: True면 거래처단가/품목단가를 건너뛰고 통합단가만 사용
     - manual_unit_price: 지정하면 ERP 단가 조회를 건너뛰고 이 값을 그대로 사용 (수동 단가 재반영용)
     - manual_vat_price: manual_unit_price와 함께 넘기는 부가세 포함 단가 (호출자가 ERP에서 미리 조회한 경우)
     Returns: (success: bool, erp_no: str or None, error: str or None)
@@ -197,7 +196,7 @@ def register_erp_incoming(trx, qty, warehouse_code, erp_order_no='', erp_order_s
     if manual_unit_price is not None:
         unit_price, vat_price = manual_unit_price, manual_vat_price
     else:
-        unit_price, vat_price = fetch_erp_item_price(trx.part.part_no, vendor.erp_code, use_integrated_only=use_integrated_only)
+        unit_price, vat_price = fetch_erp_item_price(trx.part.part_no, vendor.erp_code)
     if unit_price <= 0:
         error_msg = f'단가 미등록 ({trx.part.part_no}/{vendor.erp_code})'
         try:
@@ -1706,60 +1705,16 @@ def sync_erp_adjustments(date_from=None, date_to=None):
 
 # ── ERP 품목 단가 조회 API ─────────────────────────────────────────
 
-def fetch_erp_item_price(item_cd, tr_cd='', use_integrated_only=False):
+def fetch_erp_item_price(item_cd, tr_cd=''):
     """
-    ERP 구매단가 조회 (3단계 fallback)
-    1) 거래처단가정보 (api20A00S01501) - 거래처별 구매단가
-    2) 품목단가정보 (api20A00S01401) - 품목 구매단가
-    3) 통합단가정보 (api20A00S01801) - 통합단가
-    use_integrated_only=True 이면 1·2 단계를 건너뛰고 통합단가만 조회 (입고단가조정 동작과 동일)
+    ERP 구매단가 조회: 통합단가정보(api20A00S01801)만 쓴다. 단가의 기준은 통합단가다 (2026-12-01 사용자 확인).
+
+    예전에는 거래처단가 → 품목단가 → 통합단가 순으로 찾았지만, 운영 ERP에는 앞의 두 곳에 자료가 없어
+    (입고 이력이 있는 품목·거래처 58쌍 전부 0건) 늘 통합단가가 쓰였다. 앞 단계를 남겨 두면 누군가 ERP에
+    거래처단가를 넣는 순간 단가가 말없이 바뀌므로 걷어냈다.
     Returns: (unit_price, vat_price) or (0, 0)
     """
-    from datetime import datetime
-
-    # 1) 거래처단가정보 조회 (거래처코드 필수)
-    if tr_cd and not use_integrated_only:
-        body = {
-            'coCd': settings.ERP_COMPANY_CODE,
-            'trCd': tr_cd,
-            'itemCd': item_cd,
-            'useYn': '1',
-        }
-        success, data, error = call_erp_api('/apiproxy/api20A00S01501', body)
-        if success and data:
-            items = data.get('resultData', [])
-            for item in items:
-                purch_um = float(item.get('purchUm', 0) or 0)
-                purch_vat_um = float(item.get('purchvatUm', 0) or 0)
-                if purch_um > 0:
-                    logger.info(f'ERP 거래처단가 조회 성공: {item_cd}/{tr_cd} -> purchUm={purch_um}')
-                    return purch_um, purch_vat_um
-        logger.info(f'ERP 거래처단가 없음: {item_cd}/{tr_cd}')
-
-    # 2) 품목단가정보 조회
-    if not use_integrated_only:
-        body = {
-            'coCd': settings.ERP_COMPANY_CODE,
-            'itemCd': item_cd,
-            'useYn': '1',
-        }
-        success, data, error = call_erp_api('/apiproxy/api20A00S01401', body)
-        if success and data:
-            items = data.get('resultData', [])
-            for item in items:
-                purch_um = float(item.get('purchUm', 0) or 0)
-                purch_vat_um = float(item.get('purchvatUm', 0) or 0)
-                if purch_um > 0:
-                    logger.info(f'ERP 품목단가 조회 성공: {item_cd} -> purchUm={purch_um}')
-                    return purch_um, purch_vat_um
-                # purchUm이 0이면 standardUm(표준원가) 시도
-                std_um = float(item.get('standardUm', 0) or 0)
-                if std_um > 0:
-                    logger.info(f'ERP 표준원가 조회 성공: {item_cd} -> standardUm={std_um}')
-                    return std_um, round(std_um * 1.1)
-        logger.info(f'ERP 품목단가 없음: {item_cd}')
-
-    # 3) 통합단가정보 조회 (baseDt 제외 - 전체 조회)
+    # 통합단가정보 조회 (baseDt 제외 - 전체 조회)
     body = {
         'coCd': settings.ERP_COMPANY_CODE,
         'umTp': '0',  # 0=구매
@@ -1787,7 +1742,7 @@ def fetch_erp_item_price(item_cd, tr_cd='', use_integrated_only=False):
             logger.info(f'ERP 통합단가 조회 성공: {item_cd} -> unitUm={unit_um} (appDt={best.get("appDt")})')
             return unit_um, vat_um
 
-    logger.warning(f'ERP 단가 조회 실패 (모든 API): {item_cd}/{tr_cd}')
+    logger.warning(f'ERP 통합단가 없음: {item_cd}/{tr_cd}')
     return 0, 0
 
 

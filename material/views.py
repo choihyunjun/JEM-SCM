@@ -1436,7 +1436,6 @@ def reregister_erp_price(request, trx_id):
         body_data = _json.loads(request.body)
     except Exception:
         body_data = {}
-    use_integrated_only = body_data.get('use_integrated_only', False)
     confirmed = bool(body_data.get('confirmed'))
 
     manual_unit_price = None
@@ -1473,11 +1472,10 @@ def reregister_erp_price(request, trx_id):
         vat_price = None
         if manual_unit_price is None:
             # ERP 조회는 여러 번의 외부 호출이라 트랜잭션 밖에서 한 번만 하고, 그 값을 그대로 등록에 쓴다.
-            unit_price, vat_price = fetch_erp_item_price(trx.part.part_no, vendor.erp_code,
-                                                         use_integrated_only=use_integrated_only)
+            unit_price, vat_price = fetch_erp_item_price(trx.part.part_no, vendor.erp_code)
             if unit_price <= 0:
                 raise ValueError('단가 미등록: 기존 ERP 전표를 유지했습니다.')
-            price_mode = '통합단가' if use_integrated_only else '자동조회'
+            price_mode = '통합단가'
         else:
             unit_price = manual_unit_price
             price_mode = '직접입력'
@@ -1504,7 +1502,6 @@ def reregister_erp_price(request, trx_id):
             reg_ok, reg_no, reg_err = register_erp_incoming(
                 trx, quantity, warehouse_code,
                 erp_order_no=erp_order_no, erp_order_seq=erp_order_seq,
-                use_integrated_only=use_integrated_only,
                 manual_unit_price=unit_price, manual_vat_price=vat_price,
             )
             job = trx.erp_operations.filter(kind='REGISTER').order_by('-created_at').first()
