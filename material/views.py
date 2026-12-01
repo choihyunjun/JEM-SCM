@@ -1680,6 +1680,12 @@ def incoming_history(request):
     if end_date:
         qs = qs.filter(date__date__lte=end_date)
 
+    # ERP 미등록(느낌표) 건은 날짜와 상관없이 항상 맨 위에 둔다. 뒤쪽에 묻히면 놓친다 (2026-12-01 사용자 요청)
+    from django.db.models import Case, IntegerField, Value, When
+    qs = qs.annotate(erp_missing=Case(
+        When(Q(erp_incoming_no__isnull=True) | Q(erp_incoming_no=''), then=Value(1)),
+        default=Value(0), output_field=IntegerField())).order_by('-erp_missing', '-date', '-id')
+
     # 4) 페이징
     paginator = Paginator(qs, 20)
     page_number = request.GET.get('page')

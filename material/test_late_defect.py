@@ -390,3 +390,78 @@ class IntegratedPriceOnlyTests(LateDefectBase):
         with patch('material.erp_api.call_erp_api', return_value=(True, {'resultData': []}, None)) as call:
             self.assertEqual(fetch_erp_item_price('RM-P1', 'V001'), (0, 0))
         self.assertEqual(call.call_count, 1)
+
+
+class PricePreviewTests(PriceReregistrationTests):
+    """단가 재반영 미리 보기: 누르기 전에 현재 ERP 단가 → 통합단가 → 차액을 보여 주고, 아무것도 바꾸지 않는다."""
+
+    def preview(self, *ids):
+        import json
+        self.client.force_login(self.admin)
+        return self.client.post(reverse('material:receipt_price_preview'), json.dumps({'ids': list(ids)}),
+                                content_type='application/json').json()['rows']
+
+    def registered(self, price=100):
+        """단가 price로 ERP에 등록까지 끝난 합격 입고."""
+        origin, ok_move = self.accepted_receipt()
+        self.price.return_value = (price, price * 1.1)
+        self.assertTrue(self.reprice(ok_move)['success'])
+        MaterialTransaction.objects.filter(pk=ok_move.pk).update(erp_incoming_no='RV-1', erp_sync_status='SUCCESS')
+        return origin, ok_move
+
+    def test_changed_price_shows_the_difference_and_changes_nothing(self):
+        origin, ok_move = self.registered(100)
+        self.defect(origin, self.store, 5)                                  # ERP 수량은 995개
+        MaterialTransaction.objects.filter(pk=ok_move.pk).update(erp_incoming_no='RV-1', erp_sync_status='SUCCESS')
+        jobs_before = self.jobs(ok_move).count()
+        self.price.return_value = (120, 132)
+        row = self.preview(ok_move.pk)[0]
+        self.assertEqual((row['status'], row['quantity'], row['current'], row['new'], row['diff']),
+                         ('change', 995.0, 100.0, 120, 19900.0))
+        self.assertEqual(self.jobs(ok_move).count(), jobs_before)           # 조회만: 전송 요청이 생기지 않는다
+        self.assertEqual(MaterialTransaction.objects.get(pk=ok_move.pk).erp_incoming_no, 'RV-1')
+
+    def test_rows_that_need_no_change_or_cannot_change_say_why(self):
+        _, same = self.registered(100)
+        row = self.preview(same.pk)[0]
+        self.assertEqual((row['status'], row['note']), ('same', '변동 없음'))
+        self.price.return_value = (0, 0)
+        self.assertEqual(self.preview(same.pk)[0]['status'], 'no_price')
+        plain_move = MaterialTransaction.objects.create(
+            transaction_no='MV-PLAIN', transaction_type='TRANSFER', part=self.part, quantity=1,
+            warehouse_from=self.store, warehouse_to=self.line)
+        self.assertEqual(self.preview(plain_move.pk)[0]['status'], 'blocked')
+
+    def test_unregistered_receipt_is_a_new_registration_and_one_price_lookup_serves_many_rows(self):
+        origin, ok_move = self.accepted_receipt()                           # ERP 번호 없음
+        self.price.reset_mock()
+        self.price.return_value = (120, 132)
+        rows = self.preview(ok_move.pk, origin.pk)
+        self.assertEqual([r['status'] for r in rows], ['new', 'new'])       # 원본 입고를 골라도 합격 이동으로 본다
+        self.assertEqual(self.price.call_count, 1)                          # 같은 품번·거래처는 한 번만 조회
+
+    def test_screen_keeps_price_actions_out_of_sight_until_a_row_is_checked(self):
+        self.accepted_receipt()
+        self.client.force_login(self.admin)
+        html = self.client.get(reverse('material:incoming_history')).content.decode()
+        self.assertIn('id="selectionBar" class="d-none"', html)
+        self.assertIn('단가 재반영 미리 보기', html)
+        self.assertNotIn('통합단가만 적용', html)                             # 항상 통합단가라 스위치가 없다
+        self.assertNotIn('useIntegratedOnly', html)
+
+
+class UnregisteredFirstTests(LateDefectBase):
+    """입고 내역 조회: ERP 미등록(느낌표) 건은 오래된 것이라도 맨 위에 나온다."""
+
+    def test_unregistered_receipts_come_before_newer_registered_ones(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        now = timezone.now()
+        rows = [('OLD-MISSING', 30, None), ('NEW-OK', 0, 'RV-1'), ('MID-BLANK', 10, ''), ('MID-OK', 5, 'RV-2')]
+        for no, days_ago, erp_no in rows:
+            MaterialTransaction.objects.create(
+                transaction_no=no, transaction_type='IN_MANUAL', part=self.part, quantity=1, warehouse_to=self.store,
+                date=now - timedelta(days=days_ago), erp_incoming_no=erp_no)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('material:incoming_history')).context['page_obj']
+        self.assertEqual([t.transaction_no for t in page], ['MID-BLANK', 'OLD-MISSING', 'NEW-OK', 'MID-OK'])

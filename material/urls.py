@@ -1,7 +1,7 @@
 from django.urls import path
 from . import views
 from . import erp_recovery
-from . import label_reissue, late_defect, molding_report
+from . import label_reissue, late_defect, molding_report, receipt_price
 from . import market_price, resin_order, resin_yield
 from . import bom_jobs
 
@@ -31,6 +31,7 @@ urlpatterns = [
     path('inbound/history/', views.incoming_history, name='incoming_history'),
     path('inbound/defect/<int:trx_id>/', late_defect.late_defect, name='late_defect'),
     path('inbound/history/reregister/<int:trx_id>/', views.reregister_erp_price, name='reregister_erp_price'),
+    path('inbound/history/price-preview/', receipt_price.price_preview, name='receipt_price_preview'),
     path('inbound/history/cancel/<int:trx_id>/', views.cancel_manual_incoming, name='cancel_incoming_history'),
     path('inbound/history/edit/<int:trx_id>/', views.edit_manual_incoming, name='edit_incoming_history'),
 
