@@ -73,7 +73,8 @@
 
     <div class="d-flex gap-2 mt-3">
         <a class="btn btn-outline-secondary" href="{% url 'material:incoming_history' %}">입고 내역으로</a>
-        <a class="btn btn-outline-secondary" href="{% url 'material:stock_return' %}?q={{ origin.part.part_no|urlencode }}">불량 반품 처리로</a>
+        <a class="btn btn-outline-secondary" href="{% url 'material:stock_return' %}?tab=defect&dq={{ origin.part.part_no|urlencode }}">다른 입고 건 찾기</a>
+        <a class="btn btn-outline-secondary" href="{% url 'material:stock_return' %}?tab=ship&q={{ origin.part.part_no|urlencode }}">반출 처리로</a>
     </div>
 </div>
 {% endblock %}

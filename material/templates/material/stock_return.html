@@ -3,11 +3,40 @@
 {% block material_content %}
 <div class="container-fluid">
     <h4 class="mb-3">불량 자재 반출 처리</h4>
+    <ul class="nav nav-tabs mb-3">
+        <li class="nav-item"><a class="nav-link{% if tab == 'defect' %} active{% endif %}" href="{% url 'material:stock_return' %}?tab=defect">불량 등록</a></li>
+        <li class="nav-item"><a class="nav-link{% if tab == 'ship' %} active{% endif %}" href="{% url 'material:stock_return' %}?tab=ship">반출 처리{% if return_cases %} <span class="badge bg-secondary">{{ return_cases|length }}</span>{% endif %}</a></li>
+    </ul>
+    {% if tab == 'defect' %}
+    <p class="text-muted">합격 입고가 끝난 뒤 발견한 불량을 등록합니다. 품번이나 LOT로 입고 건을 찾아 [불량 등록]을 누르세요. 등록하면 부적합창고로 격리되고 [반출 처리] 탭의 반출 대기에 올라갑니다.</p>
+    <form method="get" class="d-flex gap-2 mb-3">
+        <input type="hidden" name="tab" value="defect">
+        <input class="form-control" name="dq" value="{{ defect_q }}" placeholder="품번 · 품명 · 공급처 · 납품서 번호 · LOT (예: 2026-11-20)" aria-label="입고 건 검색" autofocus>
+        <button class="btn btn-outline-primary text-nowrap">검색</button>
+        <a href="{% url 'material:stock_return' %}?tab=defect" class="btn btn-outline-secondary text-nowrap">초기화</a>
+    </form>
+    <div class="card mb-4"><div class="card-header fw-bold">입고 건</div><div class="card-body">
+        <div class="table-responsive"><table class="table align-middle">
+            <thead><tr><th>입고일</th><th>품번 / 공급처</th><th>납품서 / LOT / 제조 LOT</th><th class="erp-number">입고</th><th class="erp-number">남은 양품</th><th>이 LOT이 있는 창고</th><th></th></tr></thead>
+            <tbody>{% for r in receipts %}<tr>
+                <td>{{ r.date|date:"Y-m-d" }}</td>
+                <td><strong>{{ r.part.part_no }}</strong><div class="small">{{ r.part.part_name }}<br>{{ r.vendor.name|default:"-" }}</div></td>
+                <td>{{ r.ref_delivery_order|default:"수기 입고" }}<div class="small">{{ r.lot_no|date:"Y-m-d"|default:"-" }} / {{ r.production_lot|default:"-" }}<br>{{ r.transaction_no }}</div></td>
+                <td class="erp-number">{{ r.quantity|floatformat:"-4" }}</td>
+                <td class="erp-number">{% if r.accepted is None %}-{% else %}{{ r.accepted|floatformat:"-4" }}{% endif %}</td>
+                <td class="small">{% for stock in r.stocks %}<div>({{ stock.warehouse.code }}) {{ stock.warehouse.name }} · {{ stock.quantity|floatformat:"-4" }}개</div>{% empty %}-{% endfor %}</td>
+                <td class="text-end">{% if r.blocked %}<span class="small text-muted">{{ r.blocked }}</span>{% else %}<a class="btn btn-sm btn-danger text-nowrap" href="{% url 'material:late_defect' r.pk %}">불량 등록</a>{% endif %}</td>
+            </tr>{% empty %}<tr><td colspan="7" class="text-center text-muted py-4">{% if defect_q %}조건에 맞는 입고 건이 없습니다. ERP에서 직접 들어온 입고는 ERP에서 처리해 주세요.{% else %}불량이 발견된 품번이나 LOT를 검색해 주세요.{% endif %}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% if receipts %}<div class="small text-muted">최근 입고부터 30건까지 보여 줍니다. 찾는 건이 없으면 LOT나 납품서 번호로 좁혀 주세요.</div>{% endif %}
+    </div></div>
+    {% else %}
     <p class="text-muted">검사 불량 건의 LOT와 수량을 확인하고 선택해 반출하세요. 불량 사유는 검사 결과에서 가져옵니다.</p>
     <form method="get" class="d-flex gap-2 mb-3">
+        <input type="hidden" name="tab" value="ship">
         <input class="form-control" name="q" value="{{ q }}" placeholder="품번 · 품명 · 공급처 · 납품서 번호" aria-label="반출 검색">
         <button class="btn btn-outline-primary text-nowrap">검색</button>
-        <a href="{% url 'material:stock_return' %}" class="btn btn-outline-secondary text-nowrap">초기화</a>
+        <a href="{% url 'material:stock_return' %}?tab=ship" class="btn btn-outline-secondary text-nowrap">초기화</a>
     </form>
     <div class="card mb-4"><div class="card-header fw-bold">반출 대기</div><div class="card-body">
         <form method="post" onsubmit="return confirm('선택한 항목을 입력 수량만큼 반출하시겠습니까? 부적합 재고에서 차감됩니다.')">
@@ -29,7 +58,7 @@
     <div class="alert alert-warning">
         <strong>검사·반출 이력 연결 확인이 필요한 재고</strong>
         <p class="small mb-2">아래 수량은 반출 대기 건과 연결되지 않은 부적합 재고입니다. 담당자가 원본 검사와 과거 반출 여부를 확인해야 합니다.
-        앞으로 입고 후 발견한 불량은 재고이동이 아니라 <a href="{% url 'material:incoming_history' %}">입고 내역 조회</a>의 <strong>[불량 등록]</strong>으로 처리하면 반출 대기 건이 함께 만들어집니다.</p>
+        앞으로 입고 후 발견한 불량은 재고이동이 아니라 <a href="{% url 'material:stock_return' %}?tab=defect">[불량 등록] 탭</a>에서 처리하면 반출 대기 건이 함께 만들어집니다.</p>
         {% for stock in unlinked_stocks %}<div class="small">{{ stock.part.part_no }} · LOT {{ stock.lot_no|date:"Y-m-d"|default:"-" }} / {{ stock.production_lot|default:"-" }} · {{ stock.unlinked_quantity|floatformat:"-4" }}개</div>{% endfor %}
     </div>
     {% endif %}
@@ -44,14 +73,16 @@
             </tr>{% empty %}<tr><td colspan="7" class="text-center text-muted">반출 이력이 없습니다.</td></tr>{% endfor %}</tbody>
         </table></div>
         <div class="d-flex gap-3 justify-content-center">
-            {% if history_page.has_previous %}<a href="?q={{ q|urlencode }}&page={{ history_page.previous_page_number }}">이전</a>{% endif %}
+            {% if history_page.has_previous %}<a href="?tab=ship&q={{ q|urlencode }}&page={{ history_page.previous_page_number }}">이전</a>{% endif %}
             <span>{{ history_page.number }} / {{ history_page.paginator.num_pages }}</span>
-            {% if history_page.has_next %}<a href="?q={{ q|urlencode }}&page={{ history_page.next_page_number }}">다음</a>{% endif %}
+            {% if history_page.has_next %}<a href="?tab=ship&q={{ q|urlencode }}&page={{ history_page.next_page_number }}">다음</a>{% endif %}
         </div>
     </div></div>
+    {% endif %}
 </div>
 <script>
-document.getElementById('selectAll').addEventListener('change', function () {
+var selectAll = document.getElementById('selectAll');
+if (selectAll) selectAll.addEventListener('change', function () {
     document.querySelectorAll('input[name="case_ids"]').forEach(input => { input.checked = this.checked; });
 });
 </script>

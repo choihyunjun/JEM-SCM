@@ -215,7 +215,7 @@ class ReturnProcessTests(TestCase):
     def test_screens_and_reprint_render_with_new_labels(self):
         self.case()
         self.client.force_login(self.staff)
-        response = self.client.get(reverse('material:stock_return'))
+        response = self.client.get(reverse('material:stock_return'), {'tab': 'ship'})   # 반출 처리 탭
         self.assertContains(response, '반출 대기')
         self.assertContains(response, 'IN-A')
         self.assertContains(self.client.get(reverse('qms:import_inspection_detail', args=[self.inspection.pk])), '판정 되돌리기')
@@ -271,7 +271,7 @@ class ReturnProcessTests(TestCase):
         self.client.force_login(self.staff)
         MaterialStock.objects.create(warehouse=self.bad, part=self.part, quantity=7,
                                      production_lot='LEGACY-UNLINKED')
-        response = self.client.get(reverse('material:stock_return'))
+        response = self.client.get(reverse('material:stock_return'), {'tab': 'ship'})   # 반출 처리 탭
         self.assertContains(response, 'LEGACY-UNLINKED')
         self.assertContains(response, '7개')
 

@@ -11,7 +11,7 @@ import uuid
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -77,6 +77,40 @@ def receipt_state(origin):
         .exclude(warehouse__code__in=SCM_ONLY_WAREHOUSE_CODES).order_by('warehouse__code'))
     return {'inspection': inspection, 'case': case, 'accepted': accepted, 'erp_trx': erp_trx,
             'target_wh': target_wh, 'stocks': stocks}
+
+
+def find_receipts(query, limit=30):
+    """[불량 반품 처리 › 불량 등록] 탭: 품번·품명·납품서·공급처·LOT(날짜)로 불량 등록을 할 입고 건을 찾는다.
+
+    불량은 입고 건이 아니라 품번·LOT에서 알게 되므로 여기서 거꾸로 찾아 들어간다. 최근 입고부터 limit건.
+    각 건에 남은 양품 수량과 그 LOT이 지금 있는 창고를 붙이고, 등록할 수 없는 건은 그 사유를 붙인다.
+    """
+    query = (query or '').strip()
+    if not query:
+        return []
+    match = (Q(part__part_no__icontains=query) | Q(part__part_name__icontains=query) |
+             Q(ref_delivery_order__icontains=query) | Q(vendor__name__icontains=query) |
+             Q(production_lot__icontains=query))
+    try:
+        match |= Q(lot_no=timezone.datetime.strptime(query.replace('.', '-').replace('/', '-'), '%Y-%m-%d').date())
+    except ValueError:
+        pass
+    receipts = list(MaterialTransaction.objects.filter(match, transaction_type__in=RECEIPT_TYPES)
+                    .select_related('part', 'vendor', 'warehouse_to').order_by('-date', '-pk')[:limit])
+    for receipt in receipts:
+        try:
+            state = receipt_state(receipt)
+        except LateDefectError as exc:
+            receipt.blocked, receipt.accepted, receipt.stocks = str(exc), None, []
+            continue
+        receipt.accepted, receipt.stocks = state['accepted'], state['stocks']
+        receipt.returned = state['case'].quantity if state['case'] else 0
+        receipt.blocked = None
+        if receipt.accepted <= 0:
+            receipt.blocked = '남은 양품 수량이 없습니다.'
+        elif not receipt.stocks:
+            receipt.blocked = '이 LOT 재고가 남아 있지 않습니다 (이미 사용됨).'
+    return receipts
 
 
 def register_late_defect(origin_id, stock_id, quantity, reason, user, request_key):

@@ -3403,9 +3403,16 @@ def stock_return(request):
             messages.success(request, f'{len(case_ids)}건 반출 처리 완료. 아래 반출 이력에서 반출증을 인쇄할 수 있습니다.')
         except (ValueError, TypeError) as exc:
             messages.error(request, str(exc))
-        return redirect('material:stock_return')
+        from django.urls import reverse
+        return redirect(reverse('material:stock_return') + '?tab=ship')
 
     q = request.GET.get('q', '').strip()
+    # 탭: 불량 등록(합격 후 발견한 불량의 입고 건 찾기, 처음 열리는 탭) / 반출 처리(기존 화면).
+    # 반출 검색(q)이나 반출 이력 쪽수(page)로 들어온 예전 주소는 반출 처리 탭으로 연다
+    asked = request.GET.get('tab')
+    tab = asked if asked in ('defect', 'ship') else ('ship' if q or request.GET.get('page') else 'defect')
+    defect_q = request.GET.get('dq', '').strip()
+    from .late_defect import find_receipts
     cases = ReturnLog.objects.select_related('part__vendor', 'source_incoming', 'delivery_order').prefetch_related('shipments__movement').order_by('created_at', 'pk')
     history = MaterialTransaction.objects.filter(transaction_type='OUT_RETURN').select_related('part__vendor', 'return_shipment').order_by('-date', '-pk')
     if q:
@@ -3434,6 +3441,7 @@ def stock_return(request):
         'return_cases': pending_cases, 'unlinked_stocks': unlinked_stocks,
         'history_page': Paginator(history, 30).get_page(request.GET.get('page')),
         'request_key': str(uuid.uuid4()), 'q': q,
+        'tab': tab, 'defect_q': defect_q, 'receipts': find_receipts(defect_q) if tab == 'defect' else [],
     })
 
 

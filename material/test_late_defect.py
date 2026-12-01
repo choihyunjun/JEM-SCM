@@ -319,3 +319,52 @@ class PriceReregistrationTests(LateDefectBase):
         self.assertEqual(pending.status, 'FAILED')              # 취소로 바뀐 채 남지 않는다
         ok_move.refresh_from_db()
         self.assertEqual(ok_move.erp_incoming_no, 'RV-OLD')
+
+
+class DefectTabTests(LateDefectBase):
+    """[불량 반품 처리] 화면의 [불량 등록] 탭: 품번·LOT로 입고 건을 찾아 불량 등록으로 들어간다."""
+
+    def page(self, **params):
+        return self.client.get(reverse('material:stock_return'), params).content.decode()
+
+    def test_search_lists_the_receipt_with_what_is_left_and_where(self):
+        delivery, origin = self.receive(1000)
+        self.judge(origin, good=990, bad=10)
+        self.move(self.store, self.line, 300)
+        html = self.page(tab='defect', dq=self.part.part_no)
+        self.assertIn(reverse('material:late_defect', args=[origin.pk]), html)
+        self.assertIn(delivery.order_no, html)
+        self.assertIn('(4200) Material · 690개', html)
+        self.assertIn('(4300) Line · 300개', html)
+        self.assertNotIn('선택 항목 반출 확정', html)                    # 반출 처리 탭의 내용은 나오지 않는다
+        by_lot = self.page(tab='defect', dq=f'{self.today:%Y-%m-%d}')
+        self.assertIn(reverse('material:late_defect', args=[origin.pk]), by_lot)
+
+    def test_receipts_that_cannot_be_registered_say_why(self):
+        _, origin = self.receive(1000)                                    # 아직 판정 전
+        html = self.page(tab='defect', dq=self.part.part_no)
+        self.assertIn('아직 검사 판정 전입니다', html)
+        self.assertNotIn(reverse('material:late_defect', args=[origin.pk]), html)
+        self.judge(origin, good=1000)
+        MaterialStock.objects.filter(part=self.part, warehouse=self.store).update(quantity=0)   # 다 써 버린 LOT
+        self.assertIn('이 LOT 재고가 남아 있지 않습니다', self.page(tab='defect', dq=self.part.part_no))
+
+    def test_defect_tab_opens_first_and_the_ship_tab_keeps_its_content(self):
+        _, origin = self.receive(1000)
+        self.judge(origin, good=990, bad=10)
+        first = self.page()                                               # 메뉴로 들어오면 불량 등록 탭
+        self.assertIn('불량이 발견된 품번이나 LOT를 검색해 주세요', first)
+        self.assertNotIn('선택 항목 반출 확정', first)
+        self.assertLess(first.index('?tab=defect'), first.index('?tab=ship'))   # 탭 순서도 불량 등록이 먼저
+        for ship in (self.page(tab='ship'), self.page(q=self.part.part_no), self.page(page=1)):   # 예전 주소 포함
+            self.assertIn('선택 항목 반출 확정', ship)
+            self.assertIn('반출 이력', ship)
+
+    def test_shipping_returns_to_the_ship_tab(self):
+        _, origin = self.receive(1000)
+        self.judge(origin, good=990, bad=10)
+        case = ReturnLog.objects.get(source_incoming=origin)
+        response = self.client.post(reverse('material:stock_return'), {
+            'case_ids': [case.pk], f'quantity_{case.pk}': 10, 'request_key': str(uuid.uuid4())})
+        self.assertRedirects(response, reverse('material:stock_return') + '?tab=ship')
+        self.assertEqual(self.stock(self.bad), D(0))
