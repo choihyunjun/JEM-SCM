@@ -113,6 +113,17 @@ def check_closing_date(target_date):
 # 1. 대시보드 및 재고 조회
 # =============================================================================
 
+def _day_bounds(day):
+    """그 날짜(현재 시간대)의 시작과 끝 시각. `date__date=day` 대신 `date__gte=시작, date__lt=끝`으로 쓴다.
+
+    date__date는 기록마다 시각을 날짜로 바꾼 뒤 비교해서 날짜 색인을 못 쓴다. 수불 360만 건에서
+    현황판 한 번에 변환이 70만 번 일어나 4초가 걸렸다 (2026-12-02 운영 측정). 범위 비교는 결과가 같고 색인을 쓴다.
+    """
+    from datetime import datetime, time as _time, timedelta
+    start = timezone.make_aware(datetime.combine(day, _time.min))
+    return start, start + timedelta(days=1)
+
+
 @wms_permission_required(
     # 신 권한 — 21개 중 하나라도 있으면 대시보드 접근 허용
     'can_wms_stock_list', 'can_wms_stock_transfer', 'can_wms_transfer_history',
@@ -133,6 +144,8 @@ def dashboard(request):
 
     today = timezone.now().date()
     this_month_start = today.replace(day=1)
+    day_start, day_end = _day_bounds(today)                       # 오늘 하루
+    month_start_at = _day_bounds(this_month_start)[0]             # 이번 달 1일 0시
 
     # ========== 1. 재고 현황 통계 ==========
     # 총 재고 품목 수 (재고가 있는 품목) - 재고 미표시 창고 제외
@@ -147,7 +160,7 @@ def dashboard(request):
     # ========== 2. 입출고 통계 ==========
     # 금일 입고
     today_in = MaterialTransaction.objects.filter(
-        date__date=today,
+        date__gte=day_start, date__lt=day_end,
         transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
     ).aggregate(
         count=Count('id'),
@@ -156,7 +169,7 @@ def dashboard(request):
 
     # 금일 출고
     today_out = MaterialTransaction.objects.filter(
-        date__date=today,
+        date__gte=day_start, date__lt=day_end,
         transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
     ).aggregate(
         count=Count('id'),
@@ -165,7 +178,7 @@ def dashboard(request):
 
     # 이번달 입고
     month_in = MaterialTransaction.objects.filter(
-        date__date__gte=this_month_start,
+        date__gte=month_start_at,
         transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
     ).aggregate(
         count=Count('id'),
@@ -174,7 +187,7 @@ def dashboard(request):
 
     # 이번달 출고
     month_out = MaterialTransaction.objects.filter(
-        date__date__gte=this_month_start,
+        date__gte=month_start_at,
         transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
     ).aggregate(
         count=Count('id'),
@@ -203,14 +216,14 @@ def dashboard(request):
     recent_inbound = MaterialTransaction.objects.select_related(
         'part', 'warehouse_from', 'warehouse_to', 'vendor', 'actor'
     ).filter(
-        date__date=today,
+        date__gte=day_start, date__lt=day_end,
         transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
     ).order_by('-date')[:50]
 
     recent_outbound = list(MaterialTransaction.objects.select_related(
         'part', 'part__vendor', 'warehouse_from', 'warehouse_to', 'vendor', 'actor'
     ).filter(
-        date__date=today,
+        date__gte=day_start, date__lt=day_end,
         transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
     ).order_by('-date')[:50])
 
@@ -256,7 +269,7 @@ def dashboard(request):
     # ========== 10. 재고 부족 경고 (재고 0인 품목 중 최근 출고 이력 있는 것) ==========
     # 최근 7일 내 출고된 품목 ID (1 쿼리)
     recent_out_part_ids = list(MaterialTransaction.objects.filter(
-        date__date__gte=today - timedelta(days=7),
+        date__gte=_day_bounds(today - timedelta(days=7))[0],
         transaction_type__in=['OUT_PROD', 'OUT_RETURN']
     ).values_list('part_id', flat=True).distinct())
 
@@ -332,22 +345,24 @@ def dashboard_api(request):
 
     today = timezone.now().date()
     this_month_start = today.replace(day=1)
+    day_start, day_end = _day_bounds(today)                       # 오늘 하루
+    month_start_at = _day_bounds(this_month_start)[0]             # 이번 달 1일 0시
 
     # KPI - 재고 미표시 창고 제외
     total_parts = MaterialStock.objects.filter(quantity__gt=0).exclude(warehouse__is_hidden_stock=True).values('part').distinct().count()
     total_qty = MaterialStock.objects.filter(quantity__gt=0).exclude(warehouse__is_hidden_stock=True).aggregate(total=Sum('quantity'))['total'] or 0
 
     today_in = MaterialTransaction.objects.filter(
-        date__date=today, transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
+        date__gte=day_start, date__lt=day_end, transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
     ).aggregate(count=Count('id'), qty=Sum('quantity'))
     today_out = MaterialTransaction.objects.filter(
-        date__date=today, transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
+        date__gte=day_start, date__lt=day_end, transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
     ).aggregate(count=Count('id'), qty=Sum('quantity'))
     month_in = MaterialTransaction.objects.filter(
-        date__date__gte=this_month_start, transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
+        date__gte=month_start_at, transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
     ).aggregate(count=Count('id'), qty=Sum('quantity'))
     month_out = MaterialTransaction.objects.filter(
-        date__date__gte=this_month_start, transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
+        date__gte=month_start_at, transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
     ).aggregate(count=Count('id'), qty=Sum('quantity'))
 
     fifo_warning_date = today - timedelta(days=30)
@@ -357,7 +372,7 @@ def dashboard_api(request):
 
     # 입고 이력 (금일 최근 50건)
     inbound = list(MaterialTransaction.objects.filter(
-        date__date=today,
+        date__gte=day_start, date__lt=day_end,
         transaction_type__in=['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
     ).order_by('-date').values(
         'date', 'transaction_type', 'part__part_no', 'quantity',
@@ -365,7 +380,7 @@ def dashboard_api(request):
     )[:50])
     # 출고 이력 (금일 최근 50건)
     outbound = list(MaterialTransaction.objects.filter(
-        date__date=today,
+        date__gte=day_start, date__lt=day_end,
         transaction_type__in=['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
     ).order_by('-date').values(
         'date', 'transaction_type', 'part__part_no', 'quantity',
@@ -9600,11 +9615,23 @@ def production_main(request):
     molds_qs = MoldMaster.objects.filter(is_active=True).annotate(
         _ms=Coalesce(Sum('shot_records__shots'), Value(0), output_field=IntegerField())
     )
+    # MT 주기 설정은 몇 줄뿐이다. 금형마다 DB에서 다시 읽으면(MoldMaster.mt_interval) 금형 2,237개에 조회가
+    # 4,470번 나가 1.7초가 걸렸다 (2026-12-02 운영 측정). 한 번 읽어 두고 같은 규칙으로 계산한다.
+    from .models import MoldMTSetting
+    mt_settings = {s.material_type: s.grade_a for s in MoldMTSetting.objects.all()}
+
+    def mt_interval_of(mold):
+        if not mold.grade:
+            return 30000
+        grade = mold.grade.upper()
+        return mt_settings.get(grade, {'A': 50000, 'B': 30000}.get(grade, 30000))
+
     mt_need = 0
     for m in molds_qs:
         total = m.total_shots_prev + m._ms
         since_mt = max(total - m.last_mt_shots, 0)
-        if m.mt_interval > 0 and since_mt >= m.mt_interval:
+        interval = mt_interval_of(m)
+        if interval > 0 and since_mt >= interval:
             mt_need += 1
 
     context = {
