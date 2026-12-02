@@ -189,37 +189,42 @@ class BomFallbackTests(TestCase):
 
 
 class OrderCheckTests(TestCase):
-    """재고·발주 탭: 끝난 달 3개 평균 사용량과 3200·3000·2000 창고 재고를 견준다."""
+    """재고·발주 탭: ERP 생산출고 실적의 끝난 달 3개 평균과 3200·3000·2000 창고 재고를 견준다."""
 
     def setUp(self):
-        cache.clear()
-        for no, material in (('P-1', 'ZR1'), ('P-2', 'ZR2'), ('P-3', 'ZR3')):
-            MoldingMaster.objects.create(part_no=no, part_name=no, material_type='재료1', material_part_no=material,
-                                         material_name=f'PC {material}', cavity=1, product_weight=1000,
-                                         runner_weight=0, total_material=1000)
+        from datetime import date
+        self.today = date(2026, 11, 25)
         self.warehouses = {code: Warehouse.objects.create(code=code, name=f'창고{code}')
                            for code in ('3200', '3000', '2000', '4300')}
         self.stock('ZR1', '3200', 40)
         self.stock('ZR1', '3000', 20)
         self.stock('ZR1', '4300', 500)  # 대상 창고가 아니라 세지 않는다
         self.stock('ZR2', '2000', 500)
-        # ZR3은 SCM 품목 마스터에 없다 → 재고 없음
+        Part.objects.create(part_no='ZR3', part_name='ZR3')   # 쓰기는 했는데 재고가 없다
+        # 원재료마다 8월 60 / 9월 90 / 10월 150 / 11월(진행 중) 30 kg 출고. 성형 마스터에는 아무것도 없다
+        for code in ('ZR1', 'ZR2', 'ZR3'):
+            for month, kg in ((8, 60), (9, 90), (10, 150), (11, 30)):
+                self.issue(code, month, kg)
 
     def stock(self, part_no, warehouse, quantity):
         from .models import MaterialStock
         part, _ = Part.objects.get_or_create(part_no=part_no, defaults={'part_name': part_no})
         MaterialStock.objects.create(part=part, warehouse=self.warehouses[warehouse], quantity=quantity)
 
-    def order(self, year=2026, month=11):
-        from datetime import date
-        from .resin_order import build_order_report
+    def issue(self, part_no, month, kg, kind='ISU_ERP', at=None):
+        """ERP 생산출고 1건. 출고는 음수로 들어온다."""
+        part, _ = Part.objects.get_or_create(part_no=part_no, defaults={'part_name': part_no})
+        at = at or timezone.make_aware(datetime(2026, month, 15, 10, 0))
+        MaterialTransaction.objects.create(
+            transaction_no=f'{kind}-{MaterialTransaction.objects.count()}', transaction_type=kind, part=part,
+            quantity=-kg, warehouse_from=self.warehouses['3000'], date=at)
 
-        def erp(path, params):  # 제품 1개 = 원재료 1kg. 8월 60 / 9월 90 / 10월 150 / 11월(진행 중) 30
-            made = {'202608': 60, '202609': 90, '202610': 150, '202611': 30}.get(params['wrDtFrom'][:6], 0)
-            return erp_rows(('M311', 'P-1', made, 0, None), ('M311', 'P-2', made, 0, None),
-                            ('M311', 'P-3', made, 0, None))
-        with patch('material.resin_yield.call_erp_api', side_effect=erp):
-            return build_order_report(year, month, today=date(2026, 11, 25))
+    def order(self, year=2026, month=11):
+        from .resin_order import build_order_report
+        return build_order_report(year, month, today=self.today)
+
+    def row(self, part_no, **kwargs):
+        return {r['material_part_no']: r for r in self.order(**kwargs)['rows']}[part_no]
 
     def test_average_skips_the_month_in_progress(self):
         from datetime import date
@@ -238,19 +243,66 @@ class OrderCheckTests(TestCase):
         self.assertEqual((rows['ZR1']['status'], rows['ZR1']['short_kg'], rows['ZR1']['cover_months']),
                          ('부족', 40, 0.6))
         self.assertEqual((rows['ZR2']['status'], rows['ZR2']['need']), ('충분', False))
-        self.assertEqual((rows['ZR3']['status'], rows['ZR3']['short_kg'], rows['ZR3']['registered']),
-                         ('재고 없음', 100, False))
+        self.assertEqual((rows['ZR3']['status'], rows['ZR3']['short_kg']), ('재고 없음', 100))
         self.assertEqual((order['empty_count'], order['short_count'], order['need_count']), (1, 1, 2))
 
-    def test_lowercase_material_code_in_the_master_still_finds_the_part_and_its_stock(self):
-        # 2026-12-02 운영: 성형 마스터에 'zr734'처럼 소문자로 들어간 17종이 '미등록 / 재고 없음'으로 나왔다
-        MoldingMaster.objects.filter(material_part_no='ZR1').update(material_part_no='zr1')
-        rows = {r['material_part_no']: r for r in self.order()['rows']}
-        self.assertNotIn('zr1', rows)
-        self.assertEqual((rows['ZR1']['registered'], rows['ZR1']['stock_kg'], rows['ZR1']['status']), (True, 60, '부족'))
+    def test_usage_is_the_erp_production_issue_not_the_molding_master(self):
+        # 성형 마스터에 중량이 엉뚱하게 들어 있어도, ERP를 부르지 않아도 사용량은 출고 기록 그대로다
+        MoldingMaster.objects.create(part_no='P-1', part_name='P-1', material_type='재료1', material_part_no='ZR1',
+                                     material_name='PC', cavity=1, product_weight=99999, runner_weight=0,
+                                     total_material=99999)
+        with patch('material.resin_yield.call_erp_api', side_effect=AssertionError('ERP를 부르면 안 된다')):
+            self.assertEqual(self.row('ZR1')['monthly'], [60, 90, 150])
+
+    def test_only_production_issues_of_raw_materials_count(self):
+        self.issue('ZR1', 10, 500, kind='OUT_MANUAL')      # 수동출고
+        self.issue('ZR1', 10, 500, kind='TRF_ERP')         # 창고 이동
+        self.issue('30123-AB000', 10, 500)                 # 원재료가 아닌 품번
+        self.assertEqual(self.row('ZR1')['monthly'], [60, 90, 150])
+        self.assertNotIn('30123-AB000', [r['material_part_no'] for r in self.order()['rows']])
+
+    def test_cancelled_issue_is_taken_back_out(self):
+        self.issue('ZR1', 10, -50)                         # 출고 취소는 양수로 들어온다
+        self.assertEqual(self.row('ZR1')['monthly'], [60, 90, 100])
+
+    def test_month_is_cut_at_korean_midnight(self):
+        from datetime import timezone as utc
+        # 한국 11월 1일 00:30 = 세계 표준시 10월 31일 15:30 → 11월 사용량이다
+        self.issue('ZR1', 11, 7, at=datetime(2026, 10, 31, 15, 30, tzinfo=utc.utc))
+        row = self.row('ZR1')
+        self.assertEqual((row['monthly'][-1], row['month_kg']), (150, 37))
+
+    def test_month_in_progress_is_marked(self):
+        self.assertTrue(self.order(month=11)['month_open'])
+        self.assertFalse(self.order(month=10)['month_open'])
+
+    def test_material_used_only_this_month_is_judged_by_this_month(self):
+        self.issue('ZR9', 11, 80)
+        row = self.row('ZR9')
+        self.assertEqual((row['average_kg'], row['month_kg'], row['status'], row['short_kg']), (0, 80, '재고 없음', 80))
+
+    def test_name_vendor_and_resin_come_from_the_item_master_and_resin_table(self):
+        from orders.models import Vendor
+        vendor = Vendor.objects.create(name='수지상사', code='V-RESIN')
+        Part.objects.filter(part_no='ZR1').update(part_name='LUPOY GP-1000', vendor=vendor)
+        ResinType.objects.create(material_part_no='zr1', resin_type='PC')
+        row = self.row('ZR1')
+        self.assertEqual((row['material_name'], row['vendor'], row['resin']), ('LUPOY GP-1000', '수지상사', 'PC'))
+
+    def test_lowercase_material_code_in_the_master_is_read_as_upper_case(self):
+        # 2026-12-02 운영: 성형 마스터에 'zr734'처럼 소문자로 들어간 17종이 품목 마스터·재고와 짝이 맞지 않았다
+        cache.clear()
+        MoldingMaster.objects.create(part_no='P-1', part_name='P-1', material_type='재료1', material_part_no='zr1',
+                                     material_name='PC', cavity=1, product_weight=1000, runner_weight=0,
+                                     total_material=1000)
+        with patch('material.resin_yield.call_erp_api', return_value=erp_rows(('M311', 'P-1', 100, 0, None))):
+            keys = [g['key'] for g in build_report(2026, 10)['by_material']]
+        self.assertIn('ZR1', keys)
+        self.assertNotIn('zr1', keys)
 
     def test_tab_and_excel(self):
         from .resin_order import resin_order, resin_order_excel
+        cache.clear()
         request = RequestFactory().get('/', {'month': '2026-10'})
         request.user = User.objects.create(username='ry-order', is_superuser=True)
         with patch('material.resin_yield.call_erp_api', return_value=erp_rows(('M311', 'P-1', 100, 0, None))):
@@ -258,13 +310,17 @@ class OrderCheckTests(TestCase):
             response = resin_order_excel(request)
             page = resin_yield(request).content.decode()
         self.assertIn('id="ryOrderBox"', page)
-        self.assertEqual(html.count('data-need="1"'), 1)
+        self.assertEqual(html.count('data-need="1"'), 2)
         self.assertIn('3200', html)
+        self.assertIn('ERP 생산출고 실적', html)
+        self.assertNotIn('집계 중', html)                 # 10월은 끝난 달
         wb = openpyxl.load_workbook(BytesIO(response.content))
         self.assertEqual(wb.sheetnames, ['발주 필요', '전체 원재료'])
         ws = wb['발주 필요']
-        self.assertEqual([ws.cell(4, c).value for c in (1, 2, 3)], ['●', '부족', 'ZR1'])
-        self.assertEqual(ws.max_row, 4)
+        self.assertEqual([ws.cell(4, c).value for c in (1, 2, 3)], ['●', '재고 없음', 'ZR3'])
+        self.assertEqual([ws.cell(5, c).value for c in (1, 2, 3)], ['●', '부족', 'ZR1'])
+        self.assertEqual(ws.max_row, 5)
+        self.assertIn('ERP 생산출고 실적', ws.cell(2, 1).value)
 
 
 class MaterialCodeCaseTests(TestCase):

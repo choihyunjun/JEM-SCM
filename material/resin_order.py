@@ -1,11 +1,15 @@
-"""원재료 재고·발주 점검: 원단위 중량 관리의 월 사용량과 현재 재고를 견줘 발주할 원재료를 가린다.
+"""원재료 재고·발주 점검: 실제로 쓴 원재료 양과 현재 재고를 견줘 발주할 원재료를 가린다.
 
-- 사용량: 원단위 중량 관리의 원재료별 총 사용량 (resin_yield.build_report)
+- 사용량: ERP 생산출고 실적. ERP에서 받아 온 생산출고 기록(수불 구분 ISU_ERP) 중 원재료(품번 ZR…)를 달별로 더한다.
+  예전에는 '생산 수량 × 성형 마스터 중량'으로 계산했는데, 마스터에 재료가 빠졌거나 중량이 틀리면 사용량도 틀렸다
+  (2026-12-02 운영 비교: 합계는 1% 안쪽으로 같고, 품번에 따라 −30% ~ +9% 차이. 마스터에 없는 재료 3종은 아예 빠져 있었다)
 - 3개월 평균: 선택한 달까지의 '끝난 달' 3개. 진행 중인 달은 덜 채워져 평균을 낮추므로 뺀다
 - 재고: 원재료창고(3200)·3공장 창고(3000)·자재창고(2000)의 현재고 합계 (ERP 보정이 반영된 SCM 재고)
 - 판정: 재고가 0 이하면 '재고 없음', 평균 한 달 사용량보다 적으면 '부족'.
   3개월 동안 쓴 적이 없는 원재료는 이 달 사용량을 기준으로 삼는다
+- 원단위 중량 관리의 다른 탭(품번별·재질별 등)은 그대로 성형 마스터 중량으로 계산한다
 """
+from datetime import datetime
 from urllib.parse import quote
 
 from django.db.models import Sum
@@ -15,18 +19,24 @@ from django.utils import timezone
 
 from orders.decorators import wms_permission_required
 from orders.models import Part
-from .models import MaterialStock, Warehouse
+from .models import MaterialStock, MaterialTransaction, ResinType, Warehouse
 from .quantities import stock_total
-from .resin_yield import _month_param, build_report
+from .resin_yield import _month_param, resin_of
 
 STOCK_WAREHOUSES = ('3200', '3000', '2000')
 AVERAGE_MONTHS = 3
+ISSUE_TYPE = 'ISU_ERP'          # ERP 생산출고
+MATERIAL_PREFIX = 'ZR'          # 원재료 품번
 EMPTY, SHORT, ENOUGH = '재고 없음', '부족', '충분'
 STATUS_ORDER = {EMPTY: 0, SHORT: 1, ENOUGH: 2}
 
 
 def _previous(year, month):
     return (year - 1, 12) if month == 1 else (year, month - 1)
+
+
+def _next(year, month):
+    return (year + 1, 1) if month == 12 else (year, month + 1)
 
 
 def average_months(year, month, today=None):
@@ -41,21 +51,35 @@ def average_months(year, month, today=None):
     return months[::-1]
 
 
-def build_order_report(year, month, refresh=False, today=None):
-    months = average_months(year, month, today)
-    usage, info = {}, {}  # usage[(년, 월)][재료품번] = kg
-    for ym in dict.fromkeys(months + [(year, month)]):
-        report = build_report(*ym, refresh=refresh)
-        if report.get('error'):
-            return {'error': f"{ym[0]}년 {ym[1]}월 ERP 생산실적 조회 실패: {report['error']}"}
-        usage[ym] = {}
-        for g in report['by_material']:
-            if g['key']:
-                usage[ym][g['key']] = g['total_kg']
-                info[g['key']] = {'material_name': g['material_name'], 'resin': g['resin']}
+def issued_kg(year, month):
+    """그 달(한국 시각)에 ERP 생산출고로 나간 원재료별 양. {재료품번: kg}
 
-    codes = sorted(info)
-    parts = {p.part_no: p for p in Part.objects.filter(part_no__in=codes).select_related('vendor')}
+    출고 기록은 수량이 음수이고, 출고 취소는 양수로 들어오므로 그대로 더해 부호만 뒤집는다.
+    날짜는 범위로 비교한다 (date__month 같은 조건은 기록마다 변환이 일어나 느리다).
+    """
+    start = timezone.make_aware(datetime(year, month, 1))
+    end = timezone.make_aware(datetime(*_next(year, month), 1))
+    rows = (MaterialTransaction.objects
+            .filter(transaction_type=ISSUE_TYPE, date__gte=start, date__lt=end,
+                    part__part_no__startswith=MATERIAL_PREFIX)
+            .values('part__part_no').annotate(qty=Sum('quantity')))
+    used = {}
+    for row in rows:
+        kg = round(-float(row['qty'] or 0), 4)
+        if kg > 0:
+            code = row['part__part_no'].strip().upper()
+            used[code] = used.get(code, 0.0) + kg
+    return used
+
+
+def build_order_report(year, month, today=None):
+    today = today or timezone.localdate()
+    months = average_months(year, month, today)
+    usage = {ym: issued_kg(*ym) for ym in dict.fromkeys(months + [(year, month)])}  # usage[(년, 월)][재료품번] = kg
+
+    codes = sorted({code for used in usage.values() for code in used})
+    parts = {p.part_no.strip().upper(): p for p in Part.objects.filter(part_no__in=codes).select_related('vendor')}
+    resins = {code.strip().upper(): resin for code, resin in ResinType.objects.values_list('material_part_no', 'resin_type')}
     stocks = {}
     for row in (MaterialStock.objects.filter(part__part_no__in=codes, warehouse__code__in=STOCK_WAREHOUSES)
                 .values('part__part_no', 'warehouse__code').annotate(qty=Sum('quantity'))):
@@ -71,10 +95,10 @@ def build_order_report(year, month, refresh=False, today=None):
         stock = sum(by_warehouse)
         status = EMPTY if stock <= 0 else SHORT if stock < basis else ENOUGH
         part = parts.get(code)
+        name = part.part_name if part else ''
         rows.append({
-            'material_part_no': code, **info[code],
+            'material_part_no': code, 'material_name': name, 'resin': resin_of(code, name, '', resins),
             'vendor': part.vendor.name if part and part.vendor else '',
-            'registered': part is not None,
             'month_kg': month_kg, 'monthly': monthly, 'average_kg': average,
             'monthly_text': ' · '.join(f'{m}월 {kg:,.1f}kg' for (_, m), kg in zip(months, monthly)),
             'by_warehouse': by_warehouse, 'stock_kg': stock,
@@ -88,6 +112,7 @@ def build_order_report(year, month, refresh=False, today=None):
     return {
         'rows': rows,
         'months': [{'year': y, 'month': m, 'label': f'{m}월'} for y, m in months],
+        'month_open': (year, month) >= (today.year, today.month),      # 선택한 달이 아직 진행 중 → '집계 중'
         'warehouses': [{'code': wh, 'name': names.get(wh, '')} for wh in STOCK_WAREHOUSES],
         'empty_count': sum(r['status'] == EMPTY for r in rows),
         'short_count': sum(r['status'] == SHORT for r in rows),
@@ -99,7 +124,7 @@ def build_order_report(year, month, refresh=False, today=None):
 
 @wms_permission_required('can_wms_stock_view')
 def resin_order(request):
-    """원단위 중량 관리의 [재고·발주] 탭 내용. 탭을 처음 열 때 불러온다 (ERP 조회가 달마다 한 번씩 더 든다)."""
+    """원단위 중량 관리의 [재고·발주] 탭 내용. 탭을 처음 열 때 불러온다. SCM에 받아 둔 생산출고 기록만 읽고 ERP는 부르지 않는다."""
     year, month = _month_param(request)
     return render(request, 'material/resin_yield_order.html', {
         'order': build_order_report(year, month), 'month': f'{year}-{month:02d}', 'mon': month,
@@ -110,8 +135,6 @@ def resin_order(request):
 def resin_order_excel(request):
     year, month = _month_param(request)
     order = build_order_report(year, month)
-    if order.get('error'):
-        return HttpResponse(order['error'], status=502, content_type='text/plain; charset=utf-8')
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     filename = f'원재료 재고·발주 점검 ({year}년 {month}월).xlsx'
     response['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(filename)}"
@@ -128,13 +151,13 @@ def build_workbook(order, year, month):
     fill_empty = PatternFill('solid', start_color='FCE4E4', end_color='FCE4E4')
     fill_short = PatternFill('solid', start_color='FFF2CC', end_color='FFF2CC')
     month_labels = [m['label'] for m in order['months']]
-    headers = (['발주', '상태', '재료품번', '재료명', '재질', '업체', f'{month}월 사용량(kg)']
+    headers = (['발주', '상태', '재료품번', '재료명', '재질', '업체', f"{month}월 사용량(kg){' · 집계 중' if order['month_open'] else ''}"]
                + [f'{label} 사용량(kg)' for label in month_labels]
                + ['3개월 평균(kg)'] + [f"{w['code']} {w['name']}".strip() for w in order['warehouses']]
-               + ['재고 합계(kg)', '재고 개월수', '부족량(kg)', '비고'])
-    number_cols = range(7, len(headers))
+               + ['재고 합계(kg)', '재고 개월수', '부족량(kg)'])
+    number_cols = range(7, len(headers) + 1)
     formats = {col: KG for col in number_cols}
-    months_col = len(headers) - 2
+    months_col = len(headers) - 1
     formats[months_col] = '0.0;-0.0;"-"'
 
     wb = openpyxl.Workbook()
@@ -142,15 +165,14 @@ def build_workbook(order, year, month):
         ws = wb.active if title == '발주 필요' else wb.create_sheet()
         ws.title = title
         _title(ws, len(headers), f'원재료 재고·발주 점검 - {title} ({year}년 {month}월)',
-               f"사용량: 원단위 중량 관리 · 평균: {'·'.join(month_labels)} · 재고: {order['checked_at']} 현재 "
+               f"사용량: ERP 생산출고 실적 · 평균: {'·'.join(month_labels)} · 재고: {order['checked_at']} 현재 "
                f"({', '.join(w['code'] for w in order['warehouses'])} 창고 합계) · 부족량 = 평균 한 달 사용량 − 재고")
         _header(ws, 3, headers)
         for i, r in enumerate(rows):
             row = 4 + i
             values = (['●' if r['need'] else '', r['status'], r['material_part_no'], r['material_name'], r['resin'],
                        r['vendor'], r['month_kg']] + r['monthly'] + [r['average_kg']] + r['by_warehouse']
-                      + [r['stock_kg'], r['cover_months'] if r['cover_months'] is not None else '-', r['short_kg'],
-                         '' if r['registered'] else 'SCM 품목 마스터에 없음'])
+                      + [r['stock_kg'], r['cover_months'] if r['cover_months'] is not None else '-', r['short_kg']])
             fill = fill_empty if r['status'] == EMPTY else fill_short if r['status'] == SHORT else None
             values = [round(v, 2) if isinstance(v, float) else v for v in values]
             _write_row(ws, row, values, formats, fills={1: fill, 2: fill} if fill else None, stripe=i % 2 == 1)
@@ -160,7 +182,7 @@ def build_workbook(order, year, month):
                                                   color=RED if r['status'] == EMPTY else '9C5700')
         if not rows:
             ws.cell(4, 1, '해당 원재료 없음')
-        _widths(ws, [6, 10, 14, 34, 9, 20] + [13] * (len(headers) - 7) + [22])
+        _widths(ws, [6, 10, 14, 34, 9, 20] + [13] * (len(headers) - 6))
         ws.freeze_panes = 'D4'
         _page(ws)
     return wb
