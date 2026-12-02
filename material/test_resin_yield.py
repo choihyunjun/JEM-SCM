@@ -242,6 +242,13 @@ class OrderCheckTests(TestCase):
                          ('재고 없음', 100, False))
         self.assertEqual((order['empty_count'], order['short_count'], order['need_count']), (1, 1, 2))
 
+    def test_lowercase_material_code_in_the_master_still_finds_the_part_and_its_stock(self):
+        # 2026-12-02 운영: 성형 마스터에 'zr734'처럼 소문자로 들어간 17종이 '미등록 / 재고 없음'으로 나왔다
+        MoldingMaster.objects.filter(material_part_no='ZR1').update(material_part_no='zr1')
+        rows = {r['material_part_no']: r for r in self.order()['rows']}
+        self.assertNotIn('zr1', rows)
+        self.assertEqual((rows['ZR1']['registered'], rows['ZR1']['stock_kg'], rows['ZR1']['status']), (True, 60, '부족'))
+
     def test_tab_and_excel(self):
         from .resin_order import resin_order, resin_order_excel
         request = RequestFactory().get('/', {'month': '2026-10'})
@@ -258,3 +265,23 @@ class OrderCheckTests(TestCase):
         ws = wb['발주 필요']
         self.assertEqual([ws.cell(4, c).value for c in (1, 2, 3)], ['●', '부족', 'ZR1'])
         self.assertEqual(ws.max_row, 4)
+
+
+class MaterialCodeCaseTests(TestCase):
+    """성형 마스터 저장: 재료품번은 대문자로 들어간다 (품목 마스터·재고와 짝을 맞추려고)."""
+
+    def test_save_screen_uppercases_the_material_code(self):
+        from django.urls import reverse
+        self.client.force_login(User.objects.create(username='mm-case', is_superuser=True))
+        self.client.post(reverse('material:molding_master_save'), {
+            'part_no': 'P-CASE', 'material_type': '재료1', 'material_part_no': ' zr734 ', 'material_name': 'tribit'})
+        self.assertEqual(MoldingMaster.objects.get(part_no='P-CASE').material_part_no, 'ZR734')
+
+    def test_resin_table_matches_regardless_of_case(self):
+        cache.clear()
+        MoldingMaster.objects.create(part_no='P-9', part_name='X', material_type='재료1', material_part_no='zr9',
+                                     material_name='UNKNOWN NAME', cavity=1, product_weight=10, total_material=10)
+        ResinType.objects.create(material_part_no='ZR9', resin_type='PBT')
+        with patch('material.resin_yield.call_erp_api', return_value=erp_rows(('M311', 'P-9', 10, 0, None))):
+            line = build_report(2026, 10)['lines'][0]
+        self.assertEqual((line['material_part_no'], line['resin']), ('ZR9', 'PBT'))

@@ -121,7 +121,8 @@ def master_specs(part_nos):
     for m in MoldingMaster.objects.filter(part_no__in=part_nos):
         specs[m.part_no].append({
             'source': 'MASTER', 'sort': (MATERIAL_ORDER.get(m.material_type, 9), m.pk), 'part_name': m.part_name,
-            'material_type': m.material_type, 'material_part_no': m.material_part_no,
+            # 예전에 소문자로 입력된 재료품번도 품목 마스터·재고(대문자)와 짝이 맞게 대문자로 읽는다
+            'material_type': m.material_type, 'material_part_no': (m.material_part_no or '').strip().upper(),
             'material_name': m.material_name, 'cavity': m.cavity or 0, 'product_weight': float(m.product_weight),
             'runner_weight': float(m.runner_weight), 'grams': float(m.total_material),
         })
@@ -179,7 +180,7 @@ def build_report(year, month, refresh=False):
     defects = inspection_defects(year, month)
     part_nos = set(produced) | {k for k, v in defects.items() if v}
     specs = master_specs(part_nos)
-    mapping = dict(ResinType.objects.values_list('material_part_no', 'resin_type'))
+    mapping = {code.strip().upper(): resin for code, resin in ResinType.objects.values_list('material_part_no', 'resin_type')}
     # 마스터에 없고 이 달 성형 생산·파지가 있는 품번만 BOM으로 채운다 (불량창고 이동만 있는 품번은 성형품이 아닐 수 있음)
     need_bom = [k for k in part_nos if k not in specs and k in produced
                 and (produced[k]['good'] + produced[k]['bad'] or produced[k]['scrap_g'])]

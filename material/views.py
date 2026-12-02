@@ -10424,7 +10424,9 @@ def molding_master_save(request):
         'item_group': request.POST.get('item_group', '').strip(),
         'mold_type': request.POST.get('mold_type', '').strip(),
         'material_type': material_type,
-        'material_part_no': request.POST.get('material_part_no', '').strip(),
+        # 재료품번은 대문자로 맞춘다. 'zr734'처럼 소문자로 들어가면 품목 마스터(ZR734)·재고와 짝이 안 맞아
+        # 재고·발주 표에 '미등록 / 재고 없음'으로 나온다 (2026-12-02 운영에서 17종 발견)
+        'material_part_no': request.POST.get('material_part_no', '').strip().upper(),
         'material_name': request.POST.get('material_name', '').strip(),
         'machine': machine_obj,
         'machine_tonnage': to_int(request.POST.get('machine_tonnage')),
@@ -10571,7 +10573,7 @@ def molding_master_upload(request):
                 'part_name': str(get_val(row_data, 'part_name') or '').strip(),
                 'item_group': str(get_val(row_data, 'item_group') or '').strip(),
                 'mold_type': str(get_val(row_data, 'mold_type') or '').strip(),
-                'material_part_no': str(get_val(row_data, 'material_part_no') or '').strip(),
+                'material_part_no': str(get_val(row_data, 'material_part_no') or '').strip().upper(),   # 저장 화면과 같은 이유
                 'material_name': str(get_val(row_data, 'material_name') or '').strip(),
                 'machine': machine_obj,
                 'machine_tonnage': safe_int(get_val(row_data, 'machine_tonnage')),
