@@ -142,7 +142,7 @@ def dashboard(request):
     from django.db.models import Count, Min
     from .models import Product, BOMItem, ProcessTag, InventoryClosing
 
-    today = timezone.now().date()
+    today = timezone.localdate()   # 한국 날짜. now().date()는 세계 표준시라 오전 9시 전에는 어제가 된다
     this_month_start = today.replace(day=1)
     day_start, day_end = _day_bounds(today)                       # 오늘 하루
     month_start_at = _day_bounds(this_month_start)[0]             # 이번 달 1일 0시
@@ -343,7 +343,7 @@ def dashboard_api(request):
     from datetime import timedelta
     from django.db.models import Count
 
-    today = timezone.now().date()
+    today = timezone.localdate()   # 한국 날짜. now().date()는 세계 표준시라 오전 9시 전에는 어제가 된다
     this_month_start = today.replace(day=1)
     day_start, day_end = _day_bounds(today)                       # 오늘 하루
     month_start_at = _day_bounds(this_month_start)[0]             # 이번 달 1일 0시

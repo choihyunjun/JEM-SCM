@@ -24,7 +24,7 @@ class DashboardDateRangeTests(TestCase):
         self.client.force_login(User.objects.create(username='speed', is_superuser=True))
         self.part = Part.objects.create(part_no='SP-1', part_name='speed')
         self.wh = Warehouse.objects.create(code='2000', name='Store')
-        self.today = timezone.now().date()                      # 현황판이 쓰는 '오늘'
+        self.today = timezone.localdate()                       # 현황판이 쓰는 '오늘' (한국 날짜)
         start = timezone.make_aware(datetime.combine(self.today, time.min))
         month = timezone.make_aware(datetime.combine(self.today.replace(day=1), time.min))
         moments = [start, start + timedelta(hours=23, minutes=59, seconds=59),            # 오늘의 처음과 끝
@@ -58,6 +58,25 @@ class DashboardDateRangeTests(TestCase):
         data = self.client.get(reverse('material:dashboard_api')).json()
         self.assertEqual({key: data[key] for key in ('today_in_count', 'today_out_count')},
                          {key: expected[key] for key in ('today_in_count', 'today_out_count')})
+
+    def test_today_is_the_korean_date_before_nine_in_the_morning(self):
+        # 한국 01:00은 세계 표준시로 전날 16:00이다. 예전에는 이 시간대에 '금일'이 어제 기준으로 나왔다
+        from datetime import timezone as dt_timezone
+        from unittest.mock import patch
+        early = datetime(2026, 12, 2, 16, 0, tzinfo=dt_timezone.utc)          # 한국 12월 3일 01:00
+        MaterialTransaction.objects.create(transaction_no='KST-TODAY', transaction_type='IN_MANUAL', part=self.part,
+                                           quantity=1, warehouse_to=self.wh, date=early - timedelta(minutes=30))   # 12/3 00:30
+        MaterialTransaction.objects.create(transaction_no='KST-YESTERDAY', transaction_type='IN_MANUAL', part=self.part,
+                                           quantity=1, warehouse_to=self.wh, date=early - timedelta(hours=2))      # 12/2 23:00
+        with patch('django.utils.timezone.now', return_value=early):
+            context = self.client.get(reverse('material:dashboard')).context
+            data = self.client.get(reverse('material:dashboard_api')).json()
+        self.assertEqual(str(context['today']), '2026-12-03')
+        shown = [t.transaction_no for t in context['recent_inbound']]
+        self.assertIn('KST-TODAY', shown)
+        self.assertNotIn('KST-YESTERDAY', shown)
+        self.assertEqual(context['today_in_count'], data['today_in_count'])
+        self.assertEqual(context['today_in_count'], len(shown))
 
     def test_no_per_row_date_conversion_is_left_on_the_transaction_table(self):
         with CaptureQueriesContext(connection) as queries:
