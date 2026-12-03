@@ -25,8 +25,15 @@
     .pl-field > label, .pl-label { margin: 0; font-size: .78rem; font-weight: 600; color: var(--pl-muted); line-height: 1.2; }
     .pl-filter input[type=text], .pl-filter select { box-sizing: border-box; height: 36px; border: 1px solid var(--pl-edge); border-radius: 6px; padding: 0 12px;
         font-size: .875rem; color: var(--pl-ink); background-color: #fff; }
-    .pl-filter select { padding-right: 32px; }
-    .pl-field.q input { width: 280px; } .pl-field.vendor select { width: 200px; } .pl-field.group input { width: 200px; }
+    .pl-field.q input { width: 280px; }
+    .pl-combo { position: relative; } .pl-combo input[type=text] { width: 200px; padding-right: 32px; text-overflow: ellipsis; cursor: pointer; }
+    .pl-combo input[type=text]:focus { cursor: text; }
+    .pl-caret { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); font-size: .72rem; color: var(--pl-muted); pointer-events: none; }
+    .pl-combo .pl-clear { display: none; } .pl-combo.has-value .pl-clear { display: block; } .pl-combo.has-value .pl-caret { display: none; }
+    .pl-combo .pl-drop { min-width: 100%; width: max-content; max-width: 320px; max-height: 260px; }
+    .pl-opt { padding: 8px 12px; font-size: .875rem; color: var(--pl-ink); border-bottom: 1px solid #eff0f2; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pl-opt:last-child { border-bottom: 0; } .pl-opt:hover, .pl-opt.on { background: #f3f4f6; } .pl-opt.cur { font-weight: 600; }
+    .pl-opt-note { padding: 8px 12px; font-size: .8rem; color: var(--pl-muted); }
     .pl-check { height: 36px; display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: .875rem; color: var(--pl-ink); cursor: pointer; }
     .pl-check input { width: 16px; height: 16px; margin: 0; }
     .pl-actions { margin-left: auto; display: flex; gap: 8px; }
@@ -81,24 +88,23 @@
             </div>
         </div>
         <div class="pl-field vendor">
-            <label for="plVendor">업체</label>
-            <select name="vendor" id="plVendor">
-                <option value="">전체 업체</option>
-                {% for v in vendors %}
-                <option value="{{ v.id }}" {% if vendor_filter == v.id|stringformat:"s" %}selected{% endif %}>
-                    {{ v.name }}
-                </option>
-                {% endfor %}
-            </select>
+            <label for="vendorFilterInput">업체</label>
+            <input type="hidden" name="vendor" id="vendorFilterVal" value="{{ vendor_filter }}">
+            <div class="pl-combo" id="vendorFilterCombo">
+                <input type="text" id="vendorFilterInput" placeholder="전체 업체" autocomplete="off">
+                <button type="button" class="pl-clear" aria-label="업체 선택 해제">×</button>
+                <i class="bi bi-chevron-down pl-caret" aria-hidden="true"></i>
+                <div class="pl-drop"></div>
+            </div>
         </div>
         <div class="pl-field group">
             <label for="groupFilterInput">품목군</label>
             <input type="hidden" name="group" id="groupFilterVal" value="{{ group_filter }}">
-            <div style="position:relative;">
-                <input type="text" id="groupFilterInput" placeholder="전체 품목군" value="{{ group_filter }}" autocomplete="off">
-                <button type="button" onclick="clearGroupFilter()" id="groupFilterClear" class="pl-clear"
-                        style="display:{% if group_filter %}block{% else %}none{% endif %};">×</button>
-                <div id="groupFilterDropdown" class="pl-drop" style="z-index:1060;max-height:220px;"></div>
+            <div class="pl-combo" id="groupFilterCombo">
+                <input type="text" id="groupFilterInput" placeholder="전체 품목군" autocomplete="off">
+                <button type="button" class="pl-clear" aria-label="품목군 선택 해제">×</button>
+                <i class="bi bi-chevron-down pl-caret" aria-hidden="true"></i>
+                <div class="pl-drop"></div>
             </div>
         </div>
         <label class="pl-check" for="wmsOnly">
@@ -292,54 +298,75 @@
     };
 })();
 
-// ── 품목군 필터 자동완성 ──
-(function() {
-    const partGroups = [{% for g in part_groups %}"{{ g|escapejs }}"{% if not forloop.last %},{% endif %}{% endfor %}];
-    const input = document.getElementById('groupFilterInput');
-    const hiddenVal = document.getElementById('groupFilterVal');
-    const dropdown = document.getElementById('groupFilterDropdown');
-    const clearBtn = document.getElementById('groupFilterClear');
+// ── 업체·품목군 필터: 검색되는 선택 상자 ──
+// options: [[값, 표시 이름], ...]. 고른 값은 숨은 칸(hidden)에 담겨 검색 때 전송된다.
+function plCombo(comboId, hiddenId, options) {
+    var LIMIT = 100;
+    var combo = document.getElementById(comboId);
+    var hidden = document.getElementById(hiddenId);
+    var input = combo.querySelector('input[type=text]');
+    var drop = combo.querySelector('.pl-drop');
+    var shown = [], active = -1;
 
-    function renderDropdown(q) {
-        const filtered = q
-            ? partGroups.filter(g => g.toLowerCase().includes(q.toLowerCase()))
-            : partGroups;
-        if (filtered.length === 0) {
-            dropdown.innerHTML = '<div style="padding:10px;color:#999;font-size:0.85rem;">검색 결과 없음</div>';
+    function esc(t) { return String(t).replace(/[&<>"]/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+    function labelOf(value) {
+        for (var i = 0; i < options.length; i++) if (options[i][0] === value) return options[i][1];
+        return '';
+    }
+    function settle() {                 // 입력 칸 글자를 고른 값에 맞춘다 (고르다 만 글자는 지운다)
+        input.value = labelOf(hidden.value);
+        combo.classList.toggle('has-value', !!hidden.value);
+    }
+    function close() { drop.style.display = 'none'; active = -1; }
+    function render(q) {
+        q = q.trim().toLowerCase();
+        var matched = q ? options.filter(function(o) { return o[1].toLowerCase().indexOf(q) !== -1; }) : options;
+        shown = matched.slice(0, LIMIT);
+        active = q && shown.length ? 0 : -1;
+        if (!shown.length) {
+            drop.innerHTML = '<div class="pl-opt-note">검색 결과 없음</div>';
         } else {
-            dropdown.innerHTML = filtered.map(g =>
-                '<div style="padding:8px 12px;cursor:pointer;font-size:0.88rem;border-bottom:1px solid #f0f0f0;"'
-                + ' onmousedown="selectGroup(\'' + g.replace(/\\/g,'\\\\').replace(/'/g,"\\'") + '\')">'
-                + g + '</div>'
-            ).join('');
+            drop.innerHTML = shown.map(function(o, i) {
+                return '<div class="pl-opt' + (i === active ? ' on' : '') + (o[0] === hidden.value ? ' cur' : '') + '" data-i="' + i + '">' + esc(o[1]) + '</div>';
+            }).join('') + (matched.length > LIMIT
+                ? '<div class="pl-opt-note">' + matched.length.toLocaleString() + '건 중 ' + LIMIT + '건 표시 · 이름을 입력하면 좁혀집니다</div>' : '');
         }
-        dropdown.style.display = 'block';
+        drop.style.display = 'block';
+    }
+    function pick(i) {
+        hidden.value = shown[i][0];
+        settle();
+        close();
+    }
+    function move(step) {
+        if (!shown.length) return;
+        active = Math.max(0, Math.min(shown.length - 1, active + step));
+        drop.querySelectorAll('.pl-opt').forEach(function(el, i) { el.classList.toggle('on', i === active); });
+        var el = drop.querySelector('.pl-opt.on');
+        if (el) el.scrollIntoView({block: 'nearest'});
     }
 
-    input.addEventListener('focus', function() { renderDropdown(this.value); });
-    input.addEventListener('input', function() {
-        hiddenVal.value = '';
-        clearBtn.style.display = this.value ? 'block' : 'none';
-        renderDropdown(this.value);
+    input.addEventListener('focus', function() { this.select(); render(''); });
+    input.addEventListener('input', function() { render(this.value); });
+    input.addEventListener('blur', function() { setTimeout(function() { close(); settle(); }, 150); });
+    input.addEventListener('keydown', function(e) {
+        var open = drop.style.display === 'block';
+        if (e.key === 'ArrowDown') { e.preventDefault(); if (open) move(1); else render(''); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+        else if (e.key === 'Escape') { close(); settle(); }
+        else if (e.key === 'Enter' && open && active >= 0) { e.preventDefault(); pick(active); }   // 고르기만, 검색은 다음 Enter
     });
-    input.addEventListener('blur', function() {
-        setTimeout(function() { dropdown.style.display = 'none'; }, 200);
+    drop.addEventListener('mousedown', function(e) {
+        var el = e.target.closest('.pl-opt');
+        if (el) { e.preventDefault(); pick(+el.dataset.i); input.blur(); }
     });
-})();
-
-function clearGroupFilter() {
-    document.getElementById('groupFilterVal').value = '';
-    document.getElementById('groupFilterInput').value = '';
-    document.getElementById('groupFilterClear').style.display = 'none';
-    document.getElementById('groupFilterDropdown').style.display = 'none';
+    combo.querySelector('.pl-clear').addEventListener('click', function() { hidden.value = ''; settle(); close(); });
+    settle();
 }
-
-function selectGroup(name) {
-    document.getElementById('groupFilterVal').value = name;
-    document.getElementById('groupFilterInput').value = name;
-    document.getElementById('groupFilterClear').style.display = 'block';
-    document.getElementById('groupFilterDropdown').style.display = 'none';
-}
+plCombo('vendorFilterCombo', 'vendorFilterVal',
+    [{% for v in vendors %}["{{ v.id }}","{{ v.name|escapejs }}"],{% endfor %}]);
+plCombo('groupFilterCombo', 'groupFilterVal',
+    [{% for g in part_groups %}{% if g %}["{{ g|escapejs }}","{{ g|escapejs }}"],{% endif %}{% endfor %}]);
 
 function openEditModal(partId, partNo, partName, partGroup, vendorId, vendorName) {
     document.getElementById('editPartId').value = partId;
