@@ -7,6 +7,9 @@
 - BOM 자동 갱신은 화면의 [전체 동기화]와 방식이 다르다. 화면의 것(erp_api.sync_all_bom)은 BOM을 전부 지운 뒤
   다시 받기 때문에, 도중에 ERP가 끊기면 받지 못한 BOM이 사라진다. 자동 실행은 지우지 않고 모품마다 ERP 조회가
   성공했을 때만 그 모품의 BOM을 바꾼다. ERP가 응답하지 않으면 있던 BOM을 그대로 둔다.
+- 새 BOM 찾기: ERP는 모품을 지정해야만 BOM을 준다(전체 목록 조회가 없다). 그래서 등록된 모품만 갱신하면
+  새 제품의 BOM은 영영 들어오지 않는다. 품목 마스터에서 계정구분이 제품인데 SCM에 BOM이 없는 품목을
+  ERP에 하나씩 물어 있으면 등록한다 (2026-12-03 운영: 그런 품목 4,320개, 표본의 절반이 ERP에 BOM 있음).
 """
 from django.utils import timezone
 
@@ -22,7 +25,7 @@ LABELS = {
     VENDORS: (('created', '신규'), ('updated', '갱신')),
     ITEMS: (('created', '신규'), ('updated', '갱신')),
     LINK_VENDORS: (('updated', '연결'),),
-    BOM: (('synced', '갱신'), ('errors', '오류')),
+    BOM: (('synced', '갱신'), ('new', '신규 BOM'), ('errors', '오류')),
 }
 
 
@@ -45,6 +48,13 @@ def bom_summary(result):
     synced, skipped, errors, error_list = result
     summary = {'synced': int(synced), 'skipped': int(skipped), 'errors': int(errors)}
     return summary, (str(error_list[0]) if errors and not synced and error_list else '')
+
+
+def auto_bom_summary(result):
+    """auto_bom 결과. 새로 찾은 BOM 수(new)가 더 있다."""
+    summary = {key: int(result[key]) for key in ('synced', 'new', 'skipped', 'errors')}
+    failed = result['errors'] and not result['synced'] and not result['new'] and result['error_list']
+    return summary, (str(result['error_list'][0]) if failed else '')
 
 
 def recorded(kind, func, summarize, trigger=MANUAL, user=None):
@@ -85,7 +95,7 @@ def describe(run):
         detail = '실패' + (f' ({run.error[:60]})' if run.error else '')
     else:
         detail = ' · '.join(f'{label} {run.summary.get(key, 0):,}' for key, label in LABELS[run.kind]
-                            if key != 'errors' or run.summary.get(key))
+                            if ((key in run.summary) if key == 'new' else (key != 'errors' or run.summary.get(key))))
     return {'text': f'최근 동기화 {at} · {who} · {detail}', 'failed': run.status == MasterSyncRun.FAILED, 'empty': False}
 
 
@@ -130,3 +140,51 @@ def refresh_all_bom():
                 error_list.append(f'ERP 조회가 {streak}번 연달아 실패해 중단했습니다. 남은 모품의 BOM은 그대로 둡니다.')
                 break
     return synced, skipped, errors, error_list
+
+
+def discover_new_bom():
+    """품목 마스터의 제품 중 SCM에 BOM이 없는 것을 ERP에 물어, 있으면 등록한다. (새로 등록, ERP에도 없음, 오류 수, 오류 목록)
+
+    반제품은 등록되는 제품의 자품으로 함께 들어온다 (erp_api.sync_single_bom → sync_sub_boms).
+    """
+    from orders.models import Part
+
+    from . import erp_api
+    from .models import Product
+
+    have = set(Product.objects.values_list('part_no', flat=True))
+    candidates = sorted(no for no in Part.objects.filter(account_type='FINISHED').values_list('part_no', flat=True)
+                        if no and no not in have)
+    found = none = errors = streak = 0
+    error_list = []
+    for part_no in candidates:
+        if Product.objects.filter(part_no=part_no).exists():      # 이번 실행에서 다른 제품의 반제품으로 이미 들어왔다
+            continue
+        try:
+            ok, _count, err = erp_api.sync_single_bom(part_no)
+        except Exception as exc:
+            ok, err = False, str(exc)
+        if ok:
+            found, streak = found + 1, 0
+        elif err == NO_BOM:
+            none, streak = none + 1, 0
+        else:
+            errors, streak = errors + 1, streak + 1
+            error_list.append(f'{part_no}: {err}')
+            if streak >= STOP_AFTER_FAILURES:
+                error_list.append(f'ERP 조회가 {streak}번 연달아 실패해 새 BOM 찾기를 중단했습니다.')
+                break
+    return found, none, errors, error_list
+
+
+def auto_bom():
+    """새벽 자동 실행: 등록된 BOM 갱신 → 새 BOM 찾기."""
+    synced, skipped, errors, error_list = refresh_all_bom()
+    result = {'synced': synced, 'skipped': skipped, 'errors': errors, 'error_list': list(error_list), 'new': 0}
+    if errors and not synced:          # ERP가 아예 답하지 않는다. 새 BOM 찾기는 다음 날로 미룬다
+        return result
+    found, _none, new_errors, new_error_list = discover_new_bom()
+    result['new'] = found
+    result['errors'] += new_errors
+    result['error_list'] += new_error_list
+    return result

@@ -1,7 +1,7 @@
 """ERP 마스터 자동 동기화 (cron 호출용).
 
 - 기본: 거래처 → 품목 (품목의 주거래처 연결에 거래처가 먼저 있어야 한다)
-- --bom: 등록된 모품의 BOM을 지우지 않고 하나씩 갱신 (master_sync.refresh_all_bom)
+- --bom: 등록된 모품의 BOM을 지우지 않고 하나씩 갱신한 뒤, BOM이 없는 제품을 ERP에서 찾아 등록 (master_sync.auto_bom)
 
 실행 기록은 MasterSyncRun에 '자동'으로 남고, ERP 마스터 동기화 화면에 최근 시각으로 보인다.
 """
@@ -23,7 +23,7 @@ class Command(BaseCommand):
             return
         from material import erp_api
         if options['bom']:
-            jobs = [(master_sync.BOM, master_sync.refresh_all_bom, master_sync.bom_summary)]
+            jobs = [(master_sync.BOM, master_sync.auto_bom, master_sync.auto_bom_summary)]
         else:
             jobs = [(master_sync.VENDORS, erp_api.sync_erp_vendors, master_sync.count_summary),
                     (master_sync.ITEMS, erp_api.sync_erp_items, master_sync.count_summary)]

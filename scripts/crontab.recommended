@@ -19,7 +19,7 @@ PY=/var/www/scm_project/venv/bin/python
 3 9,12,15,17 * * 1-5 cd $P && $PY manage.py fetch_market_prices >> /var/log/scm_market_price.log 2>&1
 
 # ERP 마스터(거래처 → 품목)와 BOM: 매일 새벽. 예전에는 화면 단추로만 돌았다. 재고 잠금은 쓰지 않는다(재고를 건드리지 않음)
-# BOM은 지우지 않고 모품마다 ERP 조회가 성공했을 때만 바꾼다. 결과는 [ERP 마스터 동기화] 화면의 '최근 동기화'에 보인다
+# BOM은 지우지 않고 모품마다 ERP 조회가 성공했을 때만 바꾸고, BOM이 없는 제품은 ERP에 물어 있으면 새로 등록한다. 결과는 [ERP 마스터 동기화] 화면의 '최근 동기화'에 보인다
 23 3 * * * cd $P && $PY manage.py sync_erp_master >> /var/log/scm_master_sync.log 2>&1
 43 3 * * * cd $P && $PY manage.py sync_erp_master --bom >> /var/log/scm_master_sync.log 2>&1
 # 생산현장지원(성형 가동률·금형 MT) — 기존 그대로 유지

@@ -110,12 +110,25 @@ class AutoCommandTests(TestCase):
     @override_settings(ERP_ENABLED=True)
     def test_bom_option_refreshes_bom_only(self):
         with patch('material.master_sync.refresh_all_bom', return_value=(5, 1, 0, [])) as refresh, \
+             patch('material.master_sync.discover_new_bom', return_value=(2, 7, 0, [])) as discover, \
              patch('material.erp_api.sync_erp_vendors') as vendors:
             call_command('sync_erp_master', '--bom', stdout=StringIO())
         refresh.assert_called_once()
+        discover.assert_called_once()
         vendors.assert_not_called()
         run = MasterSyncRun.objects.get()
-        self.assertEqual((run.kind, run.trigger, run.summary), ('bom', 'auto', {'synced': 5, 'skipped': 1, 'errors': 0}))
+        self.assertEqual((run.kind, run.trigger, run.status), ('bom', 'auto', 'done'))
+        self.assertEqual(run.summary, {'synced': 5, 'new': 2, 'skipped': 1, 'errors': 0})
+        self.assertIn('자동 · 갱신 5 · 신규 BOM 2', master_sync.last_runs()['bom']['text'])
+
+    @override_settings(ERP_ENABLED=True)
+    def test_new_bom_search_is_skipped_when_the_erp_does_not_answer_at_all(self):
+        with patch('material.master_sync.refresh_all_bom', return_value=(0, 0, 20, ['A-1: timeout'])), \
+             patch('material.master_sync.discover_new_bom') as discover:
+            call_command('sync_erp_master', '--bom', stdout=StringIO())
+        discover.assert_not_called()
+        run = MasterSyncRun.objects.get()
+        self.assertEqual((run.status, run.error), ('failed', 'A-1: timeout'))
 
 
 def bom_rows(parent, *children):
@@ -172,3 +185,51 @@ class SafeBomRefreshTests(TestCase):
         master_sync.recorded(master_sync.BOM, lambda: (3, 0, 0, []), master_sync.bom_summary, trigger=master_sync.AUTO)
         MasterSyncRun.objects.update(finished_at=datetime(2026, 12, 2, 18, 45, tzinfo=utc.utc))
         self.assertEqual(master_sync.last_bom_sync_text(), '2026-12-03 03:45 (자동)')
+
+
+class DiscoverNewBomTests(TestCase):
+    """새 제품의 BOM: ERP는 모품을 지정해야만 BOM을 주므로, BOM이 없는 제품 품목을 하나씩 물어본다."""
+
+    def setUp(self):
+        from orders.models import Part
+        Part.objects.create(part_no='F-NEW', part_name='새 제품', account_type='FINISHED')
+        Part.objects.create(part_no='F-NOBOM', part_name='ERP에도 BOM 없음', account_type='FINISHED')
+        Part.objects.create(part_no='F-HAVE', part_name='이미 등록', account_type='FINISHED')
+        Part.objects.create(part_no='R-1', part_name='원재료', account_type='RAW')
+        Product.objects.create(part_no='F-HAVE', part_name='이미 등록')
+
+    def erp(self, asked):
+        def answer(part_no):
+            asked.append(part_no)
+            if part_no == 'F-NEW':
+                return True, bom_rows('F-NEW', ('S-1', 1), ('R-1', 2)), None
+            if part_no == 'S-1':                               # 반제품: ERP에 하위 BOM이 있다
+                return True, bom_rows('S-1', ('R-1', 5)), None
+            return True, [], None
+        return answer
+
+    def test_registers_products_the_erp_has_a_bom_for_with_their_sub_assemblies(self):
+        asked = []
+        with patch('material.erp_api.fetch_erp_bom', side_effect=self.erp(asked)):
+            found, none, errors, _ = master_sync.discover_new_bom()
+        self.assertEqual((found, none, errors), (1, 1, 0))
+        self.assertEqual(sorted(Product.objects.values_list('part_no', flat=True)), ['F-HAVE', 'F-NEW', 'S-1'])
+        self.assertEqual(list(BOMItem.objects.filter(product__part_no='F-NEW').values_list('child_part_no', flat=True)),
+                         ['S-1', 'R-1'])
+        self.assertNotIn('F-HAVE', asked)                      # 이미 등록된 제품은 다시 묻지 않는다 (갱신 단계의 일)
+
+    def test_second_run_finds_nothing_new(self):
+        with patch('material.erp_api.fetch_erp_bom', side_effect=self.erp([])):
+            master_sync.discover_new_bom()
+            found, none, _errors, _ = master_sync.discover_new_bom()
+        self.assertEqual((found, none), (0, 1))
+
+    def test_erp_failure_registers_nothing_and_stops_after_a_run_of_failures(self):
+        from orders.models import Part
+        for i in range(40):
+            Part.objects.create(part_no=f'F-X{i:02d}', part_name='x', account_type='FINISHED')
+        with patch('material.erp_api.fetch_erp_bom', return_value=(False, None, 'timeout')) as erp:
+            found, _none, errors, error_list = master_sync.discover_new_bom()
+        self.assertEqual((found, errors, erp.call_count), (0, master_sync.STOP_AFTER_FAILURES, master_sync.STOP_AFTER_FAILURES))
+        self.assertEqual(Product.objects.count(), 1)
+        self.assertIn('중단', error_list[-1])
