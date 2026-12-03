@@ -16,6 +16,7 @@ from .models import BOMItem, MasterSyncRun, Product
 
 COUNTS = {'total': 50, 'created': 3, 'updated': 12, 'unchanged': 35, 'skipped': 0, 'errors': [],
           'created_list': [], 'updated_list': []}
+LINKED = {'total_headers': 30, 'matched': 12, 'updated': 2, 'skipped_no_vendor': 0, 'errors': []}
 ERP_DOWN = {'total': 0, 'created': 0, 'updated': 0, 'unchanged': 0, 'skipped': 0, 'errors': ['ERP 거래처 조회 실패: timeout'],
             'created_list': [], 'updated_list': []}
 
@@ -87,18 +88,21 @@ class AutoCommandTests(TestCase):
     def test_vendors_run_before_items_and_both_are_recorded_as_auto(self):
         order = []
         with patch('material.erp_api.sync_erp_vendors', side_effect=lambda: order.append('vendors') or COUNTS), \
-             patch('material.erp_api.sync_erp_items', side_effect=lambda: order.append('items') or COUNTS):
+             patch('material.erp_api.sync_erp_items', side_effect=lambda: order.append('items') or COUNTS), \
+             patch('material.erp_api.link_vendor_by_incoming', return_value=LINKED):
             call_command('sync_erp_master', stdout=StringIO())
         self.assertEqual(order, ['vendors', 'items'])
         self.assertEqual(sorted(MasterSyncRun.objects.values_list('kind', 'trigger', 'status')),
-                         [('items', 'auto', 'done'), ('vendors', 'auto', 'done')])
+                         [('items', 'auto', 'done'), ('link_vendors', 'auto', 'done'), ('vendors', 'auto', 'done')])
 
     @override_settings(ERP_ENABLED=True)
     def test_items_still_run_when_vendors_blow_up(self):
         with patch('material.erp_api.sync_erp_vendors', side_effect=RuntimeError('ERP 끊김')), \
-             patch('material.erp_api.sync_erp_items', return_value=COUNTS):
+             patch('material.erp_api.sync_erp_items', return_value=COUNTS), \
+             patch('material.erp_api.link_vendor_by_incoming', return_value=LINKED):
             call_command('sync_erp_master', stdout=StringIO(), stderr=StringIO())
-        self.assertEqual(dict(MasterSyncRun.objects.values_list('kind', 'status')), {'vendors': 'failed', 'items': 'done'})
+        self.assertEqual(dict(MasterSyncRun.objects.values_list('kind', 'status')),
+                         {'vendors': 'failed', 'items': 'done', 'link_vendors': 'done'})
 
     @override_settings(ERP_ENABLED=False)
     def test_nothing_happens_when_erp_is_off(self):

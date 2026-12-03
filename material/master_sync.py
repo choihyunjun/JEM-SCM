@@ -22,6 +22,7 @@ MANUAL, AUTO = 'manual', 'auto'
 NO_BOM = 'ERP에 BOM 데이터 없음'       # erp_api.sync_single_bom이 돌려주는 문구
 ACTIVE_DAYS = 365                      # 새 BOM 찾기 대상: 이 기간에 입출고가 있었거나 지금 재고가 있는 제품
 STOP_AFTER_FAILURES = 20               # ERP 조회가 연달아 이만큼 실패하면 ERP 장애로 보고 멈춘다
+AUTO_LINK_MONTHS = 1                   # 새벽 자동 실행에서 입고 이력을 훑는 기간. 매일 돌므로 한 달이면 넉넉하다
 KEEP_ERRORS = 100                      # 실행 기록에 남기는 오류 품번·사유의 최대 개수
 
 # 화면에 보여 줄 (요약 키, 이름)

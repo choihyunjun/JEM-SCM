@@ -84,6 +84,12 @@ class Part(models.Model):
     # 재고 맞추기(ERP 현재고 반영)에서 LOT 행을 유지할 품목. SCM 입고·라벨 이력으로 한 번
     # 판정되면 고정된다 (이력이 취소·삭제돼도 '수량만' 품목으로 되돌아가 LOT가 지워지지 않게).
     lot_managed = models.BooleanField(default=False, verbose_name='LOT 관리 품목')
+    # 연결 업체(vendor)는 최근 입고 업체를 우선한다. 업체가 이관돼도 ERP 품목등록의 주거래처는 사람이 고치기 전까지
+    # 옛 업체로 남기 때문이다. ERP 주거래처는 따로 적어 두고, 둘이 다르면 품목 관리 화면에서 안내한다.
+    erp_main_vendor = models.ForeignKey(Vendor, on_delete=models.SET_NULL, null=True, blank=True,
+                                        related_name='+', verbose_name='ERP 주거래처')
+    # 입고 이력으로 업체를 연결한 입고일(YYYYMMDD). 값이 있으면 품목 동기화가 연결 업체를 ERP 주거래처로 되돌리지 않는다.
+    incoming_vendor_date = models.CharField(max_length=8, blank=True, default='', verbose_name='업체 연결 기준 입고일')
 
     class Meta:
         verbose_name = "품목 마스터"

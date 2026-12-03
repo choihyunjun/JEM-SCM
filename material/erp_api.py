@@ -1221,7 +1221,8 @@ def sync_erp_items():
     - itemCd(품번) 기준으로 매칭
     - 없으면 신규 생성, 있으면 업데이트 (실제 값이 달라진 경우만 "갱신"으로 집계)
     - acctFg → account_type 매핑
-    - trmainCd → vendor FK 매핑 (erp_code 기준)
+    - trmainCd → erp_main_vendor(ERP 주거래처). 연결 업체(vendor)도 주거래처를 따르되, 입고 이력으로 연결된 품목
+      (incoming_vendor_date 있음)은 최근 입고 업체를 그대로 둔다
     Returns: dict with created, updated, unchanged, skipped, errors, total,
              created_list, updated_list (신규/갱신 상세 내역)
     """
@@ -1299,8 +1300,10 @@ def sync_erp_items():
                 part.part_group = part_group
                 part.weight_qty = weight_qty
                 part.weight_unit = weight_unit
-                if vendor:
+                if vendor and not part.incoming_vendor_date:      # 입고 이력으로 연결된 품목은 최근 입고 업체를 유지
                     part.vendor = vendor
+                erp_main_changed = part.erp_main_vendor_id != (vendor.id if vendor else None)
+                part.erp_main_vendor = vendor
 
                 changes = []
                 if before['part_name'] != part.part_name:
@@ -1324,6 +1327,8 @@ def sync_erp_items():
                         'part_no': item_cd, 'part_name': part.part_name, 'changes': changes,
                     })
                 else:
+                    if erp_main_changed:                          # 화면의 '갱신' 건수에는 넣지 않는다
+                        part.save(update_fields=['erp_main_vendor'])
                     result['unchanged'] += 1
             else:
                 # 신규 생성
@@ -1333,6 +1338,7 @@ def sync_erp_items():
                     account_type=account_type,
                     part_group=part_group,
                     vendor=vendor,
+                    erp_main_vendor=vendor,
                     weight_qty=weight_qty,
                     weight_unit=weight_unit,
                 )
@@ -1364,6 +1370,8 @@ def link_vendor_by_incoming(months=6):
     """
     ERP 입고이력에서 품번↔거래처 매핑을 추출하여
     모든 SCM Part의 vendor를 최신 입고이력 기준으로 갱신
+    - 연결한 입고일을 incoming_vendor_date에 남긴다. 이 값이 있는 품목은 품목 동기화가 ERP 주거래처로 되돌리지 않는다
+    - 이미 더 최근 입고로 연결된 품목은 건드리지 않는다 (조회 기간을 짧게 잡아도 안전)
     Returns: dict {total_headers, matched, updated, skipped_no_vendor, errors}
     """
     from orders.models import Part, Vendor
@@ -1400,7 +1408,7 @@ def link_vendor_by_incoming(months=6):
     headers.sort(key=lambda h: h.get('rcvDt', '') or h.get('rcvNb', ''))
 
     # 품번 → 거래처코드 매핑 수집 (마지막 = 최신 입고 기준)
-    item_vendor_map = {}  # itemCd -> (trCd, vendorName)
+    item_vendor_map = {}  # itemCd -> (trCd, vendorName, rcvDt)
     for idx, h in enumerate(headers):
         rcv_nb = h.get('rcvNb', '')
         tr_cd = (h.get('trCd', '') or '').strip()
@@ -1413,7 +1421,7 @@ def link_vendor_by_incoming(months=6):
             for d in details:
                 item_cd = (d.get('itemCd', '') or '').strip()
                 if item_cd:
-                    item_vendor_map[item_cd] = (tr_cd, vendor_nm)
+                    item_vendor_map[item_cd] = (tr_cd, vendor_nm, (h.get('rcvDt') or '').strip())
 
         if (idx + 1) % 50 == 0 or idx == len(headers) - 1:
             pct = 10 + int((idx + 1) / len(headers) * 60)
@@ -1444,13 +1452,22 @@ def link_vendor_by_incoming(months=6):
     updated = 0
 
     for idx, part in enumerate(target_parts):
-        tr_cd, vendor_nm = item_vendor_map[part.part_no]
+        tr_cd, vendor_nm, rcv_dt = item_vendor_map[part.part_no]
         vendor = vendor_cache.get(tr_cd)
-        if vendor:
+        if vendor and rcv_dt and rcv_dt < part.incoming_vendor_date:
+            pass                                                  # 더 최근 입고로 이미 연결돼 있다
+        elif vendor:
+            fields = []
+            if rcv_dt and part.incoming_vendor_date != rcv_dt:
+                part.incoming_vendor_date = rcv_dt
+                fields.append('incoming_vendor_date')
             if part.vendor_id != vendor.id:
                 old_vendor_name = part.vendor.name if part.vendor else '미연결'
                 part.vendor = vendor
-                part.save(update_fields=['vendor'])
+                fields.append('vendor')
+            if fields:
+                part.save(update_fields=fields)
+            if 'vendor' in fields:
                 updated += 1
                 result['updated_list'].append({
                     'part_no': part.part_no,

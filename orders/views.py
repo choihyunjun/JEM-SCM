@@ -2829,6 +2829,8 @@ def part_list(request):
     """품목 마스터 조회 및 업체 연결 관리"""
     user = request.user
 
+    from . import vendor_mismatch
+
     # 권한 체크: 관리자 또는 직원만 접근 가능
     if not user.is_superuser:
         profile = getattr(user, 'profile', None)
@@ -2842,7 +2844,7 @@ def part_list(request):
     group_filter = request.GET.get('group', '')
     wms_only = request.GET.get('wms_only', '')  # WMS 전용(업체 미연결) 필터
 
-    parts = Part.objects.select_related('vendor').all()
+    parts = Part.objects.select_related('vendor', 'erp_main_vendor').all()
 
     if search_q:
         parts = parts.filter(
@@ -3000,6 +3002,7 @@ def part_list(request):
         'vendor_filter': vendor_filter,
         'group_filter': group_filter,
         'wms_only': wms_only,
+        'vendor_mismatch_count': vendor_mismatch.mismatch_count(),
     }
     return render(request, 'part_list.html', context)
 

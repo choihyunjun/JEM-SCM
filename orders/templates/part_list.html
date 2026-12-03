@@ -42,6 +42,9 @@
     .pl-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: 0; font-size: 1.1rem; line-height: 1; color: var(--pl-muted); cursor: pointer; }
     .pl-note { margin: 0 0 16px; padding: 4px 0 4px 12px; border-left: 3px solid var(--pl-edge); font-size: .82rem; color: var(--pl-muted); }
     .pl-note b { font-weight: 600; color: var(--pl-ink); }
+    .pl-note.warn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-left-color: var(--erp-warning, #8b611c); }
+    .pl-note.warn b { color: var(--erp-warning, #8b611c); }
+    .pl-sub { display: block; margin-top: 2px; font-size: .78rem; color: var(--pl-muted); }
     .pl-bulk { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 32px; padding: 16px; }
     .pl-bulk-title { font-size: .9rem; font-weight: 600; color: var(--pl-ink); }
     .pl-bulk-desc { margin: 4px 0 8px; font-size: .82rem; color: var(--pl-muted); }
@@ -123,6 +126,13 @@
     <b>WMS 전용 품목</b> · WMS에서 재고를 올릴 때 품목 마스터에 없는 품번은 자동으로 등록됩니다. 발주하려면 그 품목에 업체를 연결해야 합니다.
 </p>
 
+{% if vendor_mismatch_count %}
+<p class="pl-note warn">
+    <span><b>ERP와 주거래처가 다릅니다 · {{ vendor_mismatch_count }}건</b> · 연결 업체는 최근 입고 업체 기준입니다. ERP 품목등록의 주거래처를 맞춰 주세요.</span>
+    <a href="{% url 'part_vendor_mismatch_export' %}" class="pl-btn small"><i class="bi bi-download"></i>목록 엑셀</a>
+</p>
+{% endif %}
+
 <!-- 엑셀 일괄 업데이트 -->
 <div class="pl-card">
     <div class="pl-bulk">
@@ -167,7 +177,7 @@
                     <td class="pno">{{ part.part_no }}</td>
                     <td>{{ part.part_name }}</td>
                     <td>{{ part.part_group }}</td>
-                    <td>{% if part.vendor %}{{ part.vendor.name }}{% else %}<span class="pl-warn">미연결</span>{% endif %}</td>
+                    <td>{% if part.vendor %}{{ part.vendor.name }}{% if part.incoming_vendor_date and part.erp_main_vendor_id != part.vendor_id %}<span class="pl-sub">ERP 주거래처: {{ part.erp_main_vendor.name|default:"없음" }}</span>{% endif %}{% else %}<span class="pl-warn">미연결</span>{% endif %}</td>
                     <td class="end">
                         <button type="button" class="pl-btn small"
                                 data-bs-toggle="modal" data-bs-target="#editModal"
