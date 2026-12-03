@@ -91,15 +91,16 @@ class MismatchTests(Base):
         self.sync_items(erp_item('P5G-14100', '01580'), erp_item('SAME-1', '01580'), erp_item('NOERP-1', ''))
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
 
-    def test_only_parts_whose_erp_main_vendor_differs_are_listed(self):
-        self.assertEqual(sorted(vendor_mismatch.mismatched_parts().values_list('part_no', flat=True)), ['NOERP-1', 'P5G-14100'])
+    def test_only_parts_registered_to_another_vendor_in_the_erp_are_listed(self):
+        # ERP에 주거래처가 비어 있는 품목(NOERP-1)은 안내 대상이 아니다
+        self.assertEqual(list(vendor_mismatch.mismatched_parts().values_list('part_no', flat=True)), ['P5G-14100'])
 
     def test_screen_says_so_and_shows_the_erp_vendor_under_the_linked_one(self):
         html = self.client.get(reverse('part_list')).content.decode()
-        self.assertIn('ERP와 주거래처가 다릅니다 · 2건', html)
+        self.assertIn('ERP와 주거래처가 다릅니다 · 1건', html)
         self.assertIn(reverse('part_vendor_mismatch_export'), html)
         self.assertIn('ERP 주거래처: 송현테크', html)
-        self.assertIn('ERP 주거래처: 없음', html)
+        self.assertNotIn('ERP 주거래처: 없음', html)
 
     def test_no_notice_when_everything_matches(self):
         Part.objects.update(erp_main_vendor=None, incoming_vendor_date='')
@@ -110,7 +111,6 @@ class MismatchTests(Base):
         self.assertEqual(response.status_code, 200)
         rows = list(openpyxl.load_workbook(BytesIO(response.content)).active.iter_rows(values_only=True))
         self.assertEqual(rows[1:], [
-            ('NOERP-1', 'NOERP-1 품명', '일반', '세영산업', '02768', '없음', None, '2026-11-17'),
             ('P5G-14100', 'P5G-14100 품명', '일반', '세영산업', '02768', '송현테크', '01580', '2026-11-17'),
         ])
 

@@ -177,7 +177,7 @@
                     <td class="pno">{{ part.part_no }}</td>
                     <td>{{ part.part_name }}</td>
                     <td>{{ part.part_group }}</td>
-                    <td>{% if part.vendor %}{{ part.vendor.name }}{% if part.incoming_vendor_date and part.erp_main_vendor_id != part.vendor_id %}<span class="pl-sub">ERP 주거래처: {{ part.erp_main_vendor.name|default:"없음" }}</span>{% endif %}{% else %}<span class="pl-warn">미연결</span>{% endif %}</td>
+                    <td>{% if part.vendor %}{{ part.vendor.name }}{% if part.incoming_vendor_date and part.erp_main_vendor_id and part.erp_main_vendor_id != part.vendor_id %}<span class="pl-sub">ERP 주거래처: {{ part.erp_main_vendor.name }}</span>{% endif %}{% else %}<span class="pl-warn">미연결</span>{% endif %}</td>
                     <td class="end">
                         <button type="button" class="pl-btn small"
                                 data-bs-toggle="modal" data-bs-target="#editModal"

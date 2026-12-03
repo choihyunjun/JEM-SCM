@@ -9,21 +9,22 @@ import urllib.parse
 
 import openpyxl
 from django.contrib.auth.decorators import login_required
-from django.db.models import F, Q
+from django.db.models import F
 from django.http import HttpResponse
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from .models import Part
 from .views import menu_permission_required
 
-NO_ERP_VENDOR = '없음'
-
-
 def mismatched_parts():
-    """입고 이력으로 연결된 품목 중 ERP 주거래처가 연결 업체와 다르거나 비어 있는 것."""
+    """입고 이력으로 연결된 품목 중 ERP 주거래처가 다른 업체로 등록된 것.
+
+    ERP에 주거래처를 아예 넣지 않은 품목은 뺀다. 2026-12-03 운영에서 1,157건 중 1,039건이 그런 품목이라
+    정작 고쳐야 할 이관 품목 118건이 묻혔다.
+    """
     return (Part.objects.select_related('vendor', 'erp_main_vendor')
-            .exclude(incoming_vendor_date='').filter(vendor__isnull=False)
-            .filter(Q(erp_main_vendor__isnull=True) | ~Q(erp_main_vendor=F('vendor'))))
+            .exclude(incoming_vendor_date='').filter(vendor__isnull=False, erp_main_vendor__isnull=False)
+            .exclude(erp_main_vendor=F('vendor')))
 
 
 def mismatch_count():
@@ -55,7 +56,7 @@ def export(request):
     for row, part in enumerate(mismatched_parts().order_by('vendor__name', 'part_no'), 2):
         erp = part.erp_main_vendor
         values = [part.part_no, part.part_name, part.part_group or '', part.vendor.name, part.vendor.erp_code or '',
-                  erp.name if erp else NO_ERP_VENDOR, (erp.erp_code or '') if erp else '', _date(part.incoming_vendor_date)]
+                  erp.name, erp.erp_code or '', _date(part.incoming_vendor_date)]
         for col, value in enumerate(values, 1):
             cell = ws.cell(row=row, column=col, value=value)
             cell.border = border
