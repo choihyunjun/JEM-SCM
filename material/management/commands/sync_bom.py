@@ -94,7 +94,8 @@ class Command(BaseCommand):
         self.stdout.write('ERP API 호출량이 많으므로 시간이 걸릴 수 있습니다.')
 
         start = time.time()
-        synced, skipped, errors, error_list = sync_all_bom()
+        from material import master_sync
+        synced, skipped, errors, error_list = master_sync.recorded(master_sync.BOM, sync_all_bom, master_sync.bom_summary)
         elapsed = time.time() - start
 
         # 동기화 시간 기록

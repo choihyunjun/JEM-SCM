@@ -16,6 +16,8 @@
     .dtl-pill.amber { background: #fffbeb; color: #b45309; }
     .dtl-pill.red { background: #fef2f2; color: #b91c1c; }
     .dtl-pill.cyan { background: #ecfeff; color: #0e7490; }
+    .sync-last { margin-top: 0.6rem; font-size: 0.72rem; color: #6b7280; }
+    .sync-last.failed { color: #b91c1c; }
     .dtl-title { font-size: 1.35rem; font-weight: 700; color: #1f2937; letter-spacing: -0.01em; }
 </style>
 <div class="container-fluid px-4 py-3">
@@ -100,6 +102,7 @@
                             <i class="bi bi-arrow-repeat me-1"></i>거래처 동기화 실행
                         </button>
                     </form>
+                    <div class="sync-last{% if last_runs.vendors.failed %} failed{% endif %}"><i class="bi bi-clock me-1"></i>{{ last_runs.vendors.text }}</div>
                     <!-- 진행률 -->
                     <div id="vendorProgress" class="mt-3" style="display:none;">
                         <div class="d-flex justify-content-between align-items-center mb-1">
@@ -162,6 +165,7 @@
                             <i class="bi bi-arrow-repeat me-1"></i>품목 동기화 실행
                         </button>
                     </form>
+                    <div class="sync-last{% if last_runs.items.failed %} failed{% endif %}"><i class="bi bi-clock me-1"></i>{{ last_runs.items.text }}</div>
                     <!-- 진행률 -->
                     <div id="itemProgress" class="mt-3" style="display:none;">
                         <div class="d-flex justify-content-between align-items-center mb-1">
@@ -232,6 +236,7 @@
                             {% endif %}
                         </button>
                     </form>
+                    <div class="sync-last{% if last_runs.link_vendors.failed %} failed{% endif %}"><i class="bi bi-clock me-1"></i>{{ last_runs.link_vendors.text }}</div>
                     <!-- 진행률 -->
                     <div id="linkProgress" class="mt-3" {% if not link_running %}style="display:none;"{% endif %}>
                         <div class="d-flex justify-content-between align-items-center mb-1">

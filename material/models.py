@@ -15,6 +15,27 @@ class StockSyncRun(models.Model):
         ordering = ['-id']
 
 
+class MasterSyncRun(models.Model):
+    """ERP 마스터 동기화(거래처·품목·업체 연결·BOM) 실행 기록. 화면의 '최근 동기화' 표시에 쓴다."""
+    RUNNING, DONE, FAILED = 'running', 'done', 'failed'
+    KIND_CHOICES = [('vendors', '거래처 동기화'), ('items', '품목 동기화'),
+                    ('link_vendors', '입고이력 기반 업체 연결'), ('bom', 'BOM 동기화')]
+    kind = models.CharField("종류", max_length=20, choices=KIND_CHOICES, db_index=True)
+    trigger = models.CharField("실행 방식", max_length=10, default='manual',
+                               choices=[('manual', '사람이 실행'), ('auto', '자동 실행')])
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="실행자")
+    started_at = models.DateTimeField("시작", default=timezone.now)
+    finished_at = models.DateTimeField("끝", null=True, blank=True)
+    status = models.CharField("상태", max_length=10, default='running')
+    summary = models.JSONField("결과 건수", default=dict)
+    error = models.CharField("오류", max_length=300, blank=True)
+
+    class Meta:
+        ordering = ['-id']
+        verbose_name = "ERP 마스터 동기화 기록"
+        verbose_name_plural = "ERP 마스터 동기화 기록"
+
+
 class LotConsumption(models.Model):
     """ERP 현재고 반영 때 선입선출로 소진 처리한 LOT 기록.
 

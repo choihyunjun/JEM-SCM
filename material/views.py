@@ -4567,7 +4567,8 @@ def bom_list(request):
 
     # 동기화 상태 확인
     from django.core.cache import cache
-    last_sync = cache.get('bom_last_sync', '')
+    from .master_sync import last_bom_sync_text
+    last_sync = last_bom_sync_text() or cache.get('bom_last_sync', '')      # 실행 기록(한국 시각)이 있으면 그것을 쓴다
     sync_running = cache.get('bom_sync_running', False)
     sync_result = cache.get('bom_sync_result')
 
@@ -4605,12 +4606,15 @@ def bom_sync(request):
         return redirect('material:bom_list')
 
     import threading
+    from . import master_sync
+    bom_user = request.user
 
     def _run_sync():
         try:
             from material.erp_api import sync_all_bom
             cache.set('bom_sync_running', True, timeout=7200)  # 2시간 타임아웃
-            synced, skipped, errors, error_list = sync_all_bom()
+            synced, skipped, errors, error_list = master_sync.recorded(
+                master_sync.BOM, sync_all_bom, master_sync.bom_summary, user=bom_user)
             cache.set('bom_last_sync', timezone.now().strftime('%Y-%m-%d %H:%M'), timeout=None)
             cache.set('bom_sync_result', {
                 'synced': synced, 'skipped': skipped,
@@ -8443,6 +8447,8 @@ def erp_master_sync(request):
 
     from django.core.cache import cache as _cache
 
+    from . import master_sync
+
     context = {
         'erp_enabled': getattr(django_settings, 'ERP_ENABLED', False),
         'vendor_count': Vendor.objects.count(),
@@ -8462,7 +8468,8 @@ def erp_master_sync(request):
 
         if action == 'sync_vendors':
             from material.erp_api import sync_erp_vendors
-            result = sync_erp_vendors()
+            result = master_sync.recorded(master_sync.VENDORS, sync_erp_vendors, master_sync.count_summary,
+                                          user=request.user)
             if result['errors']:
                 for err in result['errors'][:5]:
                     messages.warning(request, err)
@@ -8476,7 +8483,8 @@ def erp_master_sync(request):
 
         elif action == 'sync_items':
             from material.erp_api import sync_erp_items
-            result = sync_erp_items()
+            result = master_sync.recorded(master_sync.ITEMS, sync_erp_items, master_sync.count_summary,
+                                          user=request.user)
             if result['errors']:
                 for err in result['errors'][:5]:
                     messages.warning(request, err)
@@ -8493,12 +8501,14 @@ def erp_master_sync(request):
             from django.core.cache import cache as _cache
             from material.erp_api import link_vendor_by_incoming
             months = int(request.POST.get('months', 6))
+            link_user = request.user
 
             def _run_link():
                 import django
                 django.db.connections.close_all()
                 try:
-                    result = link_vendor_by_incoming(months=months)
+                    result = master_sync.recorded(master_sync.LINK_VENDORS, lambda: link_vendor_by_incoming(months=months),
+                                                  master_sync.link_summary, user=link_user)
                     _cache.set('erp_link_vendor_result', result, timeout=600)
                 finally:
                     _cache.delete('erp_link_vendor_running')
@@ -8512,6 +8522,7 @@ def erp_master_sync(request):
         context['part_count'] = Part.objects.count()
         context['no_vendor_count'] = Part.objects.filter(vendor__isnull=True).count()
 
+    context['last_runs'] = master_sync.last_runs()      # 카드마다 작게 보여 줄 '최근 동기화' 한 줄
     return render(request, 'material/erp_master_sync.html', context)
 
 
