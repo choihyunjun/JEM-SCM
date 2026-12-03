@@ -22,5 +22,7 @@ PY=/var/www/scm_project/venv/bin/python
 # BOM은 지우지 않고 모품마다 ERP 조회가 성공했을 때만 바꾸고, BOM이 없는 제품은 ERP에 물어 있으면 새로 등록한다. 결과는 [ERP 마스터 동기화] 화면의 '최근 동기화'에 보인다
 23 3 * * * cd $P && $PY manage.py sync_erp_master >> /var/log/scm_master_sync.log 2>&1
 43 3 * * * cd $P && $PY manage.py sync_erp_master --bom >> /var/log/scm_master_sync.log 2>&1
+# 낮에는 ERP에서 추가·변경된 거래처·품목만 1시간마다 받는다 (ERP에 등록하면 1시간 안에 SCM에 들어온다). BOM은 일요일에만 전체, 평소에는 바뀐 모품만
+7 7-20 * * * cd $P && $PY manage.py sync_erp_master --changes >> /var/log/scm_master_sync.log 2>&1
 # 생산현장지원(성형 가동률·금형 MT) — 기존 그대로 유지
 0 23 * * * cd $P && $PY manage.py sync_erp_daily >> /var/log/erp_sync.log 2>&1

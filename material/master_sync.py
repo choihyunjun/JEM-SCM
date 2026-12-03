@@ -12,7 +12,14 @@
   ERP에 하나씩 물어 있으면 등록한다. 단, 최근 1년 입출고가 있었거나 지금 재고가 있는 제품만 묻는다.
   (2026-12-03 운영: BOM 없는 제품 4,320개 중 약 65%가 ERP에 BOM이 있는데, 그 3분의 2는 올해 움직임이 없는
   단종·휴면 품번이었다. 다시 쓰기 시작하면 움직임이 생긴 날 대상에 들어온다)
+- 변경분만 받기: ERP 조회에는 "확인일시(confirmDt) 이후 추가·변경된 것만" 조건이 있다 (2026-12-03 운영 확인:
+  품목 전체 29,890건 5.7초 ↔ 최근 7일 변경 41건 0.1초, 입력·수정일 기준과 정확히 일치).
+  · 거래처·품목: 낮에 1시간마다 변경분만 받는다(`sync_erp_master --changes`). 새벽 전체 동기화는 그대로 둔다.
+  · BOM: ERP가 모품을 지정해야만 답하므로 모품마다 "바뀐 게 있나"만 먼저 묻고, 있을 때만 다시 받는다.
+    자품 삭제가 변경분에 잡히는지는 확인하지 못했다. 그래서 일요일에는 전체를 다시 받는다.
 """
+from datetime import timedelta
+
 from django.utils import timezone
 
 from .models import MasterSyncRun
@@ -23,6 +30,8 @@ NO_BOM = 'ERP에 BOM 데이터 없음'       # erp_api.sync_single_bom이 돌려
 ACTIVE_DAYS = 365                      # 새 BOM 찾기 대상: 이 기간에 입출고가 있었거나 지금 재고가 있는 제품
 STOP_AFTER_FAILURES = 20               # ERP 조회가 연달아 이만큼 실패하면 ERP 장애로 보고 멈춘다
 AUTO_LINK_MONTHS = 1                   # 새벽 자동 실행에서 입고 이력을 훑는 기간. 매일 돌므로 한 달이면 넉넉하다
+SINCE_MARGIN = timedelta(minutes=30)   # 변경분 기준 시각을 지난 실행 시작보다 이만큼 앞당긴다 (ERP와 시계 차이·실행 중 변경 대비)
+FULL_BOM_WEEKDAY = 6                   # 일요일(월=0)에는 BOM 전체를 다시 받는다
 KEEP_ERRORS = 100                      # 실행 기록에 남기는 오류 품번·사유의 최대 개수
 
 # 화면에 보여 줄 (요약 키, 이름)
@@ -68,6 +77,21 @@ def _keep_errors(summary, error_list):
     """오류가 난 품번과 사유를 실행 기록에 남긴다. 2026-12-03 첫 실행에서 43건이 실패했는데 건수만 남아 원인을 볼 수 없었다."""
     if error_list:
         summary['error_list'] = [str(line)[:200] for line in error_list[:KEEP_ERRORS]]
+
+
+def changed_since(kind):
+    """변경분 조회 기준 시각(ERP 형식 yyyyMMddHHmmss). 성공한 실행 기록이 없으면 None → 전체를 받는다."""
+    run = MasterSyncRun.objects.filter(kind=kind, status=MasterSyncRun.DONE).first()
+    if run is None:
+        return None
+    return timezone.localtime(run.started_at - SINCE_MARGIN).strftime('%Y%m%d%H%M%S')
+
+
+def last_failed_bom_parts():
+    """지난 BOM 실행에서 오류가 난 모품. 변경분만 받는 날에도 이것들은 다시 받는다."""
+    run = MasterSyncRun.objects.filter(kind=BOM).exclude(status=MasterSyncRun.RUNNING).first()
+    lines = (run.summary or {}).get('error_list', []) if run else []
+    return [line.split(': ', 1)[0] for line in lines if ': ' in line]
 
 
 def recorded(kind, func, summarize, trigger=MANUAL, user=None):
@@ -126,29 +150,36 @@ def last_bom_sync_text():
     return timezone.localtime(run.finished_at).strftime('%Y-%m-%d %H:%M') + (' (자동)' if run.trigger == AUTO else '')
 
 
-def refresh_all_bom():
-    """등록된 모품의 BOM을 지우지 않고 하나씩 ERP 값으로 바꾼다. (성공, ERP에 BOM 없음, 오류 수, 오류 목록)
+def refresh_all_bom(confirm_dt=None, always=()):
+    """등록된 모품의 BOM을 지우지 않고 하나씩 ERP 값으로 바꾼다. (성공, 건너뜀, 오류 수, 오류 목록)
 
     모품 하나의 BOM은 ERP 조회가 성공해 자품이 하나라도 왔을 때만 바뀐다 (erp_api.sync_single_bom).
     조회 실패·ERP에 BOM 없음이면 있던 BOM을 그대로 둔다.
+    confirm_dt를 주면 그 시각 이후 ERP에서 바뀐 모품만 다시 받고 나머지는 건너뛴다. always의 모품은 바뀌지 않았어도 받는다.
     """
     from .models import Product
 
     part_nos = list(Product.objects.order_by('part_no').values_list('part_no', flat=True))
-    return _sync_each(part_nos, '중단했습니다. 남은 모품의 BOM은 그대로 둡니다.')
+    return _sync_each(part_nos, '중단했습니다. 남은 모품의 BOM은 그대로 둡니다.', confirm_dt=confirm_dt, always=set(always))
 
 
-def _sync_one(part_no):
+def _sync_one(part_no, confirm_dt=None):
     """(성공 여부, 실패 사유). 예외는 종류까지 사유에 적는다."""
     from . import erp_api
     try:
+        if confirm_dt:                          # 바뀐 게 있나만 먼저 묻는다. 없으면 건너뜀으로 센다
+            ok, items, err = erp_api.fetch_erp_bom(part_no, confirm_dt=confirm_dt)
+            if not ok:
+                return False, err or 'ERP 조회 실패'
+            if not items:
+                return False, NO_BOM
         ok, _count, err = erp_api.sync_single_bom(part_no)
     except Exception as exc:
         return False, f'{type(exc).__name__}: {exc}'
     return ok, err
 
 
-def _sync_each(part_nos, stop_message, skip_registered=False):
+def _sync_each(part_nos, stop_message, skip_registered=False, confirm_dt=None, always=()):
     """품번마다 ERP BOM을 받는다. (성공, ERP에 BOM 없음, 오류 수, 오류 목록)
 
     실패한 품번은 모두 돈 뒤에 한 번 더 시도한다. 10분마다 도는 재고 동기화와 겹쳐 DB 쓰기가 잠깐 막히거나
@@ -161,7 +192,7 @@ def _sync_each(part_nos, stop_message, skip_registered=False):
     for part_no in part_nos:
         if skip_registered and Product.objects.filter(part_no=part_no).exists():
             continue                                   # 이번 실행에서 다른 제품의 반제품으로 이미 들어왔다
-        ok, err = _sync_one(part_no)
+        ok, err = _sync_one(part_no, None if part_no in always else confirm_dt)
         if ok:
             synced, streak = synced + 1, 0
         elif err == NO_BOM:
@@ -175,7 +206,7 @@ def _sync_each(part_nos, stop_message, skip_registered=False):
     if not stopped:
         still = []
         for part_no, _first_error in failed:
-            ok, err = _sync_one(part_no)
+            ok, err = _sync_one(part_no, None if part_no in always else confirm_dt)
             if ok:
                 synced += 1
             elif err == NO_BOM:
@@ -211,9 +242,17 @@ def discover_new_bom():
     return _sync_each(candidates, '새 BOM 찾기를 중단했습니다.', skip_registered=True)
 
 
-def auto_bom():
-    """새벽 자동 실행: 등록된 BOM 갱신 → 새 BOM 찾기."""
-    synced, skipped, errors, error_list = refresh_all_bom()
+def auto_bom(full=False):
+    """새벽 자동 실행: 등록된 BOM 갱신 → 새 BOM 찾기.
+
+    평소에는 지난 성공 실행 이후 ERP에서 바뀐 모품(과 지난번에 오류 난 모품)만 다시 받는다.
+    일요일, full=True, 성공 기록이 없을 때는 전체를 다시 받는다.
+    """
+    confirm_dt = None if full or timezone.localtime().weekday() == FULL_BOM_WEEKDAY else changed_since(BOM)
+    if confirm_dt:
+        synced, skipped, errors, error_list = refresh_all_bom(confirm_dt=confirm_dt, always=last_failed_bom_parts())
+    else:
+        synced, skipped, errors, error_list = refresh_all_bom()
     result = {'synced': synced, 'skipped': skipped, 'errors': errors, 'error_list': list(error_list), 'new': 0}
     if errors and not synced:          # ERP가 아예 답하지 않는다. 새 BOM 찾기는 다음 날로 미룬다
         return result

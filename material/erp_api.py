@@ -274,10 +274,11 @@ def delete_erp_incoming(erp_incoming_no):
     return enqueue_deletion(erp_incoming_no)
 
 
-def fetch_erp_bom(parent_code):
+def fetch_erp_bom(parent_code, confirm_dt=None):
     """
     ERP BOM 조회
     - parent_code: 모품코드 (예: '064133-0010')
+    - confirm_dt: 'yyyyMMddHHmmss'. 주면 그 시각 이후 추가·변경된 자품만 온다 (바뀐 게 없으면 빈 목록)
     Returns: (success: bool, items: list or None, error: str or None)
     """
     if not getattr(settings, 'ERP_ENABLED', False):
@@ -288,6 +289,8 @@ def fetch_erp_bom(parent_code):
         'itemparentCd': parent_code,
         'useYn': '1',
     }
+    if confirm_dt:
+        body['confirmDt'] = confirm_dt
 
     success, data, error = call_erp_api('/apiproxy/api20A00S01001', body)
 
@@ -1029,10 +1032,11 @@ def sync_stock_from_erp():
 # ERP 거래처 동기화
 # =============================================================================
 
-def fetch_erp_vendors(tr_fg='1'):
+def fetch_erp_vendors(tr_fg='1', confirm_dt=None):
     """
     ERP 거래처 조회 (일반거래처, 사용중)
     - tr_fg: 거래처 구분 (1.일반, 2.수출 등)
+    - confirm_dt: 'yyyyMMddHHmmss'. 주면 그 시각 이후 추가·변경된 거래처만 온다
     Returns: (success, items_list, error)
     """
     all_items = []
@@ -1047,6 +1051,8 @@ def fetch_erp_vendors(tr_fg='1'):
             'pagingOffset': offset,
             'pagingCount': page_size,
         }
+        if confirm_dt:
+            body['confirmDt'] = confirm_dt
 
         success, data, error = call_erp_api('/apiproxy/api16S11', body)
         if not success:
@@ -1066,9 +1072,10 @@ def fetch_erp_vendors(tr_fg='1'):
     return True, all_items, None
 
 
-def sync_erp_vendors():
+def sync_erp_vendors(confirm_dt=None):
     """
     ERP 거래처 → SCM Vendor 동기화
+    - confirm_dt를 주면 그 시각 이후 ERP에서 추가·변경된 거래처만 받아 처리한다
     - ERP trCd 기준으로 매칭 (erp_code 또는 code)
     - 없으면 신규 생성, 있으면 업데이트 (실제 값이 달라진 경우만 "갱신"으로 집계)
     Returns: dict with created, updated, unchanged, skipped, errors, total,
@@ -1084,7 +1091,7 @@ def sync_erp_vendors():
 
     cache.set('erp_sync_progress', {'stage': 'ERP 거래처 조회 중...', 'percent': 5}, timeout=300)
 
-    success, items, error = fetch_erp_vendors()
+    success, items, error = fetch_erp_vendors(confirm_dt=confirm_dt) if confirm_dt else fetch_erp_vendors()
     if not success:
         result['errors'].append(f'ERP 거래처 조회 실패: {error}')
         cache.delete('erp_sync_progress')
@@ -1196,15 +1203,18 @@ def sync_erp_vendors():
 # ERP 품목 동기화
 # =============================================================================
 
-def fetch_erp_items(use_yn='1'):
+def fetch_erp_items(use_yn='1', confirm_dt=None):
     """
     ERP 품목정보 조회 (사용중인 품목 전체)
+    - confirm_dt: 'yyyyMMddHHmmss'. 주면 그 시각 이후 추가·변경된 품목만 온다
     Returns: (success, items_list, error)
     """
     body = {
         'coCd': settings.ERP_COMPANY_CODE,
         'useYn': use_yn,
     }
+    if confirm_dt:
+        body['confirmDt'] = confirm_dt
 
     success, data, error = call_erp_api('/apiproxy/api20A00S00701', body)
     if not success:
@@ -1215,9 +1225,10 @@ def fetch_erp_items(use_yn='1'):
     return True, items, None
 
 
-def sync_erp_items():
+def sync_erp_items(confirm_dt=None):
     """
     ERP 품목 → SCM Part 동기화
+    - confirm_dt를 주면 그 시각 이후 ERP에서 추가·변경된 품목만 받아 처리한다
     - itemCd(품번) 기준으로 매칭
     - 없으면 신규 생성, 있으면 업데이트 (실제 값이 달라진 경우만 "갱신"으로 집계)
     - acctFg → account_type 매핑
@@ -1245,7 +1256,7 @@ def sync_erp_items():
 
     cache.set('erp_sync_progress', {'stage': 'ERP 품목 조회 중...', 'percent': 5}, timeout=300)
 
-    success, items, error = fetch_erp_items()
+    success, items, error = fetch_erp_items(confirm_dt=confirm_dt) if confirm_dt else fetch_erp_items()
     if not success:
         result['errors'].append(f'ERP 품목 조회 실패: {error}')
         cache.delete('erp_sync_progress')
