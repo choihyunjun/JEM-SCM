@@ -22,6 +22,7 @@ MANUAL, AUTO = 'manual', 'auto'
 NO_BOM = 'ERP에 BOM 데이터 없음'       # erp_api.sync_single_bom이 돌려주는 문구
 ACTIVE_DAYS = 365                      # 새 BOM 찾기 대상: 이 기간에 입출고가 있었거나 지금 재고가 있는 제품
 STOP_AFTER_FAILURES = 20               # ERP 조회가 연달아 이만큼 실패하면 ERP 장애로 보고 멈춘다
+KEEP_ERRORS = 100                      # 실행 기록에 남기는 오류 품번·사유의 최대 개수
 
 # 화면에 보여 줄 (요약 키, 이름)
 LABELS = {
@@ -50,14 +51,22 @@ def bom_summary(result):
     """(성공, 건너뜀, 오류 수, 오류 목록)"""
     synced, skipped, errors, error_list = result
     summary = {'synced': int(synced), 'skipped': int(skipped), 'errors': int(errors)}
+    _keep_errors(summary, error_list)
     return summary, (str(error_list[0]) if errors and not synced and error_list else '')
 
 
 def auto_bom_summary(result):
     """auto_bom 결과. 새로 찾은 BOM 수(new)가 더 있다."""
     summary = {key: int(result[key]) for key in ('synced', 'new', 'skipped', 'errors')}
+    _keep_errors(summary, result['error_list'])
     failed = result['errors'] and not result['synced'] and not result['new'] and result['error_list']
     return summary, (str(result['error_list'][0]) if failed else '')
+
+
+def _keep_errors(summary, error_list):
+    """오류가 난 품번과 사유를 실행 기록에 남긴다. 2026-12-03 첫 실행에서 43건이 실패했는데 건수만 남아 원인을 볼 수 없었다."""
+    if error_list:
+        summary['error_list'] = [str(line)[:200] for line in error_list[:KEEP_ERRORS]]
 
 
 def recorded(kind, func, summarize, trigger=MANUAL, user=None):
@@ -122,27 +131,59 @@ def refresh_all_bom():
     모품 하나의 BOM은 ERP 조회가 성공해 자품이 하나라도 왔을 때만 바뀐다 (erp_api.sync_single_bom).
     조회 실패·ERP에 BOM 없음이면 있던 BOM을 그대로 둔다.
     """
-    from . import erp_api
     from .models import Product
 
-    synced = skipped = errors = streak = 0
-    error_list = []
-    for part_no in list(Product.objects.order_by('part_no').values_list('part_no', flat=True)):
-        try:
-            ok, _count, err = erp_api.sync_single_bom(part_no)
-        except Exception as exc:
-            ok, err = False, str(exc)
+    part_nos = list(Product.objects.order_by('part_no').values_list('part_no', flat=True))
+    return _sync_each(part_nos, '중단했습니다. 남은 모품의 BOM은 그대로 둡니다.')
+
+
+def _sync_one(part_no):
+    """(성공 여부, 실패 사유). 예외는 종류까지 사유에 적는다."""
+    from . import erp_api
+    try:
+        ok, _count, err = erp_api.sync_single_bom(part_no)
+    except Exception as exc:
+        return False, f'{type(exc).__name__}: {exc}'
+    return ok, err
+
+
+def _sync_each(part_nos, stop_message, skip_registered=False):
+    """품번마다 ERP BOM을 받는다. (성공, ERP에 BOM 없음, 오류 수, 오류 목록)
+
+    실패한 품번은 모두 돈 뒤에 한 번 더 시도한다. 10분마다 도는 재고 동기화와 겹쳐 DB 쓰기가 잠깐 막히거나
+    ERP가 순간 응답하지 않은 경우를 되살리기 위해서다. 연달아 실패해 중단한 경우(ERP 장애)는 다시 시도하지 않는다.
+    """
+    from .models import Product
+
+    synced = skipped = streak = 0
+    failed, stopped = [], ''
+    for part_no in part_nos:
+        if skip_registered and Product.objects.filter(part_no=part_no).exists():
+            continue                                   # 이번 실행에서 다른 제품의 반제품으로 이미 들어왔다
+        ok, err = _sync_one(part_no)
         if ok:
             synced, streak = synced + 1, 0
         elif err == NO_BOM:
             skipped, streak = skipped + 1, 0
         else:
-            errors, streak = errors + 1, streak + 1
-            error_list.append(f'{part_no}: {err}')
+            streak += 1
+            failed.append((part_no, err))
             if streak >= STOP_AFTER_FAILURES:
-                error_list.append(f'ERP 조회가 {streak}번 연달아 실패해 중단했습니다. 남은 모품의 BOM은 그대로 둡니다.')
+                stopped = f'ERP 조회가 {streak}번 연달아 실패해 {stop_message}'
                 break
-    return synced, skipped, errors, error_list
+    if not stopped:
+        still = []
+        for part_no, _first_error in failed:
+            ok, err = _sync_one(part_no)
+            if ok:
+                synced += 1
+            elif err == NO_BOM:
+                skipped += 1
+            else:
+                still.append((part_no, err))
+        failed = still
+    error_list = [f'{part_no}: {err}' for part_no, err in failed] + ([stopped] if stopped else [])
+    return synced, skipped, len(failed), error_list
 
 
 def discover_new_bom():
@@ -154,7 +195,6 @@ def discover_new_bom():
     """
     from orders.models import Part
 
-    from . import erp_api
     from datetime import timedelta
 
     from .models import MaterialStock, MaterialTransaction, Product
@@ -167,26 +207,7 @@ def discover_new_bom():
                   .values_list('part__part_no', flat=True).distinct())
     candidates = sorted(no for no in Part.objects.filter(account_type='FINISHED').values_list('part_no', flat=True)
                         if no and no not in have and no in in_use)
-    found = none = errors = streak = 0
-    error_list = []
-    for part_no in candidates:
-        if Product.objects.filter(part_no=part_no).exists():      # 이번 실행에서 다른 제품의 반제품으로 이미 들어왔다
-            continue
-        try:
-            ok, _count, err = erp_api.sync_single_bom(part_no)
-        except Exception as exc:
-            ok, err = False, str(exc)
-        if ok:
-            found, streak = found + 1, 0
-        elif err == NO_BOM:
-            none, streak = none + 1, 0
-        else:
-            errors, streak = errors + 1, streak + 1
-            error_list.append(f'{part_no}: {err}')
-            if streak >= STOP_AFTER_FAILURES:
-                error_list.append(f'ERP 조회가 {streak}번 연달아 실패해 새 BOM 찾기를 중단했습니다.')
-                break
-    return found, none, errors, error_list
+    return _sync_each(candidates, '새 BOM 찾기를 중단했습니다.', skip_registered=True)
 
 
 def auto_bom():

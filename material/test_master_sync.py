@@ -264,3 +264,42 @@ class DiscoverNewBomTests(TestCase):
         with patch('material.erp_api.fetch_erp_bom', side_effect=self.erp(asked)):
             master_sync.discover_new_bom()
         self.assertIn('F-OLD', asked)
+
+
+class BomErrorRecordTests(TestCase):
+    """2026-12-03 첫 자동 실행: 43건이 실패했는데 건수만 남아 원인을 알 수 없었다."""
+
+    def setUp(self):
+        for no in ('A-1', 'A-2', 'A-3'):
+            Product.objects.create(part_no=no, part_name=no)
+
+    def test_a_failure_that_passes_on_the_second_try_is_not_an_error(self):
+        calls = []
+
+        def erp(part_no):
+            calls.append(part_no)
+            if part_no == 'A-2' and calls.count('A-2') == 1:
+                raise RuntimeError('database is locked')
+            return True, bom_rows(part_no, ('C-1', 1)), None
+
+        with patch('material.erp_api.fetch_erp_bom', side_effect=erp):
+            synced, skipped, errors, error_list = master_sync.refresh_all_bom()
+        self.assertEqual((synced, skipped, errors, error_list), (3, 0, 0, []))
+        self.assertEqual(calls.count('A-2'), 2)
+        self.assertTrue(BOMItem.objects.filter(product__part_no='A-2', child_part_no='C-1').exists())
+
+    @override_settings(ERP_ENABLED=True)
+    def test_part_numbers_and_reasons_are_kept_in_the_run_record_and_the_log(self):
+        def erp(part_no):
+            if part_no == 'A-2':
+                raise RuntimeError('database is locked')
+            return True, bom_rows(part_no, ('C-1', 1)), None
+
+        out = StringIO()
+        with patch('material.erp_api.fetch_erp_bom', side_effect=erp):
+            call_command('sync_erp_master', '--bom', stdout=out)
+        run = MasterSyncRun.objects.get()
+        self.assertEqual((run.status, run.summary['synced'], run.summary['errors']), ('done', 2, 1))
+        self.assertEqual(run.summary['error_list'], ['A-2: RuntimeError: database is locked'])
+        self.assertIn('오류 A-2: RuntimeError: database is locked', out.getvalue())
+        self.assertIn('갱신 2 · 신규 BOM 0 · 오류 1', master_sync.last_runs()['bom']['text'])

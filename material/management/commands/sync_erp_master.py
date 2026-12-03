@@ -34,4 +34,7 @@ class Command(BaseCommand):
                 self.stderr.write(f'{kind} 실패: {exc}')
                 continue
             summary, error = summarize(result)
+            error_list = summary.pop('error_list', [])
             self.stdout.write(f'{kind}: {summary}' + (f' / 오류: {error}' if error else ''))
+            for line in error_list:                    # 오류 품번·사유를 cron 로그에도 남긴다
+                self.stdout.write(f'  오류 {line}')
