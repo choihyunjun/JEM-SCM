@@ -9,7 +9,9 @@
   성공했을 때만 그 모품의 BOM을 바꾼다. ERP가 응답하지 않으면 있던 BOM을 그대로 둔다.
 - 새 BOM 찾기: ERP는 모품을 지정해야만 BOM을 준다(전체 목록 조회가 없다). 그래서 등록된 모품만 갱신하면
   새 제품의 BOM은 영영 들어오지 않는다. 품목 마스터에서 계정구분이 제품인데 SCM에 BOM이 없는 품목을
-  ERP에 하나씩 물어 있으면 등록한다 (2026-12-03 운영: 그런 품목 4,320개, 표본의 절반이 ERP에 BOM 있음).
+  ERP에 하나씩 물어 있으면 등록한다. 단, 최근 1년 입출고가 있었거나 지금 재고가 있는 제품만 묻는다.
+  (2026-12-03 운영: BOM 없는 제품 4,320개 중 약 65%가 ERP에 BOM이 있는데, 그 3분의 2는 올해 움직임이 없는
+  단종·휴면 품번이었다. 다시 쓰기 시작하면 움직임이 생긴 날 대상에 들어온다)
 """
 from django.utils import timezone
 
@@ -18,6 +20,7 @@ from .models import MasterSyncRun
 VENDORS, ITEMS, LINK_VENDORS, BOM = 'vendors', 'items', 'link_vendors', 'bom'
 MANUAL, AUTO = 'manual', 'auto'
 NO_BOM = 'ERP에 BOM 데이터 없음'       # erp_api.sync_single_bom이 돌려주는 문구
+ACTIVE_DAYS = 365                      # 새 BOM 찾기 대상: 이 기간에 입출고가 있었거나 지금 재고가 있는 제품
 STOP_AFTER_FAILURES = 20               # ERP 조회가 연달아 이만큼 실패하면 ERP 장애로 보고 멈춘다
 
 # 화면에 보여 줄 (요약 키, 이름)
@@ -143,18 +146,27 @@ def refresh_all_bom():
 
 
 def discover_new_bom():
-    """품목 마스터의 제품 중 SCM에 BOM이 없는 것을 ERP에 물어, 있으면 등록한다. (새로 등록, ERP에도 없음, 오류 수, 오류 목록)
+    """품목 마스터의 제품 중 SCM에 BOM이 없고 요즘 쓰는 것을 ERP에 물어, 있으면 등록한다. (새로 등록, ERP에도 없음, 오류 수, 오류 목록)
+
+    '요즘 쓰는 것' = 최근 ACTIVE_DAYS일 안에 수불 기록이 있거나 지금 재고가 0이 아닌 제품.
 
     반제품은 등록되는 제품의 자품으로 함께 들어온다 (erp_api.sync_single_bom → sync_sub_boms).
     """
     from orders.models import Part
 
     from . import erp_api
-    from .models import Product
+    from datetime import timedelta
+
+    from .models import MaterialStock, MaterialTransaction, Product
 
     have = set(Product.objects.values_list('part_no', flat=True))
+    since = timezone.now() - timedelta(days=ACTIVE_DAYS)
+    in_use = set(MaterialTransaction.objects.filter(part__account_type='FINISHED', date__gte=since)
+                 .values_list('part__part_no', flat=True).distinct())
+    in_use |= set(MaterialStock.objects.filter(part__account_type='FINISHED').exclude(quantity=0)
+                  .values_list('part__part_no', flat=True).distinct())
     candidates = sorted(no for no in Part.objects.filter(account_type='FINISHED').values_list('part_no', flat=True)
-                        if no and no not in have)
+                        if no and no not in have and no in in_use)
     found = none = errors = streak = 0
     error_list = []
     for part_no in candidates:

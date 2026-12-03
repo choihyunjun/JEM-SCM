@@ -197,6 +197,18 @@ class DiscoverNewBomTests(TestCase):
         Part.objects.create(part_no='F-HAVE', part_name='이미 등록', account_type='FINISHED')
         Part.objects.create(part_no='R-1', part_name='원재료', account_type='RAW')
         Product.objects.create(part_no='F-HAVE', part_name='이미 등록')
+        for no in ('F-NEW', 'F-NOBOM', 'F-HAVE'):
+            self.move(no)
+
+    def move(self, part_no, days_ago=10):
+        """수불 기록 1건: 요즘 쓰는 제품으로 만든다."""
+        from datetime import timedelta
+        from django.utils import timezone
+        from orders.models import Part
+        from .models import MaterialTransaction
+        MaterialTransaction.objects.create(
+            transaction_no=f'MV-{MaterialTransaction.objects.count()}', transaction_type='IN_MANUAL',
+            part=Part.objects.get(part_no=part_no), quantity=1, date=timezone.now() - timedelta(days=days_ago))
 
     def erp(self, asked):
         def answer(part_no):
@@ -228,8 +240,27 @@ class DiscoverNewBomTests(TestCase):
         from orders.models import Part
         for i in range(40):
             Part.objects.create(part_no=f'F-X{i:02d}', part_name='x', account_type='FINISHED')
+            self.move(f'F-X{i:02d}')
         with patch('material.erp_api.fetch_erp_bom', return_value=(False, None, 'timeout')) as erp:
             found, _none, errors, error_list = master_sync.discover_new_bom()
         self.assertEqual((found, errors, erp.call_count), (0, master_sync.STOP_AFTER_FAILURES, master_sync.STOP_AFTER_FAILURES))
         self.assertEqual(Product.objects.count(), 1)
         self.assertIn('중단', error_list[-1])
+
+    def test_products_not_used_for_a_year_are_not_asked_until_they_move_or_hold_stock(self):
+        from orders.models import Part
+        from .models import MaterialStock, Warehouse
+        Part.objects.create(part_no='F-OLD', part_name='단종', account_type='FINISHED')
+        Part.objects.create(part_no='F-STOCK', part_name='재고만 있음', account_type='FINISHED')
+        self.move('F-OLD', days_ago=500)
+        MaterialStock.objects.create(part=Part.objects.get(part_no='F-STOCK'),
+                                     warehouse=Warehouse.objects.create(code='2000', name='w'), quantity=5)
+        asked = []
+        with patch('material.erp_api.fetch_erp_bom', side_effect=self.erp(asked)):
+            master_sync.discover_new_bom()
+        self.assertNotIn('F-OLD', asked)
+        self.assertIn('F-STOCK', asked)
+        self.move('F-OLD', days_ago=1)                         # 다시 쓰기 시작하면 다음 실행에서 묻는다
+        with patch('material.erp_api.fetch_erp_bom', side_effect=self.erp(asked)):
+            master_sync.discover_new_bom()
+        self.assertIn('F-OLD', asked)
