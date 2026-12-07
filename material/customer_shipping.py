@@ -43,7 +43,7 @@ VIEW = 'can_wms_customer_ship_view'
 EDIT = 'can_wms_customer_ship_edit'
 CUSTOMER = '경신'
 FIRST_ARTICLE_LOTS = 3          # 초물 LOT부터 이 개수의 LOT까지 초물 표식을 붙인다
-TABS = ('list', 'info', 'status', 'items', 'uploads')
+TABS = ('list', 'info', 'status', 'overseas', 'items', 'uploads')
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 PASTE_NAME = '붙여넣기'          # 붙여넣어 올린 자료가 올린 기록에 남는 이름
 MAX_PASTE_CHARS = 2_000_000     # 이보다 많으면 파일로 올리게 한다
@@ -808,6 +808,10 @@ def customer_shipping(request):
             'matrix': matrix, 'month': month, 'view': view, 'only_shipped': only_shipped,
             'prev_month': _add_months(month, -1), 'next_month': _add_months(month, 1),
         })
+    elif tab == 'overseas':
+        from .overseas_orders import STATES, overseas_status      # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
+        state = request.GET.get('state') if request.GET.get('state') in dict(STATES) else ''
+        context.update({'overseas': overseas_status(state), 'overseas_state': state, 'overseas_states': STATES})
     elif tab == 'items':
         context['items'] = items
     else:

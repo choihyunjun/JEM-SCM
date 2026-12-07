@@ -91,6 +91,7 @@
         <li class="nav-item"><a class="nav-link {% if tab == 'list' %}active{% endif %}" href="?tab=list">출하리스트</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'info' %}active{% endif %}" href="?tab=info">출하 정보</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'status' %}active{% endif %}" href="?tab=status">출하 현황</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'overseas' %}active{% endif %}" href="?tab=overseas">해외출하 현황</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'items' %}active{% endif %}" href="?tab=items">기준정보 <span class="dtl-pill slate ms-1">{{ item_count }}</span></a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'uploads' %}active{% endif %}" href="?tab=uploads">올린 기록</a></li>
     </ul>
@@ -167,7 +168,7 @@
     </div>
     {% endif %}
 
-    {% if not record_count and tab != 'items' and tab != 'uploads' %}
+    {% if not record_count and tab != 'items' and tab != 'uploads' and tab != 'overseas' %}
     <div class="dtl-card">
         <div class="dtl-card-body text-center py-5">
             <div class="fw-bold mb-1">아직 올린 납품 내역이 없습니다.</div>
@@ -523,6 +524,89 @@
         {% else %}이 기간 품목의 ERP 출고 자료가 아직 없습니다.{% endif %}
     </p>
 
+    {% elif tab == 'overseas' %}
+    {# ============================== 해외출하 현황 ============================== #}
+    <div class="dtl-toolbar">
+        <div class="cs-bar">
+            <a class="btn btn-sm {% if not overseas_state %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=overseas">전체 {{ overseas.total|intcomma }}</a>
+            {% for key, name in overseas_states %}
+            <a class="btn btn-sm {% if overseas_state == key %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=overseas&state={{ key }}">{{ name }} {% if key == 'open' %}{{ overseas.counts.open|intcomma }}{% elif key == 'partial' %}{{ overseas.counts.partial|intcomma }}{% else %}{{ overseas.counts.done|intcomma }}{% endif %}</a>
+            {% endfor %}
+            <span class="cs-head-meta cs-spacer">수주량 <strong>{{ overseas.order_qty|intcomma }}</strong> · 출하 <strong>{{ overseas.shipped|intcomma }}</strong> · 잔량 <strong>{{ overseas.remaining|intcomma }}</strong></span>
+            {% if can_edit %}
+            <button type="button" class="dtl-btn-dark" data-bs-toggle="modal" data-bs-target="#csOverseasModal">
+                <i class="bi bi-upload me-1"></i>해외출하 등록
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="dtl-card">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 cs-table" id="csOverseasTable">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">수주번호</th>
+                        <th>항번</th>
+                        <th>품번</th>
+                        <th>입고요청일</th>
+                        <th class="cs-num">수주량</th>
+                        <th class="cs-num">출하(납품)수량</th>
+                        <th class="cs-num">잔량</th>
+                        <th class="cs-num">진행률</th>
+                        <th>출하상태</th>
+                        <th>송장번호</th>
+                        <th>입하일자</th>
+                        <th>전체비고</th>
+                        {% if can_edit %}<th class="pe-3"></th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                {% for line in overseas.lines %}
+                    <tr>
+                        <td class="ps-3 fw-bold">{{ line.order.order_no }}</td>
+                        <td>{{ line.order.order_line }}</td>
+                        <td>
+                            <span class="fw-bold">{{ line.order.customer_part_no }}</span>
+                            <div class="cs-sub">{% if line.order.part_no and line.order.part_no != line.order.customer_part_no %}{{ line.order.part_no }} · {% endif %}{{ line.order.part_name|truncatechars:34 }}</div>
+                        </td>
+                        <td>{{ line.order.due_date|date:"Y-m-d" }}</td>
+                        <td class="cs-num">{{ line.order.order_qty|intcomma }}</td>
+                        <td class="cs-num fw-bold">{% if line.shipped %}{{ line.shipped|intcomma }}{% else %}<span class="text-muted fw-normal">-</span>{% endif %}</td>
+                        <td class="cs-num">{{ line.remaining|intcomma }}</td>
+                        <td class="cs-num">{% if line.percent is None %}<span class="text-muted">-</span>{% else %}{{ line.percent }}%{% endif %}</td>
+                        <td>
+                            {% if line.state == 'done' %}<span class="dtl-pill green">출하완료</span>
+                            {% elif line.state == 'partial' %}<span class="dtl-pill amber">부분출하</span>
+                            {% else %}<span class="dtl-pill slate">미출하</span>{% endif %}
+                        </td>
+                        <td>
+                            {% for invoice_no, invoice_date in line.invoices %}<div>{{ invoice_no }} <span class="cs-sub">{{ invoice_date|date:"m-d" }}</span></div>{% empty %}<span class="text-muted">-</span>{% endfor %}
+                        </td>
+                        <td>{% for day in line.arrivals %}<div>{{ day|date:"Y-m-d" }}</div>{% empty %}<span class="text-muted">-</span>{% endfor %}</td>
+                        <td class="cs-sub" title="{{ line.order.order_remark }}">{{ line.order.order_remark|truncatechars:30 }}</td>
+                        {% if can_edit %}
+                        <td class="pe-3 text-end">
+                            <form method="post" action="{% url 'material:customer_overseas_delete' line.order.pk %}" class="d-inline"
+                                  onsubmit="return confirm('수주 {{ line.order.order_no }}-{{ line.order.order_line }} {{ line.order.customer_part_no }}을(를) 해외출하 현황에서 뺍니다. 납품 내역은 그대로입니다. 계속할까요?');">
+                                {% csrf_token %}
+                                <button class="btn btn-sm btn-outline-secondary">빼기</button>
+                            </form>
+                        </td>
+                        {% endif %}
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="13" class="text-center text-muted py-4">{% if overseas.total %}이 상태의 수주가 없습니다.{% else %}아직 등록한 해외 수주가 없습니다. [해외출하 등록]으로 {{ customer }} 포털의 해외 수주 내역을 올려 주세요.{% endif %}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <p class="text-muted small">
+        출하(납품)수량은 올려 둔 납품 내역에서 수주번호·수주항번·품번이 모두 같은 줄의 합계입니다. 납품 내역을 올리면 저절로 바뀝니다.
+        {% if overseas.latest %}마지막 등록 {{ overseas.latest.updated_at|date:"Y-m-d H:i" }}{% if overseas.latest.updated_by %} ({{ overseas.latest.updated_by.username }}){% endif %}.{% endif %}
+    </p>
+
     {% elif tab == 'items' %}
     {# ============================== 기준정보 ============================== #}
     <div class="dtl-card">
@@ -640,6 +724,38 @@
     <p class="text-muted small">같은 줄(송장번호·순번·수주·품번·LOT·수량이 모두 같은 줄)은 한 번만 들어갑니다. 기간이 겹치는 파일을 다시 올려도 됩니다. 취소는 가장 마지막에 올린 것만 할 수 있습니다.</p>
     {% endif %}
 </div>
+
+{% if can_edit and tab == 'overseas' %}
+{# 해외출하 등록 #}
+<div class="modal fade" id="csOverseasModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" enctype="multipart/form-data" action="{% url 'material:customer_overseas_upload' %}">
+            {% csrf_token %}
+            <div class="modal-header">
+                <h5 class="modal-title fs-6 fw-bold">해외출하 등록</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body">
+                <label class="dtl-form-label" for="csOverseasFile">엑셀 파일 (.xlsx, .xlsm)</label>
+                <input type="file" class="form-control dtl-form-control" id="csOverseasFile" name="file" accept=".xlsx,.xlsm">
+                <label class="dtl-form-label mt-3" for="csOverseasPaste">또는 엑셀에서 복사해 붙여넣기</label>
+                <textarea class="form-control dtl-form-control cs-paste" id="csOverseasPaste" name="pasted" rows="5" wrap="off" spellcheck="false"
+                          placeholder="머리글 줄(수주번호 … 공급업체)까지 함께 복사한 뒤 여기에 붙여넣습니다 (Ctrl+V)"></textarea>
+                <ul class="text-muted small mt-3 mb-0 ps-3">
+                    <li>{{ customer }} 포털에서 내려받은 해외 수주 내역 파일을 그대로 올립니다.</li>
+                    <li>지금 쓰는 MASTER 엑셀 파일을 올리면 '해외출하' 시트를 읽습니다.</li>
+                    <li>이미 있는 수주(수주번호·항번·품번이 같은 것)는 내용이 달라졌을 때만 고치고, 파일에 없는 수주는 지우지 않습니다.</li>
+                    <li>단가는 읽지 않습니다.</li>
+                </ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="dtl-btn-outline" data-bs-dismiss="modal">닫기</button>
+                <button type="submit" class="dtl-btn-dark">등록</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 {% if can_edit %}
 {# 납품 내역 올리기 #}

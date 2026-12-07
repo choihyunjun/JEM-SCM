@@ -5,6 +5,7 @@ from . import label_reissue, late_defect, molding_report, receipt_price
 from . import market_price, resin_order, resin_yield
 from . import bom_jobs
 from . import customer_shipping
+from . import overseas_orders
 
 app_name = 'material'
 
@@ -24,6 +25,8 @@ urlpatterns = [
     path('customer-shipping/list/add/', customer_shipping.customer_shipping_list_add, name='customer_shipping_list_add'),
     path('customer-shipping/list/<int:row_id>/delete/', customer_shipping.customer_shipping_list_delete, name='customer_shipping_list_delete'),
     path('customer-shipping/excel/', customer_shipping.customer_shipping_excel, name='customer_shipping_excel'),
+    path('customer-shipping/overseas/upload/', overseas_orders.customer_overseas_upload, name='customer_overseas_upload'),
+    path('customer-shipping/overseas/<int:order_id>/delete/', overseas_orders.customer_overseas_delete, name='customer_overseas_delete'),
     
     # 1. 재고/수불 관리
     path('stock/', views.stock_list, name='stock_list'),

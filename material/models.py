@@ -1931,3 +1931,35 @@ class CustomerShipPendingUpload(models.Model):
 
     def __str__(self):
         return f"{self.customer} {self.file_name} (확인 대기 {len(self.rows)}줄)"
+
+
+class CustomerOverseasOrder(models.Model):
+    """고객(경신) 포털의 해외 수주 한 줄. 납품 내역(CustomerShipRecord)과 수주번호·수주항번·품번으로 이어
+    얼마나 출하했는지 계산한다 (엑셀의 해외출하·해외출하현황 시트). 단가는 저장하지 않는다."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    order_no = models.CharField("수주번호", max_length=30)
+    order_line = models.CharField("수주항번", max_length=10)
+    customer_part_no = models.CharField("고객 품번", max_length=50)
+    part_no = models.CharField("진영 품번", max_length=50, blank=True)
+    part_name = models.CharField("품명", max_length=200, blank=True)
+    order_qty = models.BigIntegerField("수주량")
+    due_date = models.DateField("입고요청일")
+    order_remark = models.CharField("전체비고", max_length=200, blank=True)
+    item_remark = models.CharField("품목비고", max_length=200, blank=True)
+    box_qty = models.IntegerField("BOX 수량", null=True, blank=True)
+    pack_qty = models.IntegerField("봉지수량", null=True, blank=True)
+    supplier = models.CharField("공급업체", max_length=100, blank=True)
+    updated_at = models.DateTimeField("등록·수정 일시", auto_now=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="등록한 사람")
+
+    class Meta:
+        verbose_name = "고객 해외 수주"
+        verbose_name_plural = "고객 해외 수주"
+        ordering = ['due_date', 'order_no', 'order_line', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['customer', 'order_no', 'order_line', 'customer_part_no'],
+                                    name='uniq_customer_overseas_order'),
+        ]
+
+    def __str__(self):
+        return f"{self.customer} {self.order_no}-{self.order_line} {self.customer_part_no}"
