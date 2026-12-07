@@ -824,6 +824,8 @@ def customer_shipping(request):
             'month_label': month_start,
             'tag_count': sum(1 for row in rows if row['state'] in ('tag', 'changed')),
         })
+        from .shipping_history import history_context            # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
+        context.update(history_context(request, items))
     elif tab == 'status':
         month, view, only_shipped, matrix = _matrix_from_request(request, items, last_invoice)
         context.update({
@@ -1406,6 +1408,16 @@ def customer_shipping_excel(request):
         if view == 'range':
             label = f"{matrix['first']:%Y%m%d}-{matrix['last']:%Y%m%d}"
         return _sheet_response(workbook, f'{CUSTOMER}_출하현황_{label}.xlsx')
+    if request.GET.get('tab') == 'history':
+        from .shipping_history import HEADERS, WIDTHS, history_query, history_sheet_rows
+        query = history_query(request)
+        if query is None:
+            return _back('info')
+        sheet.title = '출하이력'
+        _write_table(sheet, HEADERS, history_sheet_rows(items, query), {2, 3, 4, 10, 11}, WIDTHS)
+        label = '_'.join(str(part) for part in (query['part'], f"{query['first']:%Y%m%d}" if query['first'] else '',
+                                                f"{query['last']:%Y%m%d}" if query['last'] else '') if part)
+        return _sheet_response(workbook, f'{CUSTOMER}_출하이력_{label}.xlsx')
     summary, _unknown = shipping_summary(items)
     sheet.title = '출하정보'
     headers = ['구분', '고객 품번', '진영 품번', '품명', '박스 포장수량', '누적 출하수량', '최종 LOT',

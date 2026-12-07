@@ -430,6 +430,75 @@
     </div>
     {% endif %}
 
+    <div class="dtl-card mb-3" id="csHistory">
+        <div class="dtl-card-header">
+            <i class="bi bi-clock-history"></i> 출하 이력 조회
+            <form method="get" action="#csHistory" class="cs-bar ms-auto" id="csHistoryForm">
+                <input type="hidden" name="tab" value="info">
+                <input type="text" name="hpart" id="csHistoryPart" class="form-control dtl-form-control" value="{{ history_query.part }}" placeholder="품번 (비우면 전체)" maxlength="50" autocomplete="off" style="width: 13rem;" aria-label="품번">
+                <input type="date" name="hfrom" class="form-control dtl-form-control" value="{{ history_query.first|date:'Y-m-d' }}" aria-label="시작일">
+                <span class="cs-head-meta">~</span>
+                <input type="date" name="hto" class="form-control dtl-form-control" value="{{ history_query.last|date:'Y-m-d' }}" aria-label="끝일">
+                <button type="submit" class="dtl-btn-outline"><i class="bi bi-search me-1"></i>조회</button>
+                {% if history %}
+                <a class="dtl-btn-outline" href="?tab=info">지우기</a>
+                <a class="dtl-btn-outline" href="{% url 'material:customer_shipping_excel' %}?tab=history&hpart={{ history_query.part|urlencode }}&hfrom={{ history_query.first|date:'Y-m-d' }}&hto={{ history_query.last|date:'Y-m-d' }}"><i class="bi bi-file-earmark-excel me-1"></i>엑셀</a>
+                {% endif %}
+            </form>
+            <datalist id="csHistoryParts" hidden>
+                {% for row in rows %}<option value="{{ row.item.part_no }}" data-customer-part-no="{{ row.item.customer_part_no }}" data-name="{{ row.item.part_name }}"></option>{% endfor %}
+            </datalist>
+        </div>
+        {% if history %}
+        <div class="px-3 py-2 cs-head-meta border-bottom">
+            {% if history.count %}
+            {{ history.count|intcomma }}건 · 수량 합계 <strong>{{ history.total_quantity|intcomma }}</strong> · 품번 {{ history.part_count }}개 · LOT {{ history.lot_count|intcomma }}개
+            {% if history.more %} — 최근 {{ history.shown|length|intcomma }}건만 보여 줍니다. 나머지 {{ history.more|intcomma }}건은 기간을 좁히거나 엑셀로 받아 보세요.{% endif %}
+            {% else %}
+            조건에 맞는 출하 이력이 없습니다. 납품 내역(송장)을 올린 날짜까지만 조회됩니다 (최종 송장 날짜 {{ last_invoice|date:"Y-m-d" }}).
+            {% endif %}
+        </div>
+        {% if history.count %}
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 cs-table" id="csHistoryTable">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">송장일자</th>
+                        <th>품번</th>
+                        <th>LOT</th>
+                        <th class="cs-num">수량</th>
+                        <th class="cs-num">박스 수</th>
+                        <th class="cs-num">시리얼</th>
+                        <th>송장번호</th>
+                        <th class="pe-3">납품처</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for line in history.shown %}
+                    <tr>
+                        <td class="ps-3">{{ line.invoice_date|date:"Y-m-d" }}</td>
+                        <td>
+                            <div class="fw-bold">{{ line.part_no }}</div>
+                            <div class="cs-sub">{% if line.customer_part_no != line.part_no %}고객 {{ line.customer_part_no }} · {% endif %}{{ line.part_name|truncatechars:34 }}</div>
+                        </td>
+                        <td>{% if line.lot_date %}{{ line.lot_date|date:"Y-m-d" }}{% else %}<span class="text-muted">없음</span>{% endif %}</td>
+                        <td class="cs-num">{{ line.quantity|intcomma }}</td>
+                        <td class="cs-num">{% if line.boxes %}{{ line.boxes|intcomma }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                        <td class="cs-num">{% if line.serial_start %}<span class="fw-bold">{{ line.serial_start }}{% if line.serial_end != line.serial_start %} ~ {{ line.serial_end }}{% endif %}</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                        <td>{{ line.invoice_no }}</td>
+                        <td class="pe-3">{{ line.destination|default:"-" }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="px-3 py-2 text-muted small border-top">시리얼은 같은 품번·LOT으로 먼저 나간 수량을 지금 기준정보의 박스 포장수량으로 나눠 매긴 번호입니다 (출하리스트와 같은 계산). 박스 포장수량이 도중에 바뀐 품목은 예전 라벨의 번호와 다를 수 있습니다.</div>
+        {% endif %}
+        {% else %}
+        <div class="px-3 py-2 cs-head-meta">품번이나 날짜를 넣고 [조회]를 누르면, 그 품번이 어떤 LOT·몇 번 시리얼로 언제 나갔는지 나옵니다. 아래 표의 품번을 눌러도 됩니다.</div>
+        {% endif %}
+    </div>
+
     <div class="dtl-card">
         <div class="dtl-card-header">
             <i class="bi bi-box-seam"></i> 품목별 출하 정보
@@ -457,7 +526,7 @@
                 {% for row in rows %}
                     <tr>
                         <td class="ps-3">
-                            <div class="fw-bold">{{ row.item.part_no }}</div>
+                            <div class="fw-bold">{% if row.total %}<a class="text-reset text-decoration-none" href="?tab=info&hpart={{ row.item.part_no|urlencode }}#csHistory" title="이 품번의 출하 이력 보기">{{ row.item.part_no }}</a>{% else %}{{ row.item.part_no }}{% endif %}</div>
                             {% if row.item.part_no != row.item.customer_part_no %}<div class="cs-sub">고객 {{ row.item.customer_part_no }}</div>{% endif %}
                         </td>
                         <td>
@@ -1002,6 +1071,17 @@
             document.querySelectorAll('#csInfoTable tbody tr').forEach(function (row) {
                 row.hidden = word !== '' && row.textContent.toLowerCase().indexOf(word) === -1;
             });
+        });
+    }
+
+    // 출하 이력 조회: 품번 칸은 공용 검색 기능으로 고른다 (목록에 없는 글자를 그대로 넣어도 일부 일치로 찾는다)
+    var historyPart = document.getElementById('csHistoryPart');
+    if (historyPart) {
+        ErpSearchPick.attach(historyPart, {
+            items: Array.prototype.slice.call(document.querySelectorAll('#csHistoryParts option')).map(function (option) {
+                return {code: option.value, also: option.dataset.customerPartNo || '', name: option.dataset.name || ''};
+            }),
+            emptyText: '기준정보에 없는 품번입니다 (그대로 조회하면 일부만 맞아도 찾습니다)'
         });
     }
 
