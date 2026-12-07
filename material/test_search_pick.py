@@ -21,6 +21,10 @@ class SearchPickTests(TestCase):
         self.assertIn('window.ErpSearchPick = {attach: attach', html)
         self.assertIn('if (window.ErpSearchPick) { return; }', html)            # 한 화면에 두 번 들어와도 한 번만 만든다
         self.assertNotIn('innerHTML', html)                                     # 품번·품명은 글자로만 넣는다
+        # 파일 맨 위의 설명 글이 화면에 찍히지 않는다 (2026-12-07: 여러 줄 {# #} 설명이 화면 아래에 글자로 나왔다)
+        self.assertTrue(html.lstrip().startswith('<style>'), html[:80])
+        self.assertNotIn('{#', html)
+        self.assertNotIn('공용 검색 기능', html)
 
     def test_stock_move_part_field_uses_the_shared_search(self):
         response = self.client.get(reverse('material:stock_move'))

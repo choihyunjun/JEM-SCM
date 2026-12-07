@@ -1,7 +1,10 @@
-{# 공용 검색 기능: 입력 칸에 글자를 치면 바로 아래에 목록이 뜬다. include 한 화면에서만 동작하므로, 붙이지 않은 화면에는 아무 영향이 없다.
+{% comment %}
+   공용 검색 기능: 입력 칸에 글자를 치면 바로 아래에 목록이 뜬다. include 한 화면에서만 동작하므로, 붙이지 않은 화면에는 아무 영향이 없다.
    · 하나를 고르는 칸: Tab·Enter로 맨 위(또는 화살표로 고른) 줄이 들어간다. ErpSearchPick.attach(입력 칸, 설정)으로 붙인다 (설정은 아래 attach 설명).
    · 조회 조건 칸: 목록은 참고용이다. Enter는 친 글자 그대로 조회하고, 화살표나 마우스로 줄을 골랐을 때만 그 값으로 조회한다.
-     입력 칸에 data-search-pick="filter" data-search-url="검색 주소"를 적어 두면 따로 부르지 않아도 붙는다. #}
+     입력 칸에 data-search-pick="filter" data-search-url="검색 주소"를 적어 두면 따로 부르지 않아도 붙는다.
+   (여러 줄 설명은 comment 태그로 감싼다. 중괄호+샵 표기는 한 줄짜리만 지워지고, 여러 줄이면 화면에 글자로 찍힌다.)
+{% endcomment %}
 <style>
     .erp-pick-menu { position: fixed; z-index: 1080; box-sizing: border-box; width: max-content; max-width: min(40rem, 90vw);
                      max-height: 280px; overflow-y: auto; text-align: left; }
