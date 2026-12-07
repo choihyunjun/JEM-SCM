@@ -47,7 +47,8 @@ TABS = ('list', 'info', 'status', 'overseas', 'items', 'uploads')
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 PASTE_NAME = '붙여넣기'          # 붙여넣어 올린 자료가 올린 기록에 남는 이름
 MAX_PASTE_CHARS = 2_000_000     # 이보다 많으면 파일로 올리게 한다
-ERP_MATCH_DAYS = 7              # ERP 출고일이 송장일보다 이만큼 늦어도 같은 출하로 본다 (보통은 다음 영업일)
+MAX_RANGE_DAYS = 92             # 출하 현황에서 날짜로 지정하는 기간의 최대 일수 (석 달, 날짜마다 한 칸이라 더 길면 표가 너무 넓다)
+ERP_MATCH_DAYS = 7             # ERP 출고일이 송장일보다 이만큼 늦어도 같은 출하로 본다 (보통은 다음 영업일)
 PENDING_GAP_ROWS = 30           # 확인 대기 카드에 보여 줄 차이 줄 수 (넘으면 "외 n곳")
 DESTINATIONS = dict(SHIP_DESTINATIONS)          # 도착처 값 → 이름 (사외창고·송도공장·베트남)
 
@@ -670,8 +671,9 @@ def erp_shipped(part_nos):
     return matched, since
 
 
-def shipping_matrix(items, month, view='day', only_shipped=False):
-    """품목 × 날짜(또는 월) 출하수량 표. view='day'는 그 달의 날짜별, 'month'는 그 달까지 12개월.
+def shipping_matrix(items, month, view='day', only_shipped=False, period=None):
+    """품목 × 날짜(또는 월) 출하수량 표. view='day'는 그 달의 날짜별, 'month'는 그 달까지 12개월,
+    'range'는 period=(시작일, 끝일)로 지정한 기간의 날짜별.
 
     줄마다 cells(수량)와 같은 순서의 marks가 있다: ERP에서도 출고 처리된 칸이면 안내 글, 아니면 빈 글자.
     월별 보기에서는 그 달의 출하가 모두 처리됐을 때만 표시한다.
@@ -682,7 +684,7 @@ def shipping_matrix(items, month, view='day', only_shipped=False):
         columns = [_add_months(first, n) for n in range(12)]
         bucket = _month_start
     else:
-        first, last = month, _add_months(month, 1) - timedelta(days=1)
+        first, last = period if view == 'range' and period else (month, _add_months(month, 1) - timedelta(days=1))
         columns = [first + timedelta(days=n) for n in range((last - first).days + 1)]
         bucket = (lambda day: day)
     sums = defaultdict(int)
@@ -693,7 +695,7 @@ def shipping_matrix(items, month, view='day', only_shipped=False):
         sums[(part_no, bucket(invoice_date))] += quantity or 0
         days[(part_no, bucket(invoice_date))].append(invoice_date)
     erp_dates, erp_since = erp_shipped({part_no for (part_no, _) in sums})
-    if only_shipped and view == 'day':
+    if only_shipped and view != 'month':
         shipped = {column for (_, column) in sums}
         columns = [column for column in columns if column in shipped]
     known = {item.part_no for item in items}
@@ -751,11 +753,27 @@ def _items():
 
 
 def _matrix_from_request(request, items, last_invoice):
+    """출하 현황의 보기 방식과 기간을 주소에서 읽는다. view=range면 from·to(날짜)로 기간을 정한다.
+
+    기간이 비었으면 보던 달 전체, 앞뒤가 바뀌었으면 바로잡고, MAX_RANGE_DAYS일을 넘으면 시작일부터 그만큼만 보여 준다
+    (잘랐으면 matrix['range_cut']이 참).
+    """
     today = timezone.localdate()
     month = _parse_month(request.GET.get('month'), last_invoice or today)
-    view = 'month' if request.GET.get('view') == 'month' else 'day'
+    view = request.GET.get('view') if request.GET.get('view') in ('month', 'range') else 'day'
     only_shipped = request.GET.get('only') == '1'
-    return month, view, only_shipped, shipping_matrix(items, month, view, only_shipped)
+    period, cut = None, False
+    if view == 'range':
+        first = _day(request.GET.get('from')) or month
+        last = _day(request.GET.get('to')) or max(first, _add_months(month, 1) - timedelta(days=1))
+        if last < first:
+            first, last = last, first
+        if (last - first).days >= MAX_RANGE_DAYS:
+            last, cut = first + timedelta(days=MAX_RANGE_DAYS - 1), True
+        period, month = (first, last), _month_start(last)
+    matrix = shipping_matrix(items, month, view, only_shipped, period)
+    matrix['range_cut'] = cut
+    return month, view, only_shipped, matrix
 
 
 @wms_permission_required(VIEW, EDIT)
@@ -770,6 +788,7 @@ def customer_shipping(request):
         'last_invoice': last_invoice, 'record_count': records.count(), 'item_count': len(items),
         'first_article_lots': FIRST_ARTICLE_LOTS, 'destinations': SHIP_DESTINATIONS,
         'max_paste_chars': MAX_PASTE_CHARS, 'erp_match_days': ERP_MATCH_DAYS,
+        'max_range_days': MAX_RANGE_DAYS,
     }
     pending = _pending()
     if pending:
@@ -1369,6 +1388,8 @@ def customer_shipping_excel(request):
             cell.font = Font(bold=True)
         sheet.freeze_panes = 'F2'
         label = month.strftime('%Y-%m') + ('_월별' if view == 'month' else '')
+        if view == 'range':
+            label = f"{matrix['first']:%Y%m%d}-{matrix['last']:%Y%m%d}"
         return _sheet_response(workbook, f'{CUSTOMER}_출하현황_{label}.xlsx')
     summary, _unknown = shipping_summary(items)
     sheet.title = '출하정보'

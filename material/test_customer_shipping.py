@@ -204,6 +204,37 @@ class CalculationTests(TestCase):
         self.assertEqual((month['columns'][0], month['columns'][-1]), (date(2025, 12, 1), date(2026, 11, 1)))
         self.assertEqual(month['rows'][0]['cells'][-2:], [999, 220])
 
+    def test_matrix_for_a_chosen_date_range(self):
+        """출하 현황 '기간 지정': 달을 넘는 기간도 날짜별로 보고, 뒤바뀐 날짜는 바로잡고, 너무 긴 기간은 잘라서 알린다."""
+        self.ship('5061-0194', 100, date(2026, 10, 30), date(2026, 10, 30))
+        self.ship('5061-0194', 70, date(2026, 11, 2), date(2026, 11, 3))
+        self.ship('5061-0194', 999, date(2026, 11, 9), date(2026, 11, 10))       # 기간 밖
+        items = list(CustomerShipItem.objects.all())
+        chosen = shipping_matrix(items, date(2026, 11, 1), view='range', period=(date(2026, 10, 28), date(2026, 11, 4)))
+        self.assertEqual((chosen['columns'][0], chosen['columns'][-1], len(chosen['columns'])),
+                         (date(2026, 10, 28), date(2026, 11, 4), 8))
+        self.assertEqual((chosen['rows'][0]['cells'][2], chosen['rows'][0]['cells'][6], chosen['grand_total']), (100, 70, 170))
+        self.client.force_login(User.objects.create(username='range-test', is_superuser=True))
+        url = reverse('material:customer_shipping')
+        page = self.client.get(url, {'tab': 'status', 'view': 'range', 'from': '2026-11-04', 'to': '2026-10-28'})
+        self.assertContains(page, '2026-10-28 ~ 2026-11-04 합계 <strong>170</strong>', html=False)
+        self.assertContains(page, 'name="from"')
+        self.assertContains(page, '10/30')
+        self.assertNotContains(page, '까지만 보여 줍니다')
+        only = self.client.get(url, {'tab': 'status', 'view': 'range', 'from': '2026-10-28', 'to': '2026-11-04', 'only': '1'})
+        self.assertEqual(only.context['matrix']['columns'], [date(2026, 10, 30), date(2026, 11, 3)])
+        long = self.client.get(url, {'tab': 'status', 'view': 'range', 'from': '2026-01-01', 'to': '2026-12-31'})
+        self.assertEqual(len(long.context['matrix']['columns']), 92)
+        self.assertContains(long, '92일까지 볼 수 있어서 2026-04-02까지만 보여 줍니다')
+        empty = self.client.get(url, {'tab': 'status', 'view': 'range', 'month': '2026-11'})   # 날짜 없이 들어오면 그 달 전체
+        self.assertEqual((empty.context['matrix']['first'], empty.context['matrix']['last']),
+                         (date(2026, 11, 1), date(2026, 11, 30)))
+        excel = self.client.get(reverse('material:customer_shipping_excel'),
+                                {'tab': 'status', 'view': 'range', 'from': '2026-10-28', 'to': '2026-11-04'})
+        sheet = openpyxl.load_workbook(BytesIO(excel.content)).active
+        self.assertEqual([cell.value for cell in sheet[1]][5:], ['10/28', '10/29', '10/30', '10/31', '11/01', '11/02',
+                                                                 '11/03', '11/04'])
+
 
 class ErpShippedTests(TestCase):
     """출하 현황의 녹색 표시: 포털 납품을 ERP 고객출고(OUT_ERP 이력)와 품번·수량으로 짝짓는 규칙.
