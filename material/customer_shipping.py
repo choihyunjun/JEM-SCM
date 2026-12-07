@@ -1,0 +1,919 @@
+"""고객 출하 관리: 고객(경신) 포털의 납품 내역을 올려 두고 출하리스트·출하 정보·출하 현황을 계산해 보여 준다.
+
+엑셀 'MASTER 파일'의 출하수량·출하정보(출하리스트 포함)·출하현황 시트를 대신한다. 조회·계산 전용이라 재고는 바꾸지 않는다.
+계산 규칙(2026-12-07 사용자 확인):
+  - 최종 LOT = 그 품번으로 출하한 제조 LOT 중 가장 늦은 날짜, 최종 시리얼 = 최종 LOT 출하 합계 ÷ 박스 포장수량
+  - 초물 LOT(설변일이 있으면 그날 이후 첫 LOT)부터 LOT 3개까지 초물 표식을 붙인다
+  - 출하리스트: 처음 나가는 LOT이면 "샘플제출 필요" + 시리얼 1번부터, 나간 적 있는 LOT이면 그 LOT의 다음 번호부터.
+    더 늦은 LOT이 이미 나갔으면 선입선출 경고
+"""
+import hashlib
+import math
+import re
+import zipfile
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from io import BytesIO
+from urllib.parse import quote
+
+import openpyxl
+from django.contrib import messages
+from django.db import transaction
+from django.db.models import Max, Sum
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
+
+from orders.access import has_permission
+from orders.decorators import wms_permission_required
+from .models import (SHIP_DESTINATIONS, CustomerShipItem, CustomerShipListRow, CustomerShipRecord,
+                     CustomerShipUpload)
+from .quantities import human_quantity, input_quantity
+
+VIEW = 'can_wms_customer_ship_view'
+EDIT = 'can_wms_customer_ship_edit'
+CUSTOMER = '경신'
+FIRST_ARTICLE_LOTS = 3          # 초물 LOT부터 이 개수의 LOT까지 초물 표식을 붙인다
+TABS = ('list', 'info', 'status', 'items', 'uploads')
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+DESTINATIONS = dict(SHIP_DESTINATIONS)          # 도착처 값 → 이름 (사외창고·송도공장·베트남)
+
+# 포털 파일 머리글(공백 제거·소문자) → 저장 칸
+HEADER_FIELDS = {
+    '수주번호': 'order_no', '수주항번': 'order_line', '품번': 'customer_part_no', '품명': 'part_name',
+    '업체품번': 'part_no', '검사방법': 'inspection', '납품수량': 'quantity', '제조lot': 'lot_no',
+    '비고': 'remark', '전체비고': 'order_remark', 'box수량': 'box_qty', '봉지수량': 'pack_qty',
+    '입하일자': 'arrival_date', '송장번호': 'invoice_no', 'deliveryseq': 'delivery_seq',
+    '송장일자': 'invoice_date', '공급업체': 'destination',
+}
+REQUIRED_FIELDS = ('part_no', 'quantity', 'lot_no', 'invoice_no', 'invoice_date')
+
+
+# ---------------------------------------------------------------------------
+# 값 정리
+# ---------------------------------------------------------------------------
+def _norm(value):
+    return re.sub(r'\s+', '', str(value if value is not None else '')).lower()
+
+
+def _text(value, limit=200):
+    if value is None:
+        return ''
+    if isinstance(value, float) and value == int(value):
+        value = int(value)
+    return str(value).strip()[:limit]
+
+
+def _int(value):
+    if value is None or value == '' or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        return int(Decimal(str(value).replace(',', '').strip()))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _day(value):
+    """yyyymmdd(글자·숫자), yyyy-mm-dd, 엑셀 날짜 칸을 날짜로 바꾼다. 못 바꾸면 None."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    digits = re.sub(r'\D', '', _text(value))
+    if len(digits) != 8:
+        return None
+    try:
+        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+    except ValueError:
+        return None
+
+
+def _whole(value):
+    """사람이 넣은 수량: 1 이상의 정수만 받는다. 빈 칸·소수·0·음수는 None."""
+    try:
+        return int(human_quantity(input_quantity(value)))
+    except ValueError:
+        return None
+
+
+def _padded(value, width):
+    """'10'과 '00010'처럼 파일마다 0 채움이 달라도 같은 값으로 본다."""
+    text = _text(value, 30)
+    return text.zfill(width) if text.isdigit() else text
+
+
+def _row_key(row):
+    """같은 줄인지 판단하는 값. 송장번호+순번만으로는 부족해서(같은 순번에 수량이 다른 줄이 실제로 있다)
+    수주·품번·LOT·수량까지 같아야 같은 줄로 본다."""
+    raw = '|'.join([CUSTOMER, row['invoice_no'], row['delivery_seq'], row['order_no'], row['order_line'],
+                    row['part_no'], row['lot_no'], str(row['quantity'])])
+    return hashlib.sha1(raw.encode('utf-8')).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# 파일 읽기
+# ---------------------------------------------------------------------------
+def _find_table(workbook):
+    """납품 내역 표가 있는 시트, 머리글 줄 번호, 열 위치를 찾는다. MASTER 파일이면 '출하수량' 시트를 먼저 본다."""
+    names = workbook.sheetnames
+    ordered = [n for n in names if n == '출하수량'] + [n for n in names if n != '출하수량']
+    for name in ordered:
+        sheet = workbook[name]
+        for row_no, row in enumerate(sheet.iter_rows(min_row=1, max_row=15, values_only=True), 1):
+            columns = {}
+            for index, cell in enumerate(row):
+                field = HEADER_FIELDS.get(_norm(cell))
+                if field and field not in columns:      # 같은 머리글이 두 번이면 앞의 것(원자료)을 쓴다
+                    columns[field] = index
+            if all(field in columns for field in REQUIRED_FIELDS):
+                return sheet, row_no, columns
+    return None, None, None
+
+
+def read_delivery_rows(workbook):
+    """납품 내역 줄을 읽는다. (시트 이름, 줄 목록, 읽지 못한 줄 번호 목록)"""
+    sheet, header_row, columns = _find_table(workbook)
+    if sheet is None:
+        raise ValueError('납품 내역 표를 찾지 못했습니다. 업체품번·납품수량·제조 LOT·송장번호·송장일자 머리글이 있는 '
+                         '파일인지 확인해 주세요.')
+    rows, problems = [], []
+    for row_no, row in enumerate(sheet.iter_rows(min_row=header_row + 1, values_only=True), header_row + 1):
+        def cell(field):
+            index = columns.get(field)
+            return row[index] if index is not None and index < len(row) else None
+
+        part_no, invoice_no = _text(cell('part_no'), 50), _text(cell('invoice_no'), 30)
+        if not part_no and not invoice_no:
+            continue                                    # 빈 줄 (수식만 걸린 줄 포함)
+        quantity, invoice_date = _int(cell('quantity')), _day(cell('invoice_date'))
+        if not part_no or not invoice_no or quantity is None or invoice_date is None:
+            problems.append(row_no)
+            continue
+        data = {
+            'order_no': _text(cell('order_no'), 30),
+            'order_line': _padded(cell('order_line'), 5),
+            'customer_part_no': _text(cell('customer_part_no'), 50),
+            'part_no': part_no,
+            'part_name': _text(cell('part_name'), 200),
+            'inspection': _text(cell('inspection'), 20),
+            'quantity': quantity,
+            'lot_no': _text(cell('lot_no'), 20),
+            'lot_date': _day(cell('lot_no')),
+            'box_qty': _int(cell('box_qty')),
+            'pack_qty': _int(cell('pack_qty')),
+            'remark': _text(cell('remark'), 200),
+            'order_remark': _text(cell('order_remark'), 200),
+            'arrival_date': _day(cell('arrival_date')),
+            'invoice_no': invoice_no,
+            'delivery_seq': _padded(cell('delivery_seq'), 6),
+            'invoice_date': invoice_date,
+            'destination': _text(cell('destination'), 100),
+        }
+        data['row_key'] = _row_key(data)
+        rows.append(data)
+    return sheet.title, rows, problems
+
+
+def read_master_items(workbook):
+    """MASTER 파일의 '출하정보' 시트 왼쪽 표(품번·부품품번·포장 사양)를 읽는다. 그 시트가 없으면 빈 목록."""
+    name = next((n for n in workbook.sheetnames if n.replace(' ', '').startswith('출하정보')), None)
+    if not name:
+        return []
+    sheet = workbook[name]
+    header_row, columns = None, {}
+    for row_no, row in enumerate(sheet.iter_rows(min_row=1, max_row=10, max_col=12, values_only=True), 1):
+        labels = {}
+        for index, cell in enumerate(row):
+            labels.setdefault(_norm(cell), index)
+        if '품번' in labels and '부품품번' in labels:
+            header_row, columns = row_no, labels
+            break
+    if header_row is None:
+        return []
+
+    def column(prefix):
+        return next((i for label, i in columns.items() if label.startswith(prefix)), None)
+
+    at = {key: column(prefix) for key, prefix in (
+        ('customer_part_no', '품번'), ('part_no', '부품품번'), ('part_name', '품명'), ('box_qty', '박스포장수량'),
+        ('pack_qty', '소포장수량'), ('max_stack', 'box최대적재단수'), ('box_type', '박스종류'),
+        ('mass_production', '양산일정'))}
+    at['customer_part_no'] = columns['품번']
+    items = []
+    for row in sheet.iter_rows(min_row=header_row + 1, max_col=12, values_only=True):
+        def cell(key):
+            index = at.get(key)
+            return row[index] if index is not None and index < len(row) else None
+
+        part_no = _text(cell('part_no'), 50)
+        if not part_no:
+            continue
+        schedule = cell('mass_production')
+        items.append({
+            'customer_part_no': _text(cell('customer_part_no'), 50) or part_no,
+            'part_no': part_no,
+            'part_name': _text(cell('part_name'), 200),
+            'box_qty': max(_int(cell('box_qty')) or 0, 0),
+            'pack_qty': max(_int(cell('pack_qty')) or 0, 0),
+            'max_stack': max(_int(cell('max_stack')) or 0, 0),
+            'box_type': _text(cell('box_type'), 30),
+            'mass_production': schedule.strftime('%Y-%m-%d') if isinstance(schedule, (date, datetime))
+            else _text(schedule, 30),
+        })
+    return items
+
+
+# ---------------------------------------------------------------------------
+# 저장
+# ---------------------------------------------------------------------------
+@transaction.atomic
+def save_delivery_rows(rows, file_name, user):
+    """이미 있는 줄(같은 row_key)은 빼고 새 줄만 넣는다. 올린 기록을 돌려준다."""
+    keys = [row['row_key'] for row in rows]
+    seen = set()
+    for start in range(0, len(keys), 500):
+        seen.update(CustomerShipRecord.objects.filter(row_key__in=keys[start:start + 500])
+                    .values_list('row_key', flat=True))
+    upload = CustomerShipUpload.objects.create(customer=CUSTOMER, file_name=file_name[:200], uploaded_by=user,
+                                               total_rows=len(rows))
+    fresh = []
+    for row in rows:
+        if row['row_key'] in seen:
+            continue
+        seen.add(row['row_key'])
+        fresh.append(CustomerShipRecord(upload=upload, customer=CUSTOMER, **row))
+    CustomerShipRecord.objects.bulk_create(fresh, batch_size=500)
+    dates = [row['invoice_date'] for row in rows]
+    upload.new_rows = len(fresh)
+    upload.duplicate_rows = len(rows) - len(fresh)
+    upload.first_invoice_date = min(dates) if dates else None
+    upload.last_invoice_date = max(dates) if dates else None
+    upload.save()
+    return upload
+
+
+@transaction.atomic
+def add_missing_items(items, user):
+    """기준정보에 없는 품번만 새로 만든다 (이미 있는 품목은 손대지 않는다)."""
+    have = set(CustomerShipItem.objects.filter(customer=CUSTOMER).values_list('part_no', flat=True))
+    order = (CustomerShipItem.objects.filter(customer=CUSTOMER).aggregate(m=Max('sort_order'))['m'] or 0)
+    made = 0
+    for data in items:
+        if data['part_no'] in have:
+            continue
+        have.add(data['part_no'])
+        order += 10
+        CustomerShipItem.objects.create(customer=CUSTOMER, sort_order=order, updated_by=user, **data)
+        made += 1
+    return made
+
+
+# ---------------------------------------------------------------------------
+# 계산
+# ---------------------------------------------------------------------------
+def shipping_summary(items):
+    """품목별 누적 출하·최종 LOT·최종 시리얼·초물 표식 남은 횟수. 엑셀 '출하정보' 시트와 같은 규칙."""
+    by_part = defaultdict(lambda: {'total': 0, 'lots': defaultdict(int), 'last_invoice': None})
+    grouped = (CustomerShipRecord.objects.filter(customer=CUSTOMER)
+               .values_list('part_no', 'lot_date').annotate(q=Sum('quantity'), d=Max('invoice_date')).order_by())
+    for part_no, lot_date, quantity, last_invoice in grouped:
+        entry = by_part[part_no]
+        entry['total'] += quantity or 0
+        if lot_date:
+            entry['lots'][lot_date] += quantity or 0
+        if last_invoice and (entry['last_invoice'] is None or last_invoice > entry['last_invoice']):
+            entry['last_invoice'] = last_invoice
+    rows = []
+    for item in items:
+        entry = by_part.get(item.part_no)
+        row = {'item': item, 'total': 0, 'last_lot': None, 'last_lot_qty': 0, 'last_serial': None,
+               'last_invoice': None, 'first_lot': None, 'lots_since': 0, 'tag_left': 0, 'state': 'none'}
+        lots = entry['lots'] if entry else {}
+        if entry:
+            row['total'], row['last_invoice'] = entry['total'], entry['last_invoice']
+        if lots:
+            row['last_lot'] = max(lots)
+            row['last_lot_qty'] = lots[row['last_lot']]
+            if item.box_qty:
+                row['last_serial'] = math.ceil(row['last_lot_qty'] / item.box_qty)
+            since = sorted(lot for lot in lots if not item.design_change_date or lot >= item.design_change_date)
+            if since:
+                row['first_lot'], row['lots_since'] = since[0], len(since)
+                row['tag_left'] = max(0, FIRST_ARTICLE_LOTS - len(since))
+                row['state'] = 'tag' if row['tag_left'] else 'done'
+            else:                                       # 설변일 이후 출하가 아직 없다 → 다음 출하가 초물
+                row['tag_left'], row['state'] = FIRST_ARTICLE_LOTS, 'changed'
+        else:
+            row['tag_left'] = FIRST_ARTICLE_LOTS         # 출하 이력 없음 → 첫 출하가 초물
+        rows.append(row)
+    known = {item.part_no for item in items}
+    unknown = sorted(part_no for part_no in by_part if part_no not in known)
+    return rows, unknown
+
+
+def _lots_before(ship_date):
+    """그날 출하리스트 계산의 출발점: 품번별 {LOT: 이미 나간 수량}.
+
+    그날보다 앞선 송장일자의 납품 내역에, 납품 내역이 아직 올라오지 않은 앞 날짜의 출하리스트를 더한다
+    (어제 출하분을 아직 안 올렸어도 어제 출하리스트가 있으면 시리얼이 이어진다).
+    돌려주는 값: (품번별 LOT 수량, 납품 내역이 올라와 있는 마지막 송장일, 대신 더한 출하리스트 날짜들)
+    """
+    records = CustomerShipRecord.objects.filter(customer=CUSTOMER, invoice_date__lt=ship_date)
+    covered = records.aggregate(d=Max('invoice_date'))['d']
+    lots = defaultdict(lambda: defaultdict(int))
+    grouped = (records.exclude(lot_date=None).values_list('part_no', 'lot_date')
+               .annotate(q=Sum('quantity')).order_by())
+    for part_no, lot_date, quantity in grouped:
+        lots[part_no][lot_date] += quantity or 0
+    earlier = CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date__lt=ship_date)
+    if covered:
+        earlier = earlier.filter(ship_date__gt=covered)
+    carried = set()
+    for row in earlier:
+        lots[row.part_no][row.lot_date] += row.quantity
+        carried.add(row.ship_date)
+    return lots, covered, sorted(carried)
+
+
+def _list_line(row, item, lots):
+    """출하리스트 한 줄 계산. lots = 이 품번으로 이 줄보다 먼저 나간 {LOT: 수량}."""
+    box_qty = item.box_qty if item else 0
+    shipped = max(lots.get(row.lot_date, 0), 0)                     # 이 LOT으로 이미 나간 수량
+    later = [lot for lot in lots if lot > row.lot_date]
+    line = {
+        'row': row, 'item': item,
+        'new_lot': row.lot_date not in lots,                        # 처음 나가는 LOT → 샘플제출 필요
+        'fifo_lot': max(later) if later else None,                  # 더 늦은 LOT이 이미 나갔다 → 선입선출 경고
+        'boxes': None, 'loose': 0, 'serial_start': None, 'serial_end': None,
+        'lot_text': row.lot_date.strftime('%Y%m%d'), 'tag_order': 0, 'first_article': False, 'invoice': None,
+    }
+    if box_qty:
+        line['boxes'] = math.ceil(row.quantity / box_qty)
+        line['loose'] = row.quantity % box_qty                      # 0이 아니면 마지막 박스가 덜 찬다
+        line['serial_start'] = math.ceil(shipped / box_qty) + 1
+        line['serial_end'] = line['serial_start'] + line['boxes'] - 1
+    basis = item.design_change_date if item else None
+    if not basis or row.lot_date >= basis:
+        since = {lot for lot in lots if not basis or lot >= basis}
+        order = sorted(since | {row.lot_date}).index(row.lot_date) + 1
+        line['first_article'] = not since                           # (설변 이후) 처음 나가는 LOT
+        line['tag_order'] = order if order <= FIRST_ARTICLE_LOTS else 0
+    return line
+
+
+def _invoice_check(ship_date, lines):
+    """그날 송장(납품 내역)이 올라와 있으면 출하리스트와 품번·LOT·수량을 맞춰 본다 (엑셀 '검증' 시트).
+
+    줄 순서가 아니라 품번+LOT 묶음의 합계로 비교한다. 돌려주는 값: (그날 송장이 있는지, 리스트에 없는 송장 줄)
+    """
+    invoiced = defaultdict(int)
+    grouped = (CustomerShipRecord.objects.filter(customer=CUSTOMER, invoice_date=ship_date)
+               .values_list('part_no', 'lot_date').annotate(q=Sum('quantity')).order_by())
+    for part_no, lot_date, quantity in grouped:
+        invoiced[(part_no, lot_date)] += quantity or 0
+    if not invoiced:
+        return False, []
+    listed = defaultdict(int)
+    for line in lines:
+        listed[(line['row'].part_no, line['row'].lot_date)] += line['row'].quantity
+    for line in lines:
+        key = (line['row'].part_no, line['row'].lot_date)
+        if key not in invoiced:
+            line['invoice'] = {'state': 'missing'}
+        elif invoiced[key] == listed[key]:
+            line['invoice'] = {'state': 'same'}
+        else:
+            line['invoice'] = {'state': 'differ', 'quantity': invoiced[key]}
+    extra = [{'part_no': part_no, 'lot_date': lot_date, 'quantity': quantity}
+             for (part_no, lot_date), quantity in invoiced.items() if (part_no, lot_date) not in listed]
+    extra.sort(key=lambda entry: (entry['part_no'], entry['lot_date'] or date.min))
+    return True, extra
+
+
+def shipping_list(ship_date, items):
+    """그날 출하리스트. 줄마다 검증(샘플제출)·박스 수·시리얼·초물 여부를 계산한다 (엑셀 '경신 출하리스트').
+
+    위쪽 줄이 아래쪽 줄의 출발점이 된다: 같은 품번·같은 LOT을 두 줄로 넣으면 시리얼이 이어진다.
+    계산값은 저장하지 않으므로, 납품 내역을 뒤늦게 올리면 그 뒤 날짜의 리스트가 알아서 다시 맞춰진다.
+    """
+    by_part = {item.part_no: item for item in items}
+    lots, covered, carried = _lots_before(ship_date)
+    lines = []
+    for row in CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('id'):
+        part_lots = lots[row.part_no]
+        lines.append(_list_line(row, by_part.get(row.part_no), part_lots))
+        part_lots[row.lot_date] += row.quantity
+    has_invoice, extra = _invoice_check(ship_date, lines)
+    hints = []                                                      # 입력 칸 아래에 보여 줄 품번별 현재 기준값
+    for item in items:
+        part_lots = lots.get(item.part_no) or {}
+        last_lot = max(part_lots) if part_lots else None
+        serial = (math.ceil(max(part_lots[last_lot], 0) / item.box_qty) if last_lot and item.box_qty else None)
+        hints.append({'item': item, 'last_lot': last_lot, 'last_serial': serial})
+    return {
+        'lines': lines, 'hints': hints, 'covered': covered, 'carried': carried,
+        'has_invoice': has_invoice, 'invoice_extra': extra,
+        'total_quantity': sum(line['row'].quantity for line in lines),
+        'total_boxes': sum(line['boxes'] or 0 for line in lines),
+        'sample_count': sum(1 for line in lines if line['new_lot']),
+        'fifo_count': sum(1 for line in lines if line['fifo_lot']),
+        'invoice_problems': len(extra) + sum(1 for line in lines
+                                             if line['invoice'] and line['invoice']['state'] != 'same'),
+    }
+
+
+def _month_start(day):
+    return day.replace(day=1)
+
+
+def _add_months(day, count):
+    index = day.year * 12 + day.month - 1 + count
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def shipping_matrix(items, month, view='day', only_shipped=False):
+    """품목 × 날짜(또는 월) 출하수량 표. view='day'는 그 달의 날짜별, 'month'는 그 달까지 12개월."""
+    if view == 'month':
+        first = _add_months(month, -11)
+        last = _add_months(month, 1) - timedelta(days=1)
+        columns = [_add_months(first, n) for n in range(12)]
+        bucket = _month_start
+    else:
+        first, last = month, _add_months(month, 1) - timedelta(days=1)
+        columns = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+        bucket = (lambda day: day)
+    sums = defaultdict(int)
+    grouped = (CustomerShipRecord.objects.filter(customer=CUSTOMER, invoice_date__gte=first, invoice_date__lte=last)
+               .values_list('part_no', 'invoice_date').annotate(q=Sum('quantity')).order_by())
+    for part_no, invoice_date, quantity in grouped:
+        sums[(part_no, bucket(invoice_date))] += quantity or 0
+    if only_shipped and view == 'day':
+        shipped = {column for (_, column) in sums}
+        columns = [column for column in columns if column in shipped]
+    known = {item.part_no for item in items}
+    extra = sorted({part_no for (part_no, _) in sums if part_no not in known})
+    rows = []
+    for item, part_no in [(item, item.part_no) for item in items] + [(None, part_no) for part_no in extra]:
+        cells = [sums.get((part_no, column), 0) for column in columns]
+        rows.append({'item': item, 'part_no': part_no, 'cells': cells, 'total': sum(cells)})
+    totals = [sum(row['cells'][index] for row in rows) for index in range(len(columns))]
+    return {'columns': columns, 'rows': rows, 'totals': totals, 'grand_total': sum(totals),
+            'first': first, 'last': last}
+
+
+# ---------------------------------------------------------------------------
+# 화면
+# ---------------------------------------------------------------------------
+def _back(tab='info', **params):
+    query = '&'.join([f'tab={tab}'] + [f'{key}={quote(str(value))}' for key, value in params.items() if value])
+    return redirect(f"{reverse('material:customer_shipping')}?{query}")
+
+
+def _parse_month(text, fallback):
+    try:
+        year, month = str(text).split('-')[:2]
+        return date(int(year), int(month), 1)
+    except (ValueError, TypeError):
+        return _month_start(fallback)
+
+
+def _items():
+    return list(CustomerShipItem.objects.filter(customer=CUSTOMER))
+
+
+def _matrix_from_request(request, items, last_invoice):
+    today = timezone.localdate()
+    month = _parse_month(request.GET.get('month'), last_invoice or today)
+    view = 'month' if request.GET.get('view') == 'month' else 'day'
+    only_shipped = request.GET.get('only') == '1'
+    return month, view, only_shipped, shipping_matrix(items, month, view, only_shipped)
+
+
+@wms_permission_required(VIEW, EDIT)
+def customer_shipping(request):
+    tab = request.GET.get('tab') if request.GET.get('tab') in TABS else 'list'
+    items = _items()
+    today = timezone.localdate()
+    records = CustomerShipRecord.objects.filter(customer=CUSTOMER)
+    last_invoice = records.aggregate(d=Max('invoice_date'))['d']
+    context = {
+        'tab': tab, 'customer': CUSTOMER, 'can_edit': has_permission(request.user, EDIT),
+        'last_invoice': last_invoice, 'record_count': records.count(), 'item_count': len(items),
+        'first_article_lots': FIRST_ARTICLE_LOTS, 'destinations': SHIP_DESTINATIONS,
+    }
+    if tab == 'list':
+        ship_date = _day(request.GET.get('date')) or today
+        recent = (CustomerShipListRow.objects.filter(customer=CUSTOMER).values_list('ship_date', flat=True)
+                  .distinct().order_by('-ship_date')[:6])
+        context.update({
+            'ship': shipping_list(ship_date, items), 'ship_date': ship_date, 'today': today,
+            'prev_day': ship_date - timedelta(days=1), 'next_day': ship_date + timedelta(days=1),
+            'recent_dates': list(recent),
+        })
+    elif tab == 'info':
+        rows, unknown = shipping_summary(items)
+        month_start = _month_start(today)
+        context.update({
+            'rows': rows, 'unknown_parts': unknown,
+            'shipped_item_count': sum(1 for row in rows if row['total']),
+            'month_total': records.filter(invoice_date__gte=month_start).aggregate(q=Sum('quantity'))['q'] or 0,
+            'month_label': month_start,
+            'tag_count': sum(1 for row in rows if row['state'] in ('tag', 'changed')),
+        })
+    elif tab == 'status':
+        month, view, only_shipped, matrix = _matrix_from_request(request, items, last_invoice)
+        context.update({
+            'matrix': matrix, 'month': month, 'view': view, 'only_shipped': only_shipped,
+            'prev_month': _add_months(month, -1), 'next_month': _add_months(month, 1),
+        })
+    elif tab == 'items':
+        context['items'] = items
+    else:
+        uploads = list(CustomerShipUpload.objects.filter(customer=CUSTOMER).select_related('uploaded_by')[:50])
+        context.update({'uploads': uploads, 'latest_upload_id': uploads[0].pk if uploads else None})
+    return render(request, 'material/customer_shipping.html', context)
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_list_add(request):
+    """출하리스트에 한 줄 추가 (엑셀의 입력 줄 + [추가] 매크로). 검증·시리얼은 화면에서 계산해 보여 준다."""
+    ship_date = _day(request.POST.get('ship_date'))
+    if ship_date is None:
+        messages.error(request, '출하일을 확인해 주세요.')
+        return _back('list')
+
+    def back(text=None):
+        if text:
+            messages.error(request, text)
+        return _back('list', date=ship_date.isoformat())
+
+    code = _text(request.POST.get('part_no'), 50)
+    if not code:
+        return back('품번을 넣어 주세요.')
+    known = CustomerShipItem.objects.filter(customer=CUSTOMER)
+    item = known.filter(part_no=code).first() or known.filter(customer_part_no=code).first()
+    if item is None:
+        return back(f"'{code}'은(는) 기준정보에 없는 품번입니다. 기준정보 탭에서 먼저 등록해 주세요.")
+    if not item.box_qty:
+        return back(f'{item.part_no}은(는) 박스 포장수량이 없어 박스 수와 시리얼을 계산할 수 없습니다. '
+                    '기준정보에서 먼저 넣어 주세요.')
+    lot_date = _day(request.POST.get('lot_date'))
+    if lot_date is None:
+        return back('LOT(제조일)을 날짜로 넣어 주세요.')
+    if lot_date > ship_date:
+        return back(f'LOT(제조일) {lot_date:%Y-%m-%d}이 출하일 {ship_date:%Y-%m-%d}보다 늦습니다. 날짜를 확인해 주세요.')
+    quantity_text = (request.POST.get('quantity') or '').strip()
+    boxes_text = (request.POST.get('boxes') or '').strip()
+    if quantity_text:
+        quantity = _whole(quantity_text)
+    else:                                               # 수량을 비우면 박스 수 × 박스 포장수량
+        boxes = _whole(boxes_text) if boxes_text else None
+        quantity = boxes * item.box_qty if boxes else None
+    if not quantity:
+        return back('박스 수나 수량을 1 이상의 정수로 넣어 주세요.')
+    destination = request.POST.get('destination')
+    if destination not in DESTINATIONS:                 # 안 골랐으면 그 품목의 기본 도착처
+        destination = item.destination
+    row = CustomerShipListRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=item.part_no,
+                                             lot_date=lot_date, quantity=quantity, destination=destination,
+                                             created_by=request.user)
+    line = next(entry for entry in shipping_list(ship_date, [item])['lines'] if entry['row'].pk == row.pk)
+    messages.success(request, f"{item.part_no} · LOT {lot_date:%Y-%m-%d} · {quantity:,}개를 넣었습니다"
+                              f" ({DESTINATIONS[destination]}). "
+                              f"박스 {line['boxes']:,}개, 시리얼 {line['serial_start']}~{line['serial_end']}"
+                              f"{', 샘플제출 필요' if line['new_lot'] else ''}.")
+    if line['fifo_lot']:
+        messages.warning(request, f"선입선출 경고: {item.part_no}은(는) 더 늦은 LOT {line['fifo_lot']:%Y-%m-%d}이 "
+                                  '이미 출하됐습니다. LOT을 다시 확인해 주세요.')
+    return back()
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_list_delete(request, row_id):
+    row = get_object_or_404(CustomerShipListRow, pk=row_id, customer=CUSTOMER)
+    ship_date = row.ship_date
+    label = f'{row.part_no} · LOT {row.lot_date:%Y-%m-%d} · {row.quantity:,}개'
+    row.delete()
+    messages.success(request, f'{label} 줄을 출하리스트에서 뺐습니다. 아래 줄의 시리얼은 다시 계산됩니다.')
+    return _back('list', date=ship_date.isoformat())
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_upload(request):
+    tab = request.POST.get('tab') if request.POST.get('tab') in TABS else 'info'
+    back_date = _day(request.POST.get('date')) if tab == 'list' else None    # 출하리스트에서 올렸으면 보던 날짜로
+
+    def back():
+        return _back(tab, date=back_date.isoformat() if back_date else '')
+
+    upload_file = request.FILES.get('file')
+    if not upload_file:
+        messages.error(request, '올릴 파일을 선택해 주세요.')
+        return back()
+    name = upload_file.name or ''
+    if not name.lower().endswith(('.xlsx', '.xlsm')):
+        messages.error(request, '엑셀 파일(.xlsx, .xlsm)만 올릴 수 있습니다. 옛 형식(.xls)이나 CSV는 엑셀에서 '
+                                '"다른 이름으로 저장 → Excel 통합 문서(.xlsx)"로 바꿔서 올려 주세요.')
+        return back()
+    if upload_file.size > MAX_UPLOAD_BYTES:
+        messages.error(request, '파일이 너무 큽니다 (30MB 초과).')
+        return back()
+    try:
+        workbook = openpyxl.load_workbook(upload_file, read_only=True, data_only=True, keep_links=False)
+    except Exception:
+        messages.error(request, '엑셀 파일을 열지 못했습니다. 파일이 손상됐거나 암호가 걸려 있는지 확인해 주세요.')
+        return back()
+    try:
+        sheet_name, rows, problems = read_delivery_rows(workbook)
+        master_items = read_master_items(workbook)
+    except ValueError as error:
+        messages.error(request, str(error))
+        return back()
+    finally:
+        workbook.close()
+    if not rows:
+        messages.error(request, f"'{sheet_name}' 시트에서 읽을 수 있는 납품 내역이 없습니다.")
+        return back()
+    upload = save_delivery_rows(rows, name, request.user)
+    made_items = add_missing_items(master_items, request.user) if master_items else 0
+    text = (f"'{sheet_name}' 시트 {upload.total_rows:,}줄 중 새로 넣은 줄 {upload.new_rows:,}건, "
+            f"이미 있어서 뺀 줄 {upload.duplicate_rows:,}건")
+    if made_items:
+        text += f", 품목 기준정보 {made_items}개 추가"
+    messages.success(request, text + '.')
+    if problems:
+        shown = ', '.join(map(str, problems[:10])) + (' …' if len(problems) > 10 else '')
+        messages.warning(request, f'읽지 못해 건너뛴 줄 {len(problems)}건 (엑셀 줄 번호: {shown}). '
+                                  '업체품번·송장번호·납품수량·송장일자 중 빈 칸이 있는 줄입니다.')
+    return back()
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_upload_cancel(request, upload_id):
+    upload = get_object_or_404(CustomerShipUpload, pk=upload_id, customer=CUSTOMER)
+    latest = CustomerShipUpload.objects.filter(customer=CUSTOMER).first()
+    if not latest or latest.pk != upload.pk:
+        # 뒤에 올린 파일이 같은 줄을 '중복'으로 건너뛰었을 수 있어, 가장 마지막 것만 되돌릴 수 있게 한다.
+        messages.error(request, '가장 마지막에 올린 것만 취소할 수 있습니다.')
+        return _back('uploads')
+    count = upload.records.count()
+    upload.delete()
+    messages.success(request, f'마지막 올리기를 취소했습니다. 납품 내역 {count:,}건을 뺐습니다.')
+    return _back('uploads')
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_item_save(request):
+    item_id = request.POST.get('item_id')
+    item = get_object_or_404(CustomerShipItem, pk=item_id, customer=CUSTOMER) if item_id else None
+    part_no = _text(request.POST.get('part_no'), 50)
+    if not part_no:
+        messages.error(request, '진영 품번은 꼭 넣어야 합니다.')
+        return _back('items')
+    clash = CustomerShipItem.objects.filter(customer=CUSTOMER, part_no=part_no)
+    if item:
+        clash = clash.exclude(pk=item.pk)
+    if clash.exists():
+        messages.error(request, f'진영 품번 {part_no}은(는) 이미 등록돼 있습니다.')
+        return _back('items')
+    numbers = {}
+    for field, label in (('box_qty', '박스 포장수량'), ('pack_qty', '소포장 수량'), ('max_stack', '최대 적재 단수'),
+                         ('sort_order', '표시 순서')):
+        raw = (request.POST.get(field) or '').strip()
+        value = _int(raw) if raw else 0
+        if value is None or value < 0:
+            messages.error(request, f'{label}은(는) 0 이상의 숫자로 넣어 주세요.')
+            return _back('items')
+        numbers[field] = value
+    change_text = (request.POST.get('design_change_date') or '').strip()
+    change_date = _day(change_text) if change_text else None
+    if change_text and change_date is None:
+        messages.error(request, '설변일 날짜 형식이 올바르지 않습니다.')
+        return _back('items')
+    if item is None:
+        item = CustomerShipItem(customer=CUSTOMER)
+        if not numbers['sort_order']:
+            last = CustomerShipItem.objects.filter(customer=CUSTOMER).aggregate(m=Max('sort_order'))['m'] or 0
+            numbers['sort_order'] = last + 10
+    item.part_no = part_no
+    item.customer_part_no = _text(request.POST.get('customer_part_no'), 50) or part_no
+    item.part_name = _text(request.POST.get('part_name'), 200)
+    item.group = _text(request.POST.get('group'), 50)
+    item.box_type = _text(request.POST.get('box_type'), 30)
+    item.mass_production = _text(request.POST.get('mass_production'), 30)
+    item.design_change_date = change_date
+    destination = request.POST.get('destination')
+    if destination in DESTINATIONS:                     # 칸이 없는 옛 화면에서 저장해도 기존 값을 지키도록
+        item.destination = destination
+    for field, value in numbers.items():
+        setattr(item, field, value)
+    item.updated_by = request.user
+    item.save()
+    messages.success(request, f'{item.customer_part_no} 기준정보를 저장했습니다.')
+    return _back('items')
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_item_delete(request, item_id):
+    item = get_object_or_404(CustomerShipItem, pk=item_id, customer=CUSTOMER)
+    label = item.customer_part_no
+    item.delete()
+    messages.success(request, f'{label} 기준정보를 지웠습니다. 납품 내역은 그대로 남아 있습니다.')
+    return _back('items')
+
+
+# ---------------------------------------------------------------------------
+# 엑셀 내려받기
+# ---------------------------------------------------------------------------
+HEAD_FONT = Font(bold=True, color='FFFFFF')
+HEAD_FILL = PatternFill('solid', fgColor='374151')
+
+
+def _hide_text_number_marks(data, cells):
+    """'숫자가 글자로 저장됨' 초록 삼각형을 그 칸들에서 끈다 (LOT 변환은 원래 양식에서도 글자다).
+
+    openpyxl에는 이 설정을 쓰는 기능이 없어서, 저장한 파일의 첫 시트에 한 줄을 끼워 넣는다.
+    """
+    mark = f'<ignoredErrors><ignoredError sqref="{cells}" numberStoredAsText="1"/></ignoredErrors>'.encode()
+    result = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(result, 'w', zipfile.ZIP_DEFLATED) as target:
+        for info in source.infolist():
+            content = source.read(info.filename)
+            if info.filename == 'xl/worksheets/sheet1.xml' and b'<ignoredErrors' not in content:
+                content = content.replace(b'</worksheet>', mark + b'</worksheet>')
+            target.writestr(info, content)
+    return result.getvalue()
+
+
+def _sheet_response(workbook, file_name, text_number_cells=None):
+    buffer = BytesIO()
+    workbook.save(buffer)
+    data = buffer.getvalue()
+    if text_number_cells:
+        data = _hide_text_number_marks(data, text_number_cells)
+    response = HttpResponse(data, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(file_name)}"
+    return response
+
+
+def _write_table(sheet, headers, rows, text_columns, widths):
+    """머리글 한 줄 + 자료. text_columns의 칸은 '='로 시작해도 수식이 아니라 글자로 둔다."""
+    sheet.append(headers)
+    for cell in sheet[1]:
+        cell.font, cell.fill = HEAD_FONT, HEAD_FILL
+        cell.alignment = Alignment(horizontal='center', vertical='center')
+    for row_no, values in enumerate(rows, 2):
+        for column, value in enumerate(values, 1):
+            cell = sheet.cell(row_no, column, value)
+            if column in text_columns:
+                cell.data_type = 's'
+            elif isinstance(value, (int, float)):
+                cell.number_format = '#,##0'
+            elif isinstance(value, date):
+                cell.number_format = 'yyyy-mm-dd'
+    for index, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.freeze_panes = 'A2'
+
+
+# 엑셀 '경신 출하리스트' 양식 (MASTER 파일 '출하정보' 시트 P7:X43에서 옮긴 값)
+LIST_HEADERS = ['부품품번', 'LOT', '검증', '수량', '라벨발행\n(박스수량)', '시리얼(시작)', '시리얼(종료)', '초물여부', 'LOT 변환']
+LIST_WIDTHS = [19.14, 15.43, 13, 15.43, 15.43, 13, 13, 10.71, 16.14]
+LIST_FORM_ROWS = 35                                     # 빈 줄까지 포함한 양식의 줄 수
+LIST_CALC_COLUMNS = (3, 5, 6, 7, 8, 9)                  # 계산으로 채워지는 칸 → 옅은 회색
+LIST_NUMBER = '_-* #,##0_-;\\-* #,##0_-;_-* "-"_-;_-@_-'
+DESTINATION_FILLS = {'songdo': 'B5E6A2', 'vietnam': 'F6C6AD'}      # 수량 칸 색: 송도공장 녹색, 베트남 주황색
+
+
+def _tag_text(line):
+    if line['first_article']:
+        return '초물'
+    if line['tag_order']:
+        return f"초물 표식 {line['tag_order']}/{FIRST_ARTICLE_LOTS}"
+    return '이상없음'
+
+
+def _write_list_form(sheet, ship_date, ship):
+    """출하리스트를 엑셀 양식 그대로 쓴다: 제목, 빨간 머리글, 계산 칸 회색, 샘플제출 필요·초물은 분홍, 수량 칸은 도착처 색."""
+    sheet.title = '출하리스트'
+    side = Side(style='thin', color='000000')
+    box = Border(left=side, right=side, top=side, bottom=side)
+    center = Alignment(horizontal='center', vertical='center')
+    body = Font(name='맑은 고딕', size=10)
+    gray = PatternFill('solid', fgColor='F2F2F2')
+    alert_fill, alert_font = PatternFill('solid', fgColor='FFC7CE'), Font(name='맑은 고딕', size=10, color='9C0006')
+
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(LIST_HEADERS))
+    title = sheet.cell(1, 1, f'{CUSTOMER} 출하리스트')
+    title.font, title.alignment = Font(name='맑은 고딕', size=18, bold=True), center
+    sheet.row_dimensions[1].height = 30.75
+    for column, text in enumerate(LIST_HEADERS, 1):
+        cell = sheet.cell(2, column, text)
+        cell.font = Font(name='맑은 고딕', size=11, bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='C00000')
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        cell.border = box
+        sheet.column_dimensions[get_column_letter(column)].width = LIST_WIDTHS[column - 1]
+    sheet.row_dimensions[2].height = 36.75
+
+    lines = ship['lines']
+    row_count = max(LIST_FORM_ROWS, len(lines))
+    for index in range(row_count):
+        row_no = index + 3
+        line = lines[index] if index < len(lines) else None
+        values = [None] * len(LIST_HEADERS)
+        if line:
+            values = [line['row'].part_no, line['row'].lot_date, '샘플제출 필요' if line['new_lot'] else '샘플제출 완료',
+                      line['row'].quantity, line['boxes'], line['serial_start'], line['serial_end'], _tag_text(line),
+                      line['lot_text']]
+        sheet.row_dimensions[row_no].height = 30.75
+        for column, value in enumerate(values, 1):
+            cell = sheet.cell(row_no, column, value)
+            cell.font, cell.alignment, cell.border = body, center, box
+            if column in LIST_CALC_COLUMNS:
+                cell.fill = gray
+            if column in (1, 3, 8, 9) and value is not None:
+                cell.data_type = 's'                    # '='로 시작해도 수식이 아니라 글자로 둔다
+            elif column == 2:
+                cell.number_format = 'yyyy-mm-dd'
+            elif column in (4, 5):
+                cell.number_format = LIST_NUMBER
+            elif column in (6, 7):
+                cell.number_format = '0'
+        if line:
+            if line['new_lot']:
+                sheet.cell(row_no, 3).fill, sheet.cell(row_no, 3).font = alert_fill, alert_font
+            if line['tag_order']:
+                sheet.cell(row_no, 8).fill, sheet.cell(row_no, 8).font = alert_fill, alert_font
+            color = DESTINATION_FILLS.get(line['row'].destination)
+            if color:
+                sheet.cell(row_no, 4).fill = PatternFill('solid', fgColor=color)
+
+    # 양식 밖(표 아래)에 참고 줄: 출하일·색 뜻·선입선출 경고
+    note_font = Font(name='맑은 고딕', size=9, color='595959')
+    notes = [f'출하일 {ship_date:%Y-%m-%d} · 수량 칸 색: 녹색 = 송도공장, 주황색 = 베트남, 색 없음 = 사외창고']
+    for line in lines:
+        if line['fifo_lot']:
+            notes.append(f"선입선출 경고: {line['row'].part_no} LOT {line['row'].lot_date:%Y-%m-%d} "
+                         f"(더 늦은 LOT {line['fifo_lot']:%Y-%m-%d}이 이미 출하됨)")
+    for offset, text in enumerate(notes):
+        cell = sheet.cell(row_count + 4 + offset, 1, text)
+        cell.font = note_font
+        cell.data_type = 's'
+    sheet.page_setup.orientation = 'portrait'
+    sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight = 1, 0
+    sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    sheet.print_area = f'A1:{get_column_letter(len(LIST_HEADERS))}{max(len(lines), 18) + 2}'
+    return row_count + 2                                # 표의 마지막 줄 번호
+
+
+@wms_permission_required(VIEW, EDIT)
+def customer_shipping_excel(request):
+    items = _items()
+    last_invoice = CustomerShipRecord.objects.filter(customer=CUSTOMER).aggregate(d=Max('invoice_date'))['d']
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    if request.GET.get('tab') == 'list':
+        ship_date = _day(request.GET.get('date')) or timezone.localdate()
+        last_row = _write_list_form(sheet, ship_date, shipping_list(ship_date, items))
+        return _sheet_response(workbook, f'{CUSTOMER}_출하리스트_{ship_date:%Y%m%d}.xlsx',
+                               text_number_cells=f'I3:I{last_row}')
+    if request.GET.get('tab') == 'status':
+        month, view, _only, matrix = _matrix_from_request(request, items, last_invoice)
+        sheet.title = '출하현황'
+        pattern = '%Y-%m' if view == 'month' else '%m/%d'
+        headers = ['구분', '고객 품번', '진영 품번', '품명', '합계'] + [c.strftime(pattern) for c in matrix['columns']]
+        rows = [[(row['item'].group if row['item'] else ''),
+                 (row['item'].customer_part_no if row['item'] else row['part_no']), row['part_no'],
+                 (row['item'].part_name if row['item'] else '(기준정보 없음)'), row['total']] + row['cells']
+                for row in matrix['rows']]
+        rows.append(['', '', '', '합계', matrix['grand_total']] + matrix['totals'])
+        _write_table(sheet, headers, rows, {1, 2, 3, 4}, [10, 16, 16, 38, 13] + [10] * len(matrix['columns']))
+        for cell in sheet[sheet.max_row]:
+            cell.font = Font(bold=True)
+        sheet.freeze_panes = 'F2'
+        label = month.strftime('%Y-%m') + ('_월별' if view == 'month' else '')
+        return _sheet_response(workbook, f'{CUSTOMER}_출하현황_{label}.xlsx')
+    summary, _unknown = shipping_summary(items)
+    sheet.title = '출하정보'
+    headers = ['구분', '고객 품번', '진영 품번', '품명', '박스 포장수량', '누적 출하수량', '최종 LOT',
+               '최종 LOT 출하 합계', '최종 시리얼', '최종 송장일', '초물 LOT', '초물 이후 LOT 수', '초물 표식 남은 횟수']
+    rows = [[row['item'].group, row['item'].customer_part_no, row['item'].part_no, row['item'].part_name,
+             row['item'].box_qty, row['total'], row['last_lot'], row['last_lot_qty'], row['last_serial'],
+             row['last_invoice'], row['first_lot'], row['lots_since'], row['tag_left']] for row in summary]
+    _write_table(sheet, headers, rows, {1, 2, 3, 4}, [10, 16, 16, 38, 13, 15, 12, 17, 11, 12, 12, 15, 17])
+    return _sheet_response(workbook, f'{CUSTOMER}_출하정보_{timezone.localdate():%Y%m%d}.xlsx')

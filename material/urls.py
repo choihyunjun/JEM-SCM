@@ -4,6 +4,7 @@ from . import erp_recovery
 from . import label_reissue, late_defect, molding_report, receipt_price
 from . import market_price, resin_order, resin_yield
 from . import bom_jobs
+from . import customer_shipping
 
 app_name = 'material'
 
@@ -11,6 +12,16 @@ urlpatterns = [
     path('inbound/erp-operations/', erp_recovery.incoming_operations, name='erp_incoming_operations'),
     path('', views.dashboard, name='dashboard'),
     path('api/dashboard/', views.dashboard_api, name='dashboard_api'),
+
+    # 고객 출하 관리 (고객 포털 납품 내역 기반, 재고는 바꾸지 않는다)
+    path('customer-shipping/', customer_shipping.customer_shipping, name='customer_shipping'),
+    path('customer-shipping/upload/', customer_shipping.customer_shipping_upload, name='customer_shipping_upload'),
+    path('customer-shipping/upload/<int:upload_id>/cancel/', customer_shipping.customer_shipping_upload_cancel, name='customer_shipping_upload_cancel'),
+    path('customer-shipping/item/save/', customer_shipping.customer_shipping_item_save, name='customer_shipping_item_save'),
+    path('customer-shipping/item/<int:item_id>/delete/', customer_shipping.customer_shipping_item_delete, name='customer_shipping_item_delete'),
+    path('customer-shipping/list/add/', customer_shipping.customer_shipping_list_add, name='customer_shipping_list_add'),
+    path('customer-shipping/list/<int:row_id>/delete/', customer_shipping.customer_shipping_list_delete, name='customer_shipping_list_delete'),
+    path('customer-shipping/excel/', customer_shipping.customer_shipping_excel, name='customer_shipping_excel'),
     
     # 1. 재고/수불 관리
     path('stock/', views.stock_list, name='stock_list'),

@@ -1,0 +1,493 @@
+"""고객 출하 관리: 납품 내역 올리기(중복 제외), 출하리스트(검증·시리얼), 출하 정보 계산, 출하 현황 표, 권한, 재고 불변."""
+import zipfile
+from datetime import date
+from io import BytesIO
+
+import openpyxl
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from django.urls import reverse
+
+from orders.models import Part
+from .customer_shipping import (add_missing_items, read_delivery_rows, read_master_items, save_delivery_rows,
+                                shipping_list, shipping_matrix, shipping_summary)
+from .models import (CustomerShipItem, CustomerShipListRow, CustomerShipRecord, CustomerShipUpload, MaterialStock,
+                     MaterialTransaction, Warehouse)
+
+HEAD = ['수주번호', '수주항번', '품번', '품명', '업체품번', '포장정보', '검사방법', '단위', '미납량', '예정수량', '납품수량',
+        '단가', '납품금액', '제조 LOT', '비고', '전체비고', 'BOX 수량', '봉지수량', '입하일자', '송장번호', 'DeliverySeq',
+        'LifeTimeManager', '송장일자', '수입부품여부', '공급업체']
+
+
+def line(part, qty, lot, invoice, seq, invoice_date, customer_part=None, order='4501000001', order_line='00010'):
+    return [order, order_line, customer_part or part, f'품명 {part}', part, None, '샘플링', 'EA', 0, qty, qty, 9.1,
+            qty * 9, lot, None, '정규 발주', 2500, 500, None, invoice, seq, 'N', invoice_date, False, '주식회사 경신']
+
+
+def book(rows, sheet_name='Sheet1', lead_column=False, extra_sheets=None):
+    """포털 파일처럼 생긴 엑셀을 메모리에 만든다. lead_column=True면 왼쪽에 빈 열이 하나 더 있다."""
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = sheet_name
+    for values in [HEAD] + rows:
+        sheet.append(([None] if lead_column else []) + values)
+    for name, table in (extra_sheets or {}).items():
+        other = workbook.create_sheet(name)
+        for values in table:
+            other.append(values)
+    buffer = BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+    return buffer
+
+
+def load(buffer):
+    return openpyxl.load_workbook(buffer, read_only=True, data_only=True)
+
+
+class ReadTests(TestCase):
+    def test_reads_by_header_name_even_with_a_leading_blank_column_and_number_cells(self):
+        rows = [line('RKC08-12202', 105000, 20261029, 'AG26121076', '000001', 20261204),
+                line('RKC08-12202', 45000, '20261030', 'AG26121076', 2, '20261204')]
+        name, parsed, problems = read_delivery_rows(load(book(rows, lead_column=True)))
+        self.assertEqual((name, len(parsed), problems), ('Sheet1', 2, []))
+        self.assertEqual(parsed[0]['lot_date'], date(2026, 10, 29))
+        self.assertEqual(parsed[0]['invoice_date'], date(2026, 12, 4))
+        self.assertEqual(parsed[1]['delivery_seq'], '000002')          # 숫자 2로 들어와도 같은 모양으로 맞춘다
+        self.assertEqual(parsed[1]['quantity'], 45000)
+
+    def test_master_file_uses_the_shipping_sheet_and_skips_blank_or_broken_lines(self):
+        rows = [line('A-1', 100, '20260101', 'AG1', '000001', '20260102'),
+                [None] * 25,                                            # 수식만 걸린 빈 줄
+                line('A-1', 100, '20260101', '', '000002', '20260102'),  # 송장번호 없음 → 건너뜀
+                line('A-1', 50, '20260103', 'AG2', '000001', '날짜아님')]
+        buffer = book(rows, sheet_name='출하수량', extra_sheets={'기본정보': [['아무 표']]})
+        name, parsed, problems = read_delivery_rows(load(buffer))
+        self.assertEqual((name, len(parsed)), ('출하수량', 1))
+        self.assertEqual(problems, [4, 5])
+
+    def test_file_without_the_delivery_table_is_refused(self):
+        workbook = openpyxl.Workbook()
+        workbook.active.append(['품번', '수량'])
+        buffer = BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+        with self.assertRaises(ValueError):
+            read_delivery_rows(load(buffer))
+
+    def test_master_item_table_is_read_from_the_info_sheet(self):
+        info = [[None] * 10, [None, '양산 일정', '품번', '부품품번', '품명', '박스포장 수량', '소포장 수량(비닐)',
+                               '1박스 적입수(비닐)', 'BOX 최대 적재 단수', '박스종류'],
+                [None, date(2025, 7, 20), 'CKC14-14008', '5061-0194', 'JOINT CAP', 15000, 5000, 3, 10, 'KCB-13호'],
+                [None, '신규', 'CKC1D-K0021', 'CKC1D-K0021', 'DUST CAP', 400, 100, 4, 5, 'KCB-06호']]
+        buffer = book([line('5061-0194', 1, '20260101', 'AG1', '000001', '20260102')], sheet_name='출하수량',
+                      extra_sheets={'출하정보 (최종 LOT)': info})
+        items = read_master_items(load(buffer))
+        self.assertEqual([(i['customer_part_no'], i['part_no'], i['box_qty'], i['mass_production']) for i in items],
+                         [('CKC14-14008', '5061-0194', 15000, '2025-07-20'), ('CKC1D-K0021', 'CKC1D-K0021', 400, '신규')])
+        self.assertEqual(add_missing_items(items, None), 2)
+        self.assertEqual(add_missing_items(items, None), 0)             # 이미 있는 품목은 손대지 않는다
+
+
+class SaveTests(TestCase):
+    def rows(self, lines):
+        return read_delivery_rows(load(book(lines)))[1]
+
+    def test_same_line_is_stored_once_and_overlapping_files_add_only_new_lines(self):
+        first = [line('A-1', 100, '20260101', 'AG1', '000001', '20260102'),
+                 line('A-1', 100, '20260101', 'AG1', '000001', '20260102'),     # 파일 안에서 두 번 붙은 같은 줄
+                 line('A-1', 80, '20260101', 'AG1', '000001', '20260102')]      # 순번은 같아도 수량이 다르면 다른 줄
+        upload = save_delivery_rows(self.rows(first), 'a.xlsx', None)
+        self.assertEqual((upload.total_rows, upload.new_rows, upload.duplicate_rows), (3, 2, 1))
+        second = first[:1] + [line('A-1', 30, '20260105', 'AG2', '000001', '20260106')]
+        upload = save_delivery_rows(self.rows(second), 'b.xlsx', None)
+        self.assertEqual((upload.new_rows, upload.duplicate_rows), (1, 1))
+        self.assertEqual(CustomerShipRecord.objects.count(), 3)
+        self.assertEqual((upload.first_invoice_date, upload.last_invoice_date), (date(2026, 1, 2), date(2026, 1, 6)))
+
+
+class CalculationTests(TestCase):
+    def setUp(self):
+        self.item = CustomerShipItem.objects.create(customer_part_no='CKC14-14008', part_no='5061-0194',
+                                                    part_name='JOINT CAP', box_qty=15000, sort_order=10)
+        self.idle = CustomerShipItem.objects.create(customer_part_no='NEW-1', part_no='NEW-1', box_qty=100,
+                                                    sort_order=20)
+        self.upload = CustomerShipUpload.objects.create(file_name='t.xlsx')
+        self.count = 0
+
+    def ship(self, part, qty, lot, invoice_date):
+        self.count += 1
+        return CustomerShipRecord.objects.create(
+            upload=self.upload, row_key=f'k{self.count}', part_no=part, quantity=qty, lot_no=lot.strftime('%Y%m%d'),
+            lot_date=lot, invoice_no=f'AG{self.count}', delivery_seq='000001', invoice_date=invoice_date)
+
+    def summary(self):
+        rows, unknown = shipping_summary(list(CustomerShipItem.objects.all()))
+        return {row['item'].part_no: row for row in rows}, unknown
+
+    def test_last_lot_and_serial_follow_the_excel_rule(self):
+        self.ship('5061-0194', 30000, date(2026, 10, 1), date(2026, 10, 2))
+        self.ship('5061-0194', 15000, date(2026, 11, 3), date(2026, 11, 4))
+        self.ship('5061-0194', 15000, date(2026, 11, 3), date(2026, 11, 5))
+        self.ship('ZZ-9', 10, date(2026, 11, 3), date(2026, 11, 5))             # 기준정보에 없는 품번
+        rows, unknown = self.summary()
+        row = rows['5061-0194']
+        self.assertEqual((row['total'], row['last_lot'], row['last_lot_qty'], row['last_serial']),
+                         (60000, date(2026, 11, 3), 30000, 2))
+        self.assertEqual(row['last_invoice'], date(2026, 11, 5))
+        self.assertEqual(unknown, ['ZZ-9'])
+        self.assertEqual((rows['NEW-1']['total'], rows['NEW-1']['state'], rows['NEW-1']['last_serial']),
+                         (0, 'none', None))
+
+    def test_partial_box_rounds_the_serial_up(self):
+        self.ship('5061-0194', 15001, date(2026, 11, 3), date(2026, 11, 4))
+        self.assertEqual(self.summary()[0]['5061-0194']['last_serial'], 2)
+
+    def test_first_article_tag_counts_three_lots_and_restarts_after_a_design_change(self):
+        self.ship('5061-0194', 100, date(2026, 5, 1), date(2026, 5, 2))
+        self.ship('5061-0194', 100, date(2026, 5, 8), date(2026, 5, 9))
+        row = self.summary()[0]['5061-0194']
+        self.assertEqual((row['first_lot'], row['lots_since'], row['tag_left'], row['state']),
+                         (date(2026, 5, 1), 2, 1, 'tag'))
+        self.ship('5061-0194', 100, date(2026, 5, 15), date(2026, 5, 16))
+        self.assertEqual(self.summary()[0]['5061-0194']['state'], 'done')
+        self.item.design_change_date = date(2026, 6, 1)
+        self.item.save()
+        row = self.summary()[0]['5061-0194']
+        self.assertEqual((row['state'], row['tag_left'], row['first_lot']), ('changed', 3, None))
+        self.ship('5061-0194', 100, date(2026, 6, 3), date(2026, 6, 4))
+        row = self.summary()[0]['5061-0194']
+        self.assertEqual((row['first_lot'], row['lots_since'], row['tag_left']), (date(2026, 6, 3), 1, 2))
+
+    def test_matrix_sums_by_invoice_date_for_day_and_month_views(self):
+        self.ship('5061-0194', 100, date(2026, 10, 30), date(2026, 11, 2))
+        self.ship('5061-0194', 50, date(2026, 10, 31), date(2026, 11, 2))
+        self.ship('5061-0194', 70, date(2026, 11, 9), date(2026, 11, 10))
+        self.ship('5061-0194', 999, date(2026, 9, 1), date(2026, 10, 31))        # 다른 달
+        self.ship('ZZ-9', 5, date(2026, 11, 9), date(2026, 11, 10))
+        items = list(CustomerShipItem.objects.all())
+        day = shipping_matrix(items, date(2026, 11, 1))
+        self.assertEqual(len(day['columns']), 30)
+        first = day['rows'][0]
+        self.assertEqual((first['cells'][1], first['cells'][9], first['total']), (150, 70, 220))
+        self.assertEqual([row['part_no'] for row in day['rows']], ['5061-0194', 'NEW-1', 'ZZ-9'])
+        self.assertEqual((day['totals'][9], day['grand_total']), (75, 225))
+        only = shipping_matrix(items, date(2026, 11, 1), only_shipped=True)
+        self.assertEqual(only['columns'], [date(2026, 11, 2), date(2026, 11, 10)])
+        month = shipping_matrix(items, date(2026, 11, 1), view='month')
+        self.assertEqual((month['columns'][0], month['columns'][-1]), (date(2025, 12, 1), date(2026, 11, 1)))
+        self.assertEqual(month['rows'][0]['cells'][-2:], [999, 220])
+
+
+class ScreenTests(TestCase):
+    def setUp(self):
+        self.url = reverse('material:customer_shipping')
+        self.viewer = User.objects.create(username='viewer')
+        self.viewer.profile.can_wms_customer_ship_view = True
+        self.viewer.profile.save()
+        self.editor = User.objects.create(username='editor')
+        self.editor.profile.can_wms_customer_ship_edit = True
+        self.editor.profile.save()
+
+    def upload(self, lines, name='납품내역.xlsx'):
+        data = book(lines).getvalue()
+        return self.client.post(reverse('material:customer_shipping_upload'),
+                                {'file': SimpleUploadedFile(name, data), 'tab': 'info'}, follow=True)
+
+    def test_account_without_permission_cannot_open_the_screen(self):
+        self.client.force_login(User.objects.create(username='nobody'))
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn('customer-shipping', response.url)
+
+    def test_viewer_sees_every_tab_but_cannot_upload_or_edit(self):
+        self.client.force_login(self.viewer)
+        for tab in ('list', 'info', 'status', 'items', 'uploads'):
+            self.assertEqual(self.client.get(self.url, {'tab': tab}).status_code, 200)
+        self.assertNotContains(self.client.get(self.url), 'csUploadModal')
+        self.upload([line('A-1', 100, '20260101', 'AG1', '000001', '20260102')])
+        self.assertEqual(CustomerShipRecord.objects.count(), 0)
+        self.client.post(reverse('material:customer_shipping_item_save'), {'part_no': 'A-1'})
+        self.assertEqual(CustomerShipItem.objects.count(), 0)
+
+    def test_upload_fills_the_screens_and_leaves_stock_untouched(self):
+        part = Part.objects.create(part_no='A-1', part_name='완제품')
+        warehouse = Warehouse.objects.create(code='2000', name='물류창고')
+        MaterialStock.objects.create(warehouse=warehouse, part=part, quantity=500)
+        before = (MaterialStock.objects.get().quantity, MaterialTransaction.objects.count())
+        self.client.force_login(self.editor)
+        response = self.upload([line('A-1', 100, '20261101', 'AG1', '000001', '20261102'),
+                                line('A-1', 60, '20261108', 'AG2', '000001', '20261109')])
+        self.assertContains(response, '새로 넣은 줄 2건')
+        self.assertContains(response, '기준정보에 없는 품번이 1개')
+        self.assertEqual((MaterialStock.objects.get().quantity, MaterialTransaction.objects.count()), before)
+        self.client.post(reverse('material:customer_shipping_item_save'),
+                         {'part_no': 'A-1', 'customer_part_no': 'CUST-1', 'part_name': '완제품', 'box_qty': '50'})
+        response = self.client.get(self.url, {'tab': 'info'})
+        self.assertContains(response, 'CUST-1')
+        self.assertEqual(response.context['rows'][0]['last_serial'], 2)          # 60 ÷ 50 → 올림 2
+        response = self.client.get(self.url, {'tab': 'status', 'month': '2026-11'})
+        self.assertEqual(response.context['matrix']['grand_total'], 160)
+        for tab in ('list', 'info', 'status'):
+            excel = self.client.get(reverse('material:customer_shipping_excel'), {'tab': tab, 'month': '2026-11'})
+            self.assertEqual(excel.status_code, 200)
+            self.assertIn('spreadsheetml', excel['Content-Type'])
+
+    def test_wrong_file_type_is_refused_with_a_message(self):
+        self.client.force_login(self.editor)
+        response = self.client.post(reverse('material:customer_shipping_upload'),
+                                    {'file': SimpleUploadedFile('a.csv', b'x')}, follow=True)
+        self.assertContains(response, '엑셀 파일(.xlsx, .xlsm)만')
+        self.assertEqual(CustomerShipUpload.objects.count(), 0)
+
+    def test_only_the_latest_upload_can_be_cancelled(self):
+        self.client.force_login(self.editor)
+        self.upload([line('A-1', 100, '20260101', 'AG1', '000001', '20260102')], 'first.xlsx')
+        self.upload([line('A-1', 30, '20260105', 'AG2', '000001', '20260106')], 'second.xlsx')
+        first, second = CustomerShipUpload.objects.order_by('id')
+        self.client.post(reverse('material:customer_shipping_upload_cancel', args=[first.pk]))
+        self.assertEqual(CustomerShipRecord.objects.count(), 2)
+        self.client.post(reverse('material:customer_shipping_upload_cancel', args=[second.pk]))
+        self.assertEqual(list(CustomerShipRecord.objects.values_list('invoice_no', flat=True)), ['AG1'])
+
+    def test_item_edit_rejects_a_duplicate_part_number_and_delete_keeps_records(self):
+        self.client.force_login(self.editor)
+        save = reverse('material:customer_shipping_item_save')
+        self.client.post(save, {'part_no': 'A-1', 'box_qty': '10'})
+        self.client.post(save, {'part_no': 'A-1', 'box_qty': '99'})
+        self.assertEqual(list(CustomerShipItem.objects.values_list('part_no', 'box_qty')), [('A-1', 10)])
+        item = CustomerShipItem.objects.get()
+        self.client.post(save, {'item_id': item.pk, 'part_no': 'A-1', 'box_qty': '20',
+                                'design_change_date': '2026-06-01'})
+        item.refresh_from_db()
+        self.assertEqual((item.box_qty, item.design_change_date), (20, date(2026, 6, 1)))
+        self.upload([line('A-1', 100, '20260101', 'AG1', '000001', '20260102')])
+        self.client.post(reverse('material:customer_shipping_item_delete', args=[item.pk]))
+        self.assertEqual((CustomerShipItem.objects.count(), CustomerShipRecord.objects.count()), (0, 1))
+
+
+class ListTests(TestCase):
+    """출하리스트: 엑셀 '경신 출하리스트'의 검증·박스 수·시리얼·초물 규칙."""
+    DAY = date(2026, 12, 4)
+
+    def setUp(self):
+        self.item = CustomerShipItem.objects.create(customer_part_no='RKC08-12202', part_no='RKC08-12202',
+                                                    part_name='TPA', box_qty=2500, sort_order=10)
+        self.upload = CustomerShipUpload.objects.create(file_name='t.xlsx')
+        self.count = 0
+        # 12-03까지의 납품 내역: LOT 10-29로 11박스가 이미 나갔다
+        self.ship(27500, date(2026, 10, 29), date(2026, 12, 3))
+
+    def ship(self, qty, lot, invoice_date, part='RKC08-12202'):
+        self.count += 1
+        return CustomerShipRecord.objects.create(
+            upload=self.upload, row_key=f'k{self.count}', part_no=part, quantity=qty, lot_no=lot.strftime('%Y%m%d'),
+            lot_date=lot, invoice_no=f'AG{self.count}', delivery_seq='000001', invoice_date=invoice_date)
+
+    def plan(self, qty, lot, day=None, part='RKC08-12202'):
+        return CustomerShipListRow.objects.create(ship_date=day or self.DAY, part_no=part, lot_date=lot, quantity=qty)
+
+    def lines(self, day=None):
+        return shipping_list(day or self.DAY, list(CustomerShipItem.objects.all()))
+
+    @staticmethod
+    def brief(line):
+        return (line['new_lot'], line['boxes'], line['serial_start'], line['serial_end'])
+
+    def test_same_lot_continues_the_serial_and_a_new_lot_starts_from_one(self):
+        self.plan(105000, date(2026, 10, 29))                   # 엑셀 예시 그대로: 완료, 42박스, 12~53
+        self.plan(45000, date(2026, 10, 30))                    # 새 LOT: 샘플제출 필요, 18박스, 1~18
+        first, second = self.lines()['lines']
+        self.assertEqual(self.brief(first), (False, 42, 12, 53))
+        self.assertEqual(self.brief(second), (True, 18, 1, 18))
+        self.assertEqual((first['lot_text'], first['fifo_lot'], second['fifo_lot']), ('20261029', None, None))
+
+    def test_rows_above_feed_the_rows_below_and_deleting_recalculates(self):
+        top = self.plan(45000, date(2026, 10, 30))
+        self.plan(5000, date(2026, 10, 30))                     # 같은 LOT을 한 번 더 → 19번부터 이어진다
+        result = self.lines()
+        self.assertEqual([self.brief(line) for line in result['lines']], [(True, 18, 1, 18), (False, 2, 19, 20)])
+        self.assertEqual((result['total_quantity'], result['total_boxes'], result['sample_count']), (50000, 20, 1))
+        top.delete()
+        self.assertEqual([self.brief(line) for line in self.lines()['lines']], [(True, 2, 1, 2)])
+
+    def test_older_lot_after_a_later_one_is_flagged_as_fifo_warning(self):
+        self.plan(45000, date(2026, 10, 30))
+        self.plan(2500, date(2026, 10, 28))                     # 10-29·10-30이 이미 나갔는데 10-28
+        self.plan(2500, date(2026, 10, 29))                     # 10-30이 나간 뒤의 10-29 → 경고, 번호는 이어서
+        _first, older, back = self.lines()['lines']
+        self.assertEqual((older['fifo_lot'], self.brief(older)), (date(2026, 10, 30), (True, 1, 1, 1)))
+        self.assertEqual((back['fifo_lot'], self.brief(back)), (date(2026, 10, 30), (False, 1, 12, 12)))
+        self.assertEqual(self.lines()['fifo_count'], 2)
+
+    def test_partial_box_counts_as_a_box(self):
+        self.plan(2501, date(2026, 10, 30))
+        line = self.lines()['lines'][0]
+        self.assertEqual((line['boxes'], line['loose'], line['serial_end']), (2, 1, 2))
+
+    def test_earlier_list_counts_until_its_invoice_is_uploaded_and_is_not_counted_twice(self):
+        self.plan(45000, date(2026, 10, 30))                                # 12-04 리스트 (송장은 아직 안 올림)
+        self.plan(5000, date(2026, 10, 30), day=date(2026, 12, 7))          # 12-07 리스트
+        monday = self.lines(date(2026, 12, 7))
+        self.assertEqual((monday['covered'], monday['carried']), (date(2026, 12, 3), [self.DAY]))
+        self.assertEqual(self.brief(monday['lines'][0]), (False, 2, 19, 20))
+        self.ship(45000, date(2026, 10, 30), self.DAY)                      # 12-04 송장을 올렸다
+        monday = self.lines(date(2026, 12, 7))
+        self.assertEqual((monday['covered'], monday['carried']), (self.DAY, []))
+        self.assertEqual(self.brief(monday['lines'][0]), (False, 2, 19, 20))
+        friday = self.lines()                                               # 그날 리스트는 그날 송장에 흔들리지 않는다
+        self.assertEqual(self.brief(friday['lines'][0]), (True, 18, 1, 18))
+        self.assertEqual((friday['has_invoice'], friday['lines'][0]['invoice']['state']), (True, 'same'))
+
+    def test_first_article_marks_three_lots_and_restarts_after_a_design_change(self):
+        CustomerShipItem.objects.create(customer_part_no='NEW-1', part_no='NEW-1', box_qty=100, sort_order=20)
+        self.plan(100, date(2026, 12, 1), part='NEW-1')                     # 출하 이력 없음 → 초물
+        self.plan(100, date(2026, 12, 2), part='NEW-1')
+        self.plan(100, date(2026, 12, 3), part='NEW-1')
+        self.plan(100, date(2026, 12, 4), part='NEW-1')                     # 네 번째 LOT → 이상없음
+        self.plan(2500, date(2026, 10, 30))                                 # 두 번째 LOT → 표식 2/3
+        new = [(line['first_article'], line['tag_order']) for line in self.lines()['lines'][:4]]
+        self.assertEqual(new, [(True, 1), (False, 2), (False, 3), (False, 0)])
+        self.assertEqual(self.lines()['lines'][4]['tag_order'], 2)
+        self.item.design_change_date = date(2026, 11, 1)
+        self.item.save()
+        self.plan(2500, date(2026, 11, 5))                                  # 설변 뒤 첫 LOT → 다시 초물
+        changed = self.lines()['lines']
+        self.assertEqual((changed[4]['tag_order'], changed[5]['first_article'], changed[5]['tag_order']), (0, True, 1))
+
+    def test_invoice_of_the_day_is_compared_by_part_lot_and_quantity(self):
+        self.plan(105000, date(2026, 10, 29))
+        self.plan(45000, date(2026, 10, 30))
+        self.plan(2500, date(2026, 11, 2))
+        self.assertEqual(self.lines()['has_invoice'], False)
+        self.ship(105000, date(2026, 10, 29), self.DAY)
+        self.ship(40000, date(2026, 10, 30), self.DAY)                      # 수량이 다르다
+        self.ship(300, date(2026, 12, 1), self.DAY, part='ZZ-9')            # 리스트에 없는 송장 줄
+        result = self.lines()
+        self.assertEqual([line['invoice']['state'] for line in result['lines']], ['same', 'differ', 'missing'])
+        self.assertEqual(result['lines'][1]['invoice']['quantity'], 40000)
+        self.assertEqual([(e['part_no'], e['quantity']) for e in result['invoice_extra']], [('ZZ-9', 300)])
+        self.assertEqual(result['invoice_problems'], 3)
+
+
+class ListScreenTests(TestCase):
+    def setUp(self):
+        self.url = reverse('material:customer_shipping')
+        self.add_url = reverse('material:customer_shipping_list_add')
+        self.editor = User.objects.create(username='editor')
+        self.editor.profile.can_wms_customer_ship_edit = True
+        self.editor.profile.save()
+        self.viewer = User.objects.create(username='viewer')
+        self.viewer.profile.can_wms_customer_ship_view = True
+        self.viewer.profile.save()
+        CustomerShipItem.objects.create(customer_part_no='CKC14-14008', part_no='5061-0194', part_name='JOINT CAP',
+                                        box_qty=15000, sort_order=10)
+        CustomerShipItem.objects.create(customer_part_no='NOBOX', part_no='NOBOX', box_qty=0, sort_order=20)
+        upload = CustomerShipUpload.objects.create(file_name='t.xlsx')
+        CustomerShipRecord.objects.create(upload=upload, row_key='k1', part_no='5061-0194', quantity=30000,
+                                          lot_no='20261201', lot_date=date(2026, 12, 1), invoice_no='AG1',
+                                          delivery_seq='000001', invoice_date=date(2026, 12, 3))
+
+    def add(self, **data):
+        values = {'ship_date': '2026-12-04', 'part_no': '5061-0194', 'lot_date': '2026-12-01', 'boxes': '3'}
+        values.update(data)
+        return self.client.post(self.add_url, values, follow=True)
+
+    def test_adding_with_a_box_count_fills_the_list_and_leaves_stock_untouched(self):
+        part = Part.objects.create(part_no='5061-0194', part_name='완제품')
+        MaterialStock.objects.create(warehouse=Warehouse.objects.create(code='2000', name='물류창고'), part=part,
+                                     quantity=500)
+        before = (MaterialStock.objects.get().quantity, MaterialTransaction.objects.count())
+        self.client.force_login(self.editor)
+        response = self.add()
+        self.assertContains(response, '45,000개를 넣었습니다')
+        self.assertContains(response, '시리얼 3~5')
+        self.assertEqual(response.context['ship_date'], date(2026, 12, 4))       # 넣은 날짜의 리스트로 돌아온다
+        line = response.context['ship']['lines'][0]
+        self.assertEqual((line['row'].quantity, line['new_lot'], line['serial_start'], line['serial_end']),
+                         (45000, False, 3, 5))
+        response = self.add(part_no='CKC14-14008', lot_date='2026-12-03', boxes='', quantity='15,000')
+        self.assertContains(response, '샘플제출 필요')                            # 고객 품번으로 넣어도 진영 품번으로 저장
+        self.assertEqual(list(CustomerShipListRow.objects.values_list('part_no', 'quantity')),
+                         [('5061-0194', 45000), ('5061-0194', 15000)])
+        self.assertEqual((MaterialStock.objects.get().quantity, MaterialTransaction.objects.count()), before)
+
+    def test_destination_defaults_to_the_item_setting_and_can_be_changed_per_row(self):
+        self.client.force_login(self.editor)
+        self.client.post(reverse('material:customer_shipping_item_save'),
+                         {'item_id': CustomerShipItem.objects.get(part_no='5061-0194').pk, 'part_no': '5061-0194',
+                          'customer_part_no': 'CKC14-14008', 'box_qty': '15000', 'destination': 'songdo'})
+        self.add()                                              # 도착처를 안 보내면 품목의 기본값
+        self.add(destination='vietnam')
+        self.add(destination='out')
+        response = self.add(destination='어딘가')               # 모르는 값도 기본값으로
+        self.assertEqual(list(CustomerShipListRow.objects.order_by('id').values_list('destination', flat=True)),
+                         ['songdo', 'vietnam', 'out', 'songdo'])
+        self.assertContains(response, 'cs-dest-songdo')
+        self.assertContains(response, '(송도공장)')
+
+    def test_excel_download_keeps_the_shipping_list_form(self):
+        self.client.force_login(self.editor)
+        self.add(destination='songdo')                          # 나간 적 있는 LOT 3박스
+        self.add(lot_date='2026-12-03', boxes='1', destination='vietnam')       # 새 LOT
+        self.add(lot_date='2026-12-03', boxes='1')              # 사외창고
+        excel = self.client.get(reverse('material:customer_shipping_excel'), {'tab': 'list', 'date': '2026-12-04'})
+        self.assertIn('spreadsheetml', excel['Content-Type'])
+        sheet = openpyxl.load_workbook(BytesIO(excel.content)).active
+
+        def fill(coordinate):
+            cell = sheet[coordinate]
+            return cell.fill.fgColor.rgb[-6:] if cell.fill.fill_type else None
+
+        self.assertEqual((sheet['A1'].value, sheet['A1'].font.sz, 'A1:I1' in map(str, sheet.merged_cells.ranges)),
+                         ('경신 출하리스트', 18, True))
+        self.assertEqual([cell.value for cell in sheet[2]],
+                         ['부품품번', 'LOT', '검증', '수량', '라벨발행\n(박스수량)', '시리얼(시작)', '시리얼(종료)', '초물여부',
+                          'LOT 변환'])
+        self.assertEqual((fill('A2'), sheet['A2'].font.color.rgb[-6:]), ('C00000', 'FFFFFF'))
+        self.assertEqual([cell.value for cell in sheet[3]][2:],
+                         ['샘플제출 완료', 45000, 3, 3, 5, '초물 표식 1/3', '20261201'])           # LOT이 아직 1개
+        self.assertEqual((sheet['A3'].value, sheet['B3'].value.date(), sheet['B3'].number_format),
+                         ('5061-0194', date(2026, 12, 1), 'yyyy-mm-dd'))
+        self.assertEqual([fill('D3'), fill('D4'), fill('D5')], ['B5E6A2', 'F6C6AD', None])       # 송도·베트남·사외창고
+        self.assertEqual([fill('C3'), fill('C4'), fill('E3'), fill('A3')], ['F2F2F2', 'FFC7CE', 'F2F2F2', None])
+        self.assertEqual((sheet['C4'].value, sheet['F4'].value, sheet['G4'].value, sheet['F5'].value),
+                         ('샘플제출 필요', 1, 1, 2))
+        self.assertEqual((sheet['A37'].value, sheet['A37'].border.left.style, fill('I37')), (None, 'thin', 'F2F2F2'))
+        self.assertIn('출하일 2026-12-04', sheet['A39'].value)
+        with zipfile.ZipFile(BytesIO(excel.content)) as archive:           # LOT 변환 칸의 초록 삼각형을 끈 설정
+            self.assertIn(b'<ignoredError sqref="I3:I37" numberStoredAsText="1"/>',
+                          archive.read('xl/worksheets/sheet1.xml'))
+
+    def test_wrong_input_is_refused_with_a_message(self):
+        self.client.force_login(self.editor)
+        for data, text in (({'part_no': 'NOPE'}, '기준정보에 없는 품번'),
+                           ({'part_no': 'NOBOX'}, '박스 포장수량이 없어'),
+                           ({'lot_date': '2026-12-05'}, '출하일 2026-12-04보다 늦습니다'),
+                           ({'lot_date': ''}, 'LOT(제조일)을 날짜로'),
+                           ({'boxes': '', 'quantity': '100.5'}, '1 이상의 정수'),
+                           ({'boxes': '0'}, '1 이상의 정수'),
+                           ({'boxes': '', 'quantity': ''}, '1 이상의 정수')):
+            self.assertContains(self.add(**data), text)
+        self.assertEqual(CustomerShipListRow.objects.count(), 0)
+
+    def test_older_lot_is_added_with_a_fifo_warning(self):
+        self.client.force_login(self.editor)
+        response = self.add(lot_date='2026-11-20', boxes='1')
+        self.assertContains(response, '선입선출 경고')
+        self.assertEqual(CustomerShipListRow.objects.count(), 1)
+
+    def test_viewer_can_read_the_list_but_cannot_add_or_remove(self):
+        row = CustomerShipListRow.objects.create(ship_date=date(2026, 12, 4), part_no='5061-0194',
+                                                 lot_date=date(2026, 12, 1), quantity=15000)
+        self.client.force_login(self.viewer)
+        response = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
+        self.assertContains(response, '20261201')
+        self.assertNotContains(response, 'id="csListForm"')
+        self.add()
+        self.client.post(reverse('material:customer_shipping_list_delete', args=[row.pk]))
+        self.assertEqual(list(CustomerShipListRow.objects.values_list('pk', flat=True)), [row.pk])
+        self.client.force_login(self.editor)
+        self.client.post(reverse('material:customer_shipping_list_delete', args=[row.pk]))
+        self.assertEqual(CustomerShipListRow.objects.count(), 0)

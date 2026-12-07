@@ -1795,3 +1795,116 @@ class MarketPriceSource(models.Model):
 
     def __str__(self):
         return f"{self.source} ({'성공' if self.ok else '실패'})"
+
+
+# ---------------------------------------------------------------------------
+# 고객 출하 관리 — 고객(경신) 포털 납품 내역을 올려 두고 출하 정보·현황을 계산한다.
+# 조회·계산 전용 자료라 재고(MaterialStock/MaterialTransaction)와 이어지지 않는다.
+# ---------------------------------------------------------------------------
+# 고객 출하 도착처. 출하리스트에서 수량 칸 색으로 구분한다 (송도공장 녹색, 베트남 주황색, 사외창고 색 없음)
+SHIP_DESTINATIONS = [('out', '사외창고'), ('songdo', '송도공장'), ('vietnam', '베트남')]
+
+
+class CustomerShipItem(models.Model):
+    """출하 품목 기준정보: 고객 품번 ↔ 진영 품번, 포장 사양, 설변일."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    customer_part_no = models.CharField("고객 품번", max_length=50)
+    part_no = models.CharField("진영 품번", max_length=50)  # 포털의 '업체품번'. 납품 내역과 이 값으로 잇는다
+    part_name = models.CharField("품명", max_length=200, blank=True)
+    group = models.CharField("구분", max_length=50, blank=True)
+    box_qty = models.PositiveIntegerField("박스 포장수량", default=0)
+    pack_qty = models.PositiveIntegerField("소포장 수량", default=0)
+    max_stack = models.PositiveIntegerField("최대 적재 단수", default=0)
+    box_type = models.CharField("박스 종류", max_length=30, blank=True)
+    mass_production = models.CharField("양산 일정", max_length=30, blank=True)
+    design_change_date = models.DateField("설변일", null=True, blank=True)
+    destination = models.CharField("기본 도착처", max_length=10, choices=SHIP_DESTINATIONS, default='out')
+    sort_order = models.PositiveIntegerField("표시 순서", default=0)
+    updated_at = models.DateTimeField("수정일시", auto_now=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="수정자")
+
+    class Meta:
+        verbose_name = "고객 출하 품목"
+        verbose_name_plural = "고객 출하 품목"
+        ordering = ['sort_order', 'id']
+        constraints = [models.UniqueConstraint(fields=['customer', 'part_no'], name='uniq_customer_ship_item')]
+
+    def __str__(self):
+        return f"{self.customer} {self.customer_part_no}"
+
+
+class CustomerShipUpload(models.Model):
+    """납품 내역을 올린 기록 (누가·언제·몇 줄)."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    file_name = models.CharField("파일 이름", max_length=200)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="올린 사람")
+    uploaded_at = models.DateTimeField("올린 일시", default=timezone.now)
+    total_rows = models.PositiveIntegerField("파일의 줄 수", default=0)
+    new_rows = models.PositiveIntegerField("새로 넣은 줄", default=0)
+    duplicate_rows = models.PositiveIntegerField("중복이라 뺀 줄", default=0)
+    first_invoice_date = models.DateField("가장 이른 송장일", null=True, blank=True)
+    last_invoice_date = models.DateField("가장 늦은 송장일", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "고객 출하 올린 기록"
+        verbose_name_plural = "고객 출하 올린 기록"
+        ordering = ['-uploaded_at', '-id']
+
+    def __str__(self):
+        return f"{self.customer} {self.file_name} ({self.new_rows}줄)"
+
+
+class CustomerShipRecord(models.Model):
+    """고객 포털 납품 내역 한 줄. row_key가 같으면 같은 줄로 보고 한 번만 둔다."""
+    upload = models.ForeignKey(CustomerShipUpload, on_delete=models.CASCADE, related_name='records',
+                               verbose_name="올린 기록")
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    row_key = models.CharField("줄 식별값", max_length=40, unique=True)
+    order_no = models.CharField("수주번호", max_length=30, blank=True)
+    order_line = models.CharField("수주항번", max_length=10, blank=True)
+    customer_part_no = models.CharField("고객 품번", max_length=50, blank=True)
+    part_no = models.CharField("진영 품번", max_length=50, db_index=True)
+    part_name = models.CharField("품명", max_length=200, blank=True)
+    inspection = models.CharField("검사방법", max_length=20, blank=True)
+    quantity = models.BigIntegerField("납품수량")
+    lot_no = models.CharField("제조 LOT", max_length=20, blank=True)
+    lot_date = models.DateField("LOT 날짜", null=True, blank=True)
+    box_qty = models.IntegerField("BOX 수량", null=True, blank=True)
+    pack_qty = models.IntegerField("봉지수량", null=True, blank=True)
+    remark = models.CharField("비고", max_length=200, blank=True)
+    order_remark = models.CharField("전체비고", max_length=200, blank=True)
+    arrival_date = models.DateField("입하일자", null=True, blank=True)
+    invoice_no = models.CharField("송장번호", max_length=30, db_index=True)
+    delivery_seq = models.CharField("송장 순번", max_length=10, blank=True)
+    invoice_date = models.DateField("송장일자", db_index=True)
+    destination = models.CharField("납품처", max_length=100, blank=True)
+
+    class Meta:
+        verbose_name = "고객 출하 납품 내역"
+        verbose_name_plural = "고객 출하 납품 내역"
+        ordering = ['invoice_date', 'invoice_no', 'delivery_seq', 'id']
+        indexes = [models.Index(fields=['part_no', 'lot_date'], name='cship_part_lot_idx')]
+
+    def __str__(self):
+        return f"{self.invoice_no}-{self.delivery_seq} {self.part_no} {self.quantity}"
+
+
+class CustomerShipListRow(models.Model):
+    """출하리스트 한 줄: 그날 출하할 품번·LOT·수량. 검증·시리얼·초물 여부는 저장하지 않고 볼 때마다 계산한다."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    ship_date = models.DateField("출하일")
+    part_no = models.CharField("진영 품번", max_length=50)
+    lot_date = models.DateField("제조 LOT")
+    quantity = models.BigIntegerField("수량")
+    destination = models.CharField("도착처", max_length=10, choices=SHIP_DESTINATIONS, default='out')
+    created_at = models.DateTimeField("추가 일시", default=timezone.now)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="추가한 사람")
+
+    class Meta:
+        verbose_name = "고객 출하리스트 줄"
+        verbose_name_plural = "고객 출하리스트 줄"
+        ordering = ['ship_date', 'id']
+        indexes = [models.Index(fields=['customer', 'ship_date'], name='cship_list_date_idx')]
+
+    def __str__(self):
+        return f"{self.ship_date} {self.part_no} {self.lot_date:%Y%m%d} {self.quantity}"

@@ -133,6 +133,7 @@ def _day_bounds(day):
     'can_wms_bom_list', 'can_wms_bom_upload', 'can_wms_bom_calc',
     'can_wms_erp_sync', 'can_wms_storage_layout', 'can_wms_storage_rack',
     'can_wms_storage_setting', 'can_wms_storage_expiry', 'can_wms_transfer_request',
+    'can_wms_customer_ship_view', 'can_wms_customer_ship_edit',
     # 구 권한 — 하위 호환
     'can_wms_stock_view',
 )
@@ -335,6 +336,7 @@ def dashboard(request):
     'can_wms_bom_list', 'can_wms_bom_upload', 'can_wms_bom_calc',
     'can_wms_erp_sync', 'can_wms_storage_layout', 'can_wms_storage_rack',
     'can_wms_storage_setting', 'can_wms_storage_expiry', 'can_wms_transfer_request',
+    'can_wms_customer_ship_view', 'can_wms_customer_ship_edit',
     'can_wms_stock_view',
 )
 def dashboard_api(request):

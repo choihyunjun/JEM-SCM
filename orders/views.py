@@ -187,6 +187,7 @@ def login_success(request):
         profile.can_wms_erp_sync, profile.can_wms_storage_layout, profile.can_wms_storage_rack,
         profile.can_wms_storage_setting, profile.can_wms_storage_expiry, profile.can_wms_transfer_request,
         profile.can_wms_purchase_approve, profile.can_wms_stock_view, profile.can_wms_inout_view, profile.can_wms_bom_view,
+        profile.can_wms_customer_ship_view, profile.can_wms_customer_ship_edit,
     ]):
         return redirect('material:dashboard')
 
@@ -3523,6 +3524,10 @@ def user_permission_manage(request):
             ('can_wms_storage_expiry', '📅 유효기간 관리'),
             ('can_wms_transfer_request', '📩 재료 이동 요청'),
             ('can_wms_purchase_approve', '✅ 발주요청 승인/상태관리'),
+        ],
+        'WMS — 고객 출하 관리': [
+            ('can_wms_customer_ship_view', '📋 고객 출하 조회'),
+            ('can_wms_customer_ship_edit', '✏️ 납품 내역 올리기/기준정보 수정'),
         ],
         'QMS (품질관리)': [
             ('can_qms_4m_view', '📋 4M 변경 조회'),
