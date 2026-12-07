@@ -64,7 +64,7 @@
                 <label class="iil-form-label">검색어</label>
                 <div class="input-group input-group-sm">
                     <span class="input-group-text"><i class="bi bi-search"></i></span>
-                    <input type="text" name="q" class="form-control iil-form-control" placeholder="품번 또는 품명 입력" value="{{ q }}">
+                    <input type="text" name="q" class="form-control iil-form-control" placeholder="품번 또는 품명 입력" value="{{ q }}" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                 </div>
             </div>
 
@@ -195,4 +195,5 @@
         </div>
     </div>
 </div>
+{% include '_search_pick_script.html' %}
 {% endblock %}

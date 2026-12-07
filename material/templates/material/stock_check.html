@@ -36,7 +36,7 @@
                     </div>
                     <div class="col-md-4">
                         <label class="dtl-form-label">품번</label>
-                        <input type="text" name="part_no" class="form-control dtl-form-control" placeholder="품번 입력">
+                        <input type="text" name="part_no" class="form-control dtl-form-control" placeholder="품번 입력" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                     </div>
                     <div class="col-md-4">
                         <label class="dtl-form-label">품명</label>
@@ -52,4 +52,5 @@
         </div>
     </div>
 </div>
+{% include '_search_pick_script.html' %}
 {% endblock %}

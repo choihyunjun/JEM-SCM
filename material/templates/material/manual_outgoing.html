@@ -181,7 +181,7 @@
                 </div>
                 <div class="col-md-3">
                     <label class="dtl-form-label">검색 (품번/품명/수불번호)</label>
-                    <input type="text" name="hq" class="form-control form-control-sm dtl-form-control" placeholder="검색어 입력" value="{{ history_q|default:'' }}">
+                    <input type="text" name="hq" class="form-control form-control-sm dtl-form-control" placeholder="검색어 입력" value="{{ history_q|default:'' }}" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                 </div>
                 <div class="col-md-1">
                     <button type="submit" class="dtl-btn-outline btn-sm w-100">
@@ -858,4 +858,5 @@
         if (cancelConfirmModal) cancelConfirmModal.show();
     }
 </script>
+{% include '_search_pick_script.html' %}
 {% endblock %}

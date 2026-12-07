@@ -123,7 +123,7 @@
             <div class="col-md-4">
                 <label class="small fw-bold mb-1">품번/품명 검색</label>
                 <input type="text" name="search" class="form-control form-control-sm"
-                       value="{{ stock_search }}" placeholder="품번 또는 품명">
+                       value="{{ stock_search }}" placeholder="품번 또는 품명" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
             </div>
             <div class="col-md-2">
                 <button type="submit" class="btn btn-dark btn-sm w-100">
@@ -245,7 +245,7 @@
             <div class="col-md-3">
                 <label class="small fw-bold mb-1">품번/품명 검색</label>
                 <input type="text" name="used_search" class="form-control form-control-sm"
-                       value="{{ used_search }}" placeholder="품번 또는 품명">
+                       value="{{ used_search }}" placeholder="품번 또는 품명" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
             </div>
             <div class="col-md-2">
                 <label class="small fw-bold mb-1">투입/이동일 (시작)</label>
@@ -405,4 +405,5 @@
 </div>
 {% if can_edit_expiry %}{% include 'material/_expiry_editor_script.html' %}{% endif %}
 {% endif %}
+{% include '_search_pick_script.html' %}
 {% endblock %}

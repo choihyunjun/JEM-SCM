@@ -86,8 +86,7 @@
         <div class="pl-field q">
             <label for="partSearchInput">품번 / 품명</label>
             <div style="position:relative;">
-                <input type="text" name="q" id="partSearchInput" placeholder="품번 또는 품명" value="{{ search_q }}" autocomplete="off">
-                <div id="partSearchDropdown" class="pl-drop"></div>
+                <input type="text" name="q" id="partSearchInput" placeholder="품번 또는 품명" value="{{ search_q }}" autocomplete="off" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}" data-search-note="vendor_name">
             </div>
         </div>
         <div class="pl-field vendor">
@@ -257,57 +256,6 @@
 </div>
 
 <script>
-// ── 품번/품명 검색 자동완성 ──
-(function() {
-    var timer = null;
-    var input = document.getElementById('partSearchInput');
-    var dropdown = document.getElementById('partSearchDropdown');
-    var form = input.closest('form');
-
-    function renderRow(p) {
-        return '<div style="padding:9px 14px;cursor:pointer;border-bottom:1px solid #f0f0f0;display:flex;align-items:center;gap:10px;" '
-            + 'onmousedown="selectPart(\'' + p.part_no.replace(/\\/g,'\\\\').replace(/'/g,"\\'") + '\')">'
-            + '<span style="font-weight:600;font-size:0.875rem;color:#292b31;min-width:120px;">' + p.part_no + '</span>'
-            + '<span style="font-size:0.875rem;color:#292b31;flex:1;">' + p.part_name + '</span>'
-            + (p.vendor_name ? '<span style="font-size:0.8rem;color:#69717b;white-space:nowrap;">' + p.vendor_name + '</span>' : '')
-            + '</div>';
-    }
-
-    input.addEventListener('input', function() {
-        clearTimeout(timer);
-        var q = this.value.trim();
-        if (q.length < 2) { dropdown.style.display = 'none'; return; }
-        timer = setTimeout(function() {
-            fetch('/api/parts/search/?q=' + encodeURIComponent(q))
-                .then(function(r) { return r.json(); })
-                .then(function(data) {
-                    if (!data.results || !data.results.length) {
-                        dropdown.innerHTML = '<div style="padding:10px 14px;color:#999;font-size:0.85rem;">검색 결과 없음</div>';
-                    } else {
-                        dropdown.innerHTML = data.results.map(renderRow).join('');
-                    }
-                    dropdown.style.display = 'block';
-                });
-        }, 220);
-    });
-
-    input.addEventListener('blur', function() {
-        setTimeout(function() { dropdown.style.display = 'none'; }, 200);
-    });
-
-    input.addEventListener('focus', function() {
-        if (this.value.trim().length >= 2 && dropdown.innerHTML) {
-            dropdown.style.display = 'block';
-        }
-    });
-
-    window.selectPart = function(partNo) {
-        input.value = partNo;
-        dropdown.style.display = 'none';
-        form.submit();
-    };
-})();
-
 // ── 업체·품목군 필터: 검색되는 선택 상자 ──
 // options: [[값, 표시 이름], ...]. 고른 값은 숨은 칸(hidden)에 담겨 검색 때 전송된다.
 function plCombo(comboId, hiddenId, options) {
@@ -437,4 +385,5 @@ function selectVendor(id, name) {
     });
 })();
 </script>
+{% include '_search_pick_script.html' %}
 {% endblock %}

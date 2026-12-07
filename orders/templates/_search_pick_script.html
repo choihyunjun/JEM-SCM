@@ -3,6 +3,7 @@
    · 하나를 고르는 칸: Tab·Enter로 맨 위(또는 화살표로 고른) 줄이 들어간다. ErpSearchPick.attach(입력 칸, 설정)으로 붙인다 (설정은 아래 attach 설명).
    · 조회 조건 칸: 목록은 참고용이다. Enter는 친 글자 그대로 조회하고, 화살표나 마우스로 줄을 골랐을 때만 그 값으로 조회한다.
      입력 칸에 data-search-pick="filter" data-search-url="검색 주소"를 적어 두면 따로 부르지 않아도 붙는다.
+     (data-search-note="vendor_name"을 더 적으면 목록의 품명 뒤에 업체명도 보인다.)
    (여러 줄 설명은 comment 태그로 감싼다. 중괄호+샵 표기는 한 줄짜리만 지워지고, 여러 줄이면 화면에 글자로 찍힌다.)
 {% endcomment %}
 <style>
@@ -246,9 +247,13 @@
             if (input.dataset.searchPickOn) { return; }
             input.dataset.searchPickOn = '1';
             var filter = input.dataset.searchPick === 'filter';
+            var note = input.dataset.searchNote;                 // 품명 뒤에 함께 보일 값의 이름 (예: vendor_name = 업체명)
             attach(input, {
                 url: input.dataset.searchUrl,
                 suggest: filter,
+                map: !note ? null : function (row) {
+                    return {code: row.part_no, name: row.part_name + (row[note] ? ' · ' + row[note] : '')};
+                },
                 onPick: !filter ? null : function (item, how) {  // 조회 칸: Enter나 마우스로 골랐으면 바로 조회한다 (Tab은 값만 넣는다)
                     if (how === 'tab' || !input.form) { return; }
                     if (input.form.requestSubmit) { input.form.requestSubmit(); } else { input.form.submit(); }

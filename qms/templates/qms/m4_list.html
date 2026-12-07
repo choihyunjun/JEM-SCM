@@ -21,7 +21,7 @@
                 </select>
 
                 <div class="input-group input-group-sm" style="width: 260px;">
-                    <input type="text" name="q" class="form-control dtl-form-control" placeholder="품번 또는 품명 검색" value="{{ query|default:'' }}">
+                    <input type="text" name="q" class="form-control dtl-form-control" placeholder="품번 또는 품명 검색" value="{{ query|default:'' }}" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                     <button class="dtl-btn-dark" type="submit">
                         <i class="bi bi-search"></i>
                     </button>
@@ -108,4 +108,5 @@
         </div>
     </div>
 </div>
+{% include '_search_pick_script.html' %}
 {% endblock %}

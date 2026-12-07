@@ -33,7 +33,7 @@
         <form method="get" class="row g-3 align-items-end">
             <div class="col-md-4">
                 <label class="dtl-form-label">품번/품명 검색</label>
-                <input type="text" name="q" class="form-control dtl-form-control" placeholder="모품번 또는 모품명" value="{{ q }}">
+                <input type="text" name="q" class="form-control dtl-form-control" placeholder="모품번 또는 모품명" value="{{ q }}" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
             </div>
             <div class="col-md-3">
                 <label class="dtl-form-label">계정구분</label>
@@ -165,4 +165,5 @@ document.getElementById('syncForm')?.addEventListener('submit', function(e) {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>동기화 중...';
 });
 </script>
+{% include '_search_pick_script.html' %}
 {% endblock %}

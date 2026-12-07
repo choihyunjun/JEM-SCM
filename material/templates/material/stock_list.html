@@ -52,7 +52,7 @@
 
                 <div class="col-auto flex-grow-1" style="max-width: 350px;">
                     <div class="input-group input-group-sm shadow-sm">
-                        <input type="text" name="q" class="form-control" placeholder="품번 또는 품명 입력" value="{{ q }}">
+                        <input type="text" name="q" class="form-control" placeholder="품번 또는 품명 입력" value="{{ q }}" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                     </div>
                 </div>
 
@@ -354,4 +354,5 @@ function showLotDetails(partNo, warehouseCode) {
 }
 </script>
 
+{% include '_search_pick_script.html' %}
 {% endblock %}

@@ -56,7 +56,7 @@
             <form method="get" class="row g-2 align-items-end">
                 <div class="col-auto">
                     <input type="text" name="part_no" class="form-control form-control-sm"
-                           placeholder="품번" value="{{ part_no_q }}" style="width: 140px;">
+                           placeholder="품번" value="{{ part_no_q }}" style="width: 140px;" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                 </div>
                 <div class="col-auto">
                     <input type="text" name="part_name" class="form-control form-control-sm"
@@ -160,4 +160,5 @@
         </div>
     </div>
 </div>
+{% include '_search_pick_script.html' %}
 {% endblock %}

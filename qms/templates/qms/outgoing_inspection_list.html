@@ -54,7 +54,7 @@
             </div>
             <div class="col-md-3">
                 <label class="dtl-form-label">품번/품명</label>
-                <input type="text" name="part_no" class="form-control form-control-sm dtl-form-control" value="{{ request.GET.part_no }}" placeholder="품번 또는 품명">
+                <input type="text" name="part_no" class="form-control form-control-sm dtl-form-control" value="{{ request.GET.part_no }}" placeholder="품번 또는 품명" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
             </div>
             <div class="col-md-2">
                 <label class="dtl-form-label">검사일(시작)</label>
@@ -143,4 +143,5 @@
     </nav>
     {% endif %}
 </div>
+{% include '_search_pick_script.html' %}
 {% endblock %}

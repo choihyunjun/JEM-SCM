@@ -46,7 +46,7 @@
                 </div>
                 <div class="col-6 col-lg-2">
                     <label class="dtl-form-label">품번/품명</label>
-                    <input type="text" name="q" class="form-control form-control-sm dtl-form-control" placeholder="품번 또는 품명 입력" value="{{ q }}" autocomplete="off">
+                    <input type="text" name="q" class="form-control form-control-sm dtl-form-control" placeholder="품번 또는 품명 입력" value="{{ q }}" autocomplete="off" data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                 </div>
                 <div class="col-6 col-lg-2">
                     <label class="dtl-form-label">품목군</label>
@@ -940,4 +940,5 @@ function saveEdit() {
     .catch(err => alert('오류: ' + err));
 }
 </script>
+{% include '_search_pick_script.html' %}
 {% endblock material_content %}

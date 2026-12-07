@@ -9,7 +9,7 @@ from django.template.loader import render_to_string
 from django.test import TestCase
 from django.urls import reverse
 
-from orders.models import Part
+from orders.models import Part, Vendor
 
 
 class SearchPickTests(TestCase):
@@ -41,6 +41,48 @@ class SearchPickTests(TestCase):
         self.assertContains(response, 'window.ErpSearchPick = {attach: attach', count=1)
         self.assertContains(response, 'data-search-pick="filter" data-search-url="%s"' % reverse('api_part_search'))
         self.assertContains(response, "querySelectorAll('input[data-search-pick]')")    # 표시가 있는 칸에 저절로 붙는다
+
+    # 품번 조회 칸이 있는 목록 화면 전부: (주소 이름, 그 화면의 조회 칸 수, 주소 뒤에 붙일 값)
+    FILTER_SCREENS = [
+        ('material:bom_list', 1), ('material:incoming_history', 1), ('material:inventory_summary', 1),
+        ('material:manual_incoming', 1), ('material:manual_outgoing', 1), ('material:outgoing_history', 1),
+        ('material:raw_material_expiry', 1), ('material:raw_material_expiry', 1, {'tab': 'used'}),   # 탭마다 조회 칸이 하나씩
+        ('material:stock_check', 1), ('material:stock_list', 1),
+        ('material:stock_move', 1), ('material:transaction_history', 1), ('material:transfer_history', 1),
+        ('material:transfer_request_list', 1),
+        ('demand_manage', 1), ('incoming_list', 1), ('inventory_list', 1), ('label_list', 1), ('order_list', 1),
+        ('part_list', 1),
+        ('qms:import_inspection_list', 1), ('qms:inspection_attachment_list', 1), ('qms:isir_list', 1),
+        ('qms:m4_list', 1), ('qms:nc_list', 1), ('qms:outgoing_list', 1), ('qms:voc_list', 1),
+    ]
+
+    def test_every_list_screen_marks_its_part_filter_box(self):
+        mark = 'data-search-pick="filter" data-search-url="%s"' % reverse('api_part_search')
+        for name, boxes, *rest in self.FILTER_SCREENS:
+            query = rest[0] if rest else {}
+            with self.subTest(screen=name, query=query):
+                response = self.client.get(reverse(name), query)
+                self.assertEqual(response.status_code, 200)
+                html = response.content.decode()
+                self.assertEqual(html.count('window.ErpSearchPick = {attach: attach'), 1)    # 공용 기능은 한 벌만 실린다
+                self.assertEqual(html.count(mark), boxes)
+                self.assertNotIn('{#', html)                                                # 설명 글이 화면에 찍히지 않는다
+                self.assertNotIn('endcomment', html)
+
+    def test_screens_that_had_their_own_list_now_use_the_shared_one(self):
+        # 재료 이동 요청·품목 마스터 관리는 화면마다 따로 만든 목록을 쓰고 있었다 (자료를 HTML로 그대로 끼워 넣던 코드)
+        requests = self.client.get(reverse('material:transfer_request_list')).content.decode()
+        for gone in ('reqSearchDropdown', 'selectReqPart'):
+            self.assertNotIn(gone, requests)
+        parts = self.client.get(reverse('part_list')).content.decode()
+        for gone in ('partSearchDropdown', 'selectPart('):
+            self.assertNotIn(gone, parts)
+        self.assertIn('data-search-note="vendor_name"', parts)                  # 품목 마스터의 목록에는 업체명도 계속 보인다
+        self.assertIn('input.dataset.searchNote', parts)
+        vendor = Vendor.objects.create(name='Pick Vendor', code='PV01')
+        Part.objects.create(part_no='PK-300', part_name='Noted', vendor=vendor)
+        found = json.loads(self.client.get(reverse('api_part_search'), {'q': 'pk-3'}).content)
+        self.assertEqual([(row['part_no'], row['vendor_name']) for row in found['results']], [('PK-300', 'Pick Vendor')])
 
     def test_filter_box_search_works_for_staff_who_only_have_that_screen(self):
         # 조회 칸의 목록은 화면 권한과 상관없이 로그인한 직원이면 뜬다 (재고 조회 권한이 없어도)
