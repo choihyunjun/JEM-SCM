@@ -740,8 +740,16 @@ def customer_shipping(request):
         ship_date = _day(request.GET.get('date')) or today
         recent = (CustomerShipListRow.objects.filter(customer=CUSTOMER).values_list('ship_date', flat=True)
                   .distinct().order_by('-ship_date')[:6])
+        ship = shipping_list(ship_date, items)
+        # 입력 칸에 남겨 둘 값: 방금 넣은 품번, 그리고 이 날 리스트에 마지막으로 넣은 줄의 도착처
+        keep_part = request.GET.get('part')
+        keep_dest = request.GET.get('dest')
+        if keep_dest not in DESTINATIONS:
+            keep_dest = ship['lines'][-1]['row'].destination if ship['lines'] else ''
         context.update({
-            'ship': shipping_list(ship_date, items), 'ship_date': ship_date, 'today': today,
+            'ship': ship, 'ship_date': ship_date, 'today': today,
+            'list_part': keep_part if any(item.part_no == keep_part for item in items) else '',
+            'list_dest': keep_dest,
             'prev_day': ship_date - timedelta(days=1), 'next_day': ship_date + timedelta(days=1),
             'recent_dates': list(recent),
             'pending_here': bool(pending) and ship_date in context['pending']['days'],
@@ -779,10 +787,12 @@ def customer_shipping_list_add(request):
         messages.error(request, '출하일을 확인해 주세요.')
         return _back('list')
 
+    keep = {}                                           # 돌아간 화면의 입력 칸에 남겨 둘 값 (품번·도착처)
+
     def back(text=None):
         if text:
             messages.error(request, text)
-        return _back('list', date=ship_date.isoformat())
+        return _back('list', date=ship_date.isoformat(), **keep)
 
     code = _text(request.POST.get('part_no'), 50)
     if not code:
@@ -791,6 +801,9 @@ def customer_shipping_list_add(request):
     item = known.filter(part_no=code).first() or known.filter(customer_part_no=code).first()
     if item is None:
         return back(f"'{code}'은(는) 기준정보에 없는 품번입니다. 기준정보 탭에서 먼저 등록해 주세요.")
+    keep['part'] = item.part_no                         # 같은 품번을 이어서 넣는 일이 많다
+    if request.POST.get('destination') in DESTINATIONS:
+        keep['dest'] = request.POST.get('destination')
     if not item.box_qty:
         return back(f'{item.part_no}은(는) 박스 포장수량이 없어 박스 수와 시리얼을 계산할 수 없습니다. '
                     '기준정보에서 먼저 넣어 주세요.')
@@ -811,6 +824,7 @@ def customer_shipping_list_add(request):
     destination = request.POST.get('destination')
     if destination not in DESTINATIONS:                 # 안 골랐으면 그 품목의 기본 도착처
         destination = item.destination
+    keep['dest'] = destination
     row = CustomerShipListRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=item.part_no,
                                              lot_date=lot_date, quantity=quantity, destination=destination,
                                              created_by=request.user)

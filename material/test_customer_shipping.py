@@ -640,6 +640,56 @@ class ListScreenTests(TestCase):
             self.assertContains(self.add(**data), text)
         self.assertEqual(CustomerShipListRow.objects.count(), 0)
 
+    def form(self, response):
+        """다시 그린 입력 칸에 남은 값: (품번, 고른 도착처, 도착처 유지 표시, 커서가 놓이는 칸)."""
+        html = response.content.decode()
+        part = html.split('id="csListPart" value="', 1)[1].split('"', 1)[0]
+        select = html.split('id="csListDest"', 1)[1].split('</select>', 1)[0]
+        chosen = [piece.rsplit('value="', 1)[1].split('"', 1)[0] for piece in select.split(' selected>')[:-1]]
+        keep = select.split('data-keep="', 1)[1].split('"', 1)[0]
+        focus = 'lot' if 'id="csListLot"' in html and ' autofocus>' in html.split('id="csListLot"', 1)[1].split('\n', 1)[0] \
+            else 'part'
+        return part, chosen, keep, focus
+
+    def test_after_adding_the_part_and_destination_stay_in_the_form(self):
+        self.client.force_login(self.editor)
+        fresh = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
+        self.assertEqual(self.form(fresh), ('', [], '', 'part'))           # 그 날 첫 줄: 비어 있고 도착처도 정해지지 않음
+        response = self.add(destination='vietnam')
+        self.assertEqual(response.redirect_chain[-1][0],
+                         self.url + '?tab=list&date=2026-12-04&part=5061-0194&dest=vietnam')
+        self.assertEqual(self.form(response), ('5061-0194', ['vietnam'], '1', 'lot'))
+        response = self.add(part_no='CKC14-14008', destination='songdo')   # 고객 품번으로 넣어도 진영 품번이 남는다
+        self.assertEqual(self.form(response), ('5061-0194', ['songdo'], '1', 'lot'))
+
+    def test_destination_follows_the_last_row_of_that_day_when_the_list_is_opened_again(self):
+        self.client.force_login(self.editor)
+        self.add(destination='songdo')
+        self.add(destination='vietnam')
+        again = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
+        self.assertEqual(self.form(again), ('', ['vietnam'], '1', 'part'))  # 품번은 방금 넣었을 때만 남는다
+        other = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-05'})
+        self.assertEqual(self.form(other), ('', [], '', 'part'))            # 다른 날은 그 날의 첫 줄부터 다시
+        odd = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-05', 'part': 'NOPE"><b>', 'dest': 'x'})
+        self.assertEqual(self.form(odd), ('', [], '', 'part'))              # 모르는 값은 버린다
+        self.assertNotContains(odd, '<b>')
+
+    def test_refused_input_keeps_the_part_and_destination_that_were_typed(self):
+        self.client.force_login(self.editor)
+        response = self.add(destination='vietnam', boxes='0')
+        self.assertContains(response, '1 이상의 정수')
+        self.assertEqual(self.form(response), ('5061-0194', ['vietnam'], '1', 'lot'))
+        response = self.add(part_no='NOPE', destination='vietnam')
+        self.assertEqual(self.form(response), ('', [], '', 'part'))         # 없는 품번은 남기지 않는다
+        self.assertEqual(CustomerShipListRow.objects.count(), 0)
+
+    def test_part_field_uses_the_search_menu_instead_of_the_browser_list(self):
+        self.client.force_login(self.editor)
+        response = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
+        self.assertContains(response, 'id="csListPartMenu"')
+        self.assertNotContains(response, 'list="csListParts"')              # 브라우저 기본 목록은 붙이지 않는다
+        self.assertContains(response, 'data-customer-part-no="CKC14-14008"')  # 검색 목록의 자료는 그대로
+
     def test_older_lot_is_added_with_a_fifo_warning(self):
         self.client.force_login(self.editor)
         response = self.add(lot_date='2026-11-20', boxes='1')
