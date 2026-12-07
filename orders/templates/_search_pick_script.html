@@ -1,0 +1,233 @@
+{# 공용 검색 기능: 입력 칸에 글자를 치면 바로 아래에 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 줄이 들어간다.
+   쓰는 화면에서 이 파일을 include 한 뒤 ErpSearchPick.attach(입력 칸, 설정)을 부른다. 설정은 아래 attach 설명 참고.
+   include 한 화면에서만 동작하므로, 붙이지 않은 화면에는 아무 영향이 없다. #}
+<style>
+    .erp-pick-menu { position: fixed; z-index: 1080; box-sizing: border-box; width: max-content; max-width: min(40rem, 90vw);
+                     max-height: 280px; overflow-y: auto; text-align: left; }
+    .erp-pick-option { padding: 0.5rem 1rem; border-bottom: 1px solid var(--bs-border-color, #dee2e6); cursor: pointer;
+                       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .erp-pick-option:last-child { border-bottom: 0; }
+    .erp-pick-option:hover, .erp-pick-option.erp-pick-active { background: var(--erp-brand-soft, #f3f4f6); }
+</style>
+<script>
+(function () {
+    'use strict';
+    if (window.ErpSearchPick) { return; }                       // 한 화면에 두 번 들어와도 한 번만 만든다
+
+    var serial = 0;
+
+    function add(parent, tag, text, className) {                // 글자는 항상 textContent로 넣는다 (자료에 꺾쇠가 있어도 안전하게)
+        var node = document.createElement(tag);
+        node.textContent = text;
+        if (className) { node.className = className; }
+        parent.appendChild(node);
+        return node;
+    }
+
+    // 똑같은 코드 → 앞부분이 맞는 코드 → 코드 중간에 든 것 → 이름에 든 것 순으로 위에 온다. 같은 등급이면 원래 순서를 지킨다.
+    // rest가 참이면(서버가 이미 걸러 준 목록) 어디에도 안 걸린 줄도 버리지 않고 맨 아래에 둔다.
+    function ranked(items, text, rest) {
+        var word = String(text || '').trim().toUpperCase(), list = [];
+        if (!word) { return items.slice(); }
+        items.forEach(function (item, index) {
+            var code = String(item.code || '').toUpperCase(), also = String(item.also || '').toUpperCase();
+            var rank = (code === word || also === word) ? 0
+                : (code.indexOf(word) === 0 || also.indexOf(word) === 0) ? 1
+                : (code.indexOf(word) !== -1 || also.indexOf(word) !== -1) ? 2
+                : (String(item.name || '').toUpperCase().indexOf(word) !== -1) ? 3
+                : rest ? 4 : -1;
+            if (rank !== -1) { list.push([rank, index, item]); }
+        });
+        list.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+        return list.map(function (entry) { return entry[2]; });
+    }
+
+    function nextField(input) {                                 // Tab을 누르면 커서가 갈 다음 칸
+        var all = Array.prototype.slice.call(document.querySelectorAll('input, select, textarea, button, a[href], [tabindex]'));
+        all = all.filter(function (node) {
+            return node === input || (!node.disabled && node.tabIndex >= 0 && node.type !== 'hidden' && node.getClientRects().length > 0);
+        });
+        return all[all.indexOf(input) + 1] || null;
+    }
+
+    /* attach(입력 칸, 설정)
+       설정.items     화면에 이미 있는 목록에서 찾을 때: [{code, name, also}, ...]  (code = 칸에 들어갈 값, also = 함께 찾을 다른 코드)
+       설정.url       서버에 물어 찾을 때의 주소. 답은 {results: [...]} 모양이어야 한다
+       설정.map       서버가 준 한 줄을 {code, name, also}로 바꾸는 함수 (없으면 part_no·part_name을 쓴다)
+       설정.minLength 몇 글자부터 찾을지 (기본: 화면 목록 1, 서버 2)
+       설정.emptyText 찾은 것이 없을 때 보일 글
+       설정.onPick    한 줄을 골랐을 때 부를 함수 (고른 줄, 'tab' | 'enter' | 'mouse') */
+    function attach(input, options) {
+        options = options || {};
+        var remote = !!options.url;
+        var minLength = options.minLength || (remote ? 2 : 1);
+        var map = options.map || function (row) { return {code: row.part_no, name: row.part_name}; };
+        var menu = document.createElement('div');
+        var shown = [], active = -1;
+        var shownFor = null;                                    // 지금 떠 있는 목록이 어떤 글자로 찾은 것인가
+        var timer = null, asked = 0;
+        var typed = false;                                      // 이 칸에 글자를 치고 아직 고르지 않았다 (지나가기만 할 때는 건드리지 않으려고)
+        var wanted = null;                                      // 답을 기다렸다가 맨 위를 고르기로 한 상태 ('tab' | 'enter')
+
+        menu.className = 'erp-pick-menu bg-white border rounded';
+        menu.id = 'erpPickMenu' + (++serial);
+        menu.setAttribute('role', 'listbox');
+        menu.hidden = true;
+        document.body.appendChild(menu);                        // 카드나 표에 잘리지 않게 화면 맨 바깥에 둔다
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('role', 'combobox');
+        input.setAttribute('aria-autocomplete', 'list');
+        input.setAttribute('aria-expanded', 'false');
+        input.setAttribute('aria-controls', menu.id);
+
+        function place() {                                      // 목록을 입력 칸 바로 아래에 붙인다 (아래가 모자라고 위가 더 넓으면 위로)
+            if (menu.hidden) { return; }
+            var box = input.getBoundingClientRect(), page = document.documentElement;
+            var below = page.clientHeight - box.bottom - 6, above = box.top - 6;
+            menu.style.maxHeight = '';
+            menu.style.minWidth = Math.round(box.width) + 'px';
+            var up = menu.offsetHeight > below && above > below;
+            menu.style.maxHeight = Math.max(120, Math.min(280, up ? above : below)) + 'px';   // 화면 밖으로 나가지 않을 만큼만
+            menu.style.left = Math.max(4, Math.min(box.left, page.clientWidth - menu.offsetWidth - 4)) + 'px';
+            menu.style.top = (up ? box.top - menu.offsetHeight - 2 : box.bottom + 2) + 'px';
+        }
+        function close() {
+            menu.hidden = true;
+            shown = [];
+            active = -1;
+            shownFor = null;
+            input.setAttribute('aria-expanded', 'false');
+        }
+        function paint() {
+            for (var i = 0; i < shown.length; i++) {
+                menu.children[i].classList.toggle('erp-pick-active', i === active);
+                menu.children[i].setAttribute('aria-selected', i === active ? 'true' : 'false');
+            }
+            if (active < 0) { return; }
+            var row = menu.children[active];                    // 고른 줄이 보이도록 목록 안에서만 움직인다 (화면 전체는 건드리지 않는다)
+            if (row.offsetTop < menu.scrollTop) { menu.scrollTop = row.offsetTop; }
+            else if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight) {
+                menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+            }
+        }
+        function open(list, text) {
+            menu.textContent = '';
+            shown = list;
+            active = list.length ? 0 : -1;
+            shownFor = text;
+            if (!list.length) { add(menu, 'div', options.emptyText || '검색 결과 없음', 'px-3 py-2 text-muted small'); }
+            list.forEach(function (item, index) {
+                var row = document.createElement('div');
+                var note = (item.also && item.also !== item.code ? item.also + ' · ' : '') + (item.name || '');
+                row.className = 'erp-pick-option';
+                row.setAttribute('role', 'option');
+                row.dataset.index = index;
+                add(row, 'span', item.code, 'fw-bold text-primary');
+                if (note) { add(row, 'span', note, 'text-muted small ms-2'); }
+                menu.appendChild(row);
+            });
+            menu.hidden = false;
+            menu.scrollTop = 0;
+            input.setAttribute('aria-expanded', 'true');
+            place();
+            paint();
+        }
+        function pick(item, how) {
+            wanted = null;
+            typed = false;
+            input.value = item.code;
+            close();
+            if (options.onPick) { options.onPick(item, how); }
+        }
+        function moveOn() {
+            var target = nextField(input);
+            if (target) { target.focus(); }
+        }
+        function show(text) {                                   // 지금 친 글자로 목록을 띄운다. 서버 검색이면 물어보고, 답이 오면 띄운다
+            if (!remote) { open(ranked(options.items || [], text), text); return; }
+            var mine = ++asked;
+            fetch(options.url + (options.url.indexOf('?') === -1 ? '?' : '&') + (options.param || 'q') + '=' + encodeURIComponent(text),
+                  {credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
+                .then(function (response) { return response.json(); })
+                .then(function (data) {
+                    if (mine !== asked) { return; }             // 그 사이 글자가 바뀌었으면 늦게 온 답은 버린다
+                    var list = ranked(((data && data.results) || []).map(map), text, true);
+                    var how = wanted;
+                    wanted = null;
+                    if (how && list.length) { pick(list[0], how); moveOn(); return; }   // Tab·Enter를 먼저 눌러 둔 경우
+                    if (document.activeElement === input) { open(list, text); }
+                })
+                .catch(function () { if (mine === asked) { wanted = null; close(); } });
+        }
+
+        input.addEventListener('input', function () {
+            var text = input.value.trim();
+            clearTimeout(timer);
+            timer = null;
+            wanted = null;
+            typed = true;
+            asked++;                                            // 치는 중에 도착하는 옛 답은 버린다
+            if (text.length < minLength) { close(); return; }
+            if (!remote) { show(text); return; }
+            timer = setTimeout(function () { timer = null; show(text); }, options.delay || 200);
+        });
+        input.addEventListener('keydown', function (event) {
+            if (event.isComposing || event.keyCode === 229) { return; }           // 한글을 조합하는 중에는 건드리지 않는다
+            var text = input.value.trim();
+            var visible = !menu.hidden;
+            var ready = visible && shown.length > 0 && (!remote || shownFor === text);   // 지금 친 글자의 목록이 떠 있다
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                if (visible && shown.length) {
+                    event.preventDefault();
+                    active = (active + (event.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length;
+                    paint();
+                } else if (!remote || text.length >= minLength) {
+                    event.preventDefault();
+                    clearTimeout(timer);
+                    timer = null;
+                    show(text);
+                }
+            } else if ((event.key === 'Tab' && !event.shiftKey) || event.key === 'Enter') {
+                var how = event.key === 'Tab' ? 'tab' : 'enter';
+                if (ready) {                                    // 맨 위(또는 화살표로 고른) 줄을 넣는다. Tab이면 커서는 그대로 다음 칸으로 간다
+                    if (how === 'enter') { event.preventDefault(); }
+                    pick(shown[active], how);
+                    if (how === 'enter') { moveOn(); }
+                } else if (remote && typed && text.length >= minLength && !(visible && shownFor === text)) {
+                    event.preventDefault();                     // 막 쳐서 목록이 아직 안 떴다: 답을 기다렸다가 맨 위를 넣고 다음 칸으로 간다
+                    clearTimeout(timer);
+                    timer = null;
+                    wanted = how;
+                    show(text);
+                } else if (how === 'enter' && visible) {
+                    event.preventDefault();                     // '찾은 것 없음'이 떠 있을 때의 Enter는 화면의 다른 동작(저장 등)으로 넘기지 않는다
+                }
+            } else if (event.key === 'Escape') {
+                if (visible) { event.stopPropagation(); }       // 목록만 닫는다 (팝업 창 안이라면 팝업은 그대로)
+                clearTimeout(timer);
+                timer = null;
+                wanted = null;
+                typed = false;                                  // Esc로 닫았으면 이어서 Tab을 눌러도 고르지 않는다
+                asked++;
+                close();
+            }
+        });
+        menu.addEventListener('mousedown', function (event) {
+            var row = event.target.closest ? event.target.closest('.erp-pick-option') : null;
+            event.preventDefault();                             // 누르는 동안 입력 칸이 포커스를 잃지 않게
+            if (row) { pick(shown[parseInt(row.dataset.index, 10)], 'mouse'); moveOn(); }
+        });
+        input.addEventListener('blur', function () {
+            setTimeout(function () {
+                if (document.activeElement !== input) { clearTimeout(timer); timer = null; typed = false; close(); }
+            }, 150);
+        });
+        window.addEventListener('resize', place);
+        window.addEventListener('scroll', function (event) { if (event.target !== menu) { place(); } }, true);
+
+        return {close: close};
+    }
+
+    window.ErpSearchPick = {attach: attach, ranked: ranked};
+})();
+</script>

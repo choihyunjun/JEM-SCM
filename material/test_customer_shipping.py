@@ -787,7 +787,9 @@ class ListScreenTests(TestCase):
     def test_part_field_uses_the_search_menu_instead_of_the_browser_list(self):
         self.client.force_login(self.editor)
         response = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
-        self.assertContains(response, 'id="csListPartMenu"')
+        self.assertContains(response, 'ErpSearchPick.attach(partInput')     # 검색 목록은 공용 검색 기능이 그린다
+        self.assertContains(response, 'window.ErpSearchPick = {attach: attach', count=1)
+        self.assertNotContains(response, 'csListPartMenu')                  # 이 화면에 따로 만들어 둔 목록은 남기지 않는다
         self.assertNotContains(response, 'list="csListParts"')              # 브라우저 기본 목록은 붙이지 않는다
         self.assertContains(response, 'data-customer-part-no="CKC14-14008"')  # 검색 목록의 자료는 그대로
 

@@ -57,6 +57,7 @@
 - 공용 테마: `orders/static/css/erp-theme.css`. 색은 여기 변수(`--erp-brand`, `--erp-ink`, `--erp-muted`, `--erp-line`, `--erp-warning`, `--erp-danger`, `--erp-success`)를 쓴다.
 - 뼈대 템플릿: `orders/templates/base.html`, `material/.../material_base.html`, `production_base.html`, `qms/.../qms_base.html`. 뒤의 세 개에는 공용 `dtl-*` 서식(카드, 단추, 표, 알약 등)이 들어 있다.
 - 공용 테마가 화면 너비에 따라 단추 최소 높이를 강제한다. 한 줄에 놓인 입력 칸과 단추 높이를 맞추려면 화면별 서식에서 `height`와 `min-height: 0`을 같이 지정한다.
+- 검색해서 고르는 입력 칸(품번 등)은 화면마다 따로 만들지 않고 공용 검색 기능을 쓴다: `orders/templates/_search_pick_script.html`을 include 하고 `ErpSearchPick.attach(입력 칸, 설정)`으로 붙인다(치면 아래에 목록, Tab·Enter로 맨 위 선택). include 한 화면에만 적용된다.
 - 템플릿은 줄바꿈 형식(CRLF/LF)이 파일마다 다르다. 스크립트로 고칠 때는 원래 형식을 유지한다.
 - 색을 많이 걷어내는 정리는 사용자가 원하지 않는다. 글자 색은 본문/보조 두 단계로 맞추고, 지표 카드는 따로 떨어뜨려 둔다.
 
