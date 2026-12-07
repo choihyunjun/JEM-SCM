@@ -794,7 +794,9 @@ def customer_shipping(request):
     if pending:
         context['pending'] = pending_state(pending)
     if tab == 'list':
+        from .shipping_close import closed_state, unclosed_days      # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
         ship_date = _day(request.GET.get('date')) or today
+        unclosed_count, unclosed = unclosed_days(today)
         recent = (CustomerShipListRow.objects.filter(customer=CUSTOMER).values_list('ship_date', flat=True)
                   .distinct().order_by('-ship_date')[:6])
         ship = shipping_list(ship_date, items)
@@ -810,6 +812,7 @@ def customer_shipping(request):
             'prev_day': ship_date - timedelta(days=1), 'next_day': ship_date + timedelta(days=1),
             'recent_dates': list(recent),
             'pending_here': bool(pending) and ship_date in context['pending']['days'],
+            'list_close': closed_state(ship_date), 'unclosed_count': unclosed_count, 'unclosed_days': unclosed,
         })
     elif tab == 'info':
         rows, unknown = shipping_summary(items)
@@ -834,8 +837,10 @@ def customer_shipping(request):
     elif tab == 'items':
         context['items'] = items
     else:
+        from .shipping_close import recent_events
         uploads = list(CustomerShipUpload.objects.filter(customer=CUSTOMER).select_related('uploaded_by')[:50])
-        context.update({'uploads': uploads, 'latest_upload_id': uploads[0].pk if uploads else None})
+        context.update({'uploads': uploads, 'latest_upload_id': uploads[0].pk if uploads else None,
+                        'list_events': recent_events()})
     return render(request, 'material/customer_shipping.html', context)
 
 
@@ -855,6 +860,9 @@ def customer_shipping_list_add(request):
             messages.error(request, text)
         return _back('list', date=ship_date.isoformat(), **keep)
 
+    from .shipping_close import closed_state
+    if closed_state(ship_date):
+        return back(f'{ship_date:%Y-%m-%d} 출하리스트는 마감되어 줄을 넣을 수 없습니다. 고치려면 먼저 [마감 해제]를 눌러 주세요.')
     code = _text(request.POST.get('part_no'), 50)
     if not code:
         return back('품번을 넣어 주세요.')
@@ -915,6 +923,11 @@ def customer_shipping_list_delete(request, row_id):
     row = get_object_or_404(CustomerShipListRow, pk=row_id, customer=CUSTOMER)
     ship_date = row.ship_date
     label = f'{row.part_no} · LOT {row.lot_date:%Y-%m-%d} · {row.quantity:,}개'
+    from .shipping_close import closed_state, record_event
+    if closed_state(ship_date):
+        messages.error(request, f'{ship_date:%Y-%m-%d} 출하리스트는 마감되어 줄을 뺄 수 없습니다. '
+                                '고치려면 먼저 [마감 해제]를 눌러 주세요.')
+        return _back('list', date=ship_date.isoformat())
     day_rows = list(_day_rows(ship_date))
     if not any(other.part_no == row.part_no for other in day_rows if other.pk != row.pk):
         # 이 품번의 마지막 줄을 빼는 것이면 자리를 기억해 둔다: 고쳐서 다시 넣을 때 맨 아래가 아니라 제자리로 들어가게
@@ -922,7 +935,9 @@ def customer_shipping_list_delete(request, row_id):
         gaps = dict(request.session.get(LIST_GAPS) or {})
         gaps[f'{ship_date.isoformat()}|{row.part_no}'] = day_rows[index - 1].pk if index else 0
         request.session[LIST_GAPS] = dict(list(gaps.items())[-30:])
-    row.delete()
+    with transaction.atomic():
+        row.delete()
+        record_event(ship_date, 'remove', f'{label} · {DESTINATIONS.get(row.destination, row.destination)}', request.user)
     messages.success(request, f'{label} 줄을 출하리스트에서 뺐습니다. 아래 줄의 시리얼은 다시 계산됩니다.')
     return _back('list', date=ship_date.isoformat())
 

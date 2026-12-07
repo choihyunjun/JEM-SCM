@@ -6,6 +6,7 @@ from . import market_price, resin_order, resin_yield
 from . import bom_jobs
 from . import customer_shipping
 from . import overseas_orders
+from . import shipping_close
 
 app_name = 'material'
 
@@ -24,6 +25,8 @@ urlpatterns = [
     path('customer-shipping/item/<int:item_id>/delete/', customer_shipping.customer_shipping_item_delete, name='customer_shipping_item_delete'),
     path('customer-shipping/list/add/', customer_shipping.customer_shipping_list_add, name='customer_shipping_list_add'),
     path('customer-shipping/list/<int:row_id>/delete/', customer_shipping.customer_shipping_list_delete, name='customer_shipping_list_delete'),
+    path('customer-shipping/list/close/', shipping_close.customer_shipping_list_close, name='customer_shipping_list_close'),
+    path('customer-shipping/list/reopen/', shipping_close.customer_shipping_list_reopen, name='customer_shipping_list_reopen'),
     path('customer-shipping/excel/', customer_shipping.customer_shipping_excel, name='customer_shipping_excel'),
     path('customer-shipping/overseas/upload/', overseas_orders.customer_overseas_upload, name='customer_overseas_upload'),
     path('customer-shipping/overseas/<int:order_id>/delete/', overseas_orders.customer_overseas_delete, name='customer_overseas_delete'),

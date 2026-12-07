@@ -1963,3 +1963,39 @@ class CustomerOverseasOrder(models.Model):
 
     def __str__(self):
         return f"{self.customer} {self.order_no}-{self.order_line} {self.customer_part_no}"
+
+
+class CustomerShipListClose(models.Model):
+    """출하 마감: 이 기록이 있는 출하일의 출하리스트는 줄을 넣거나 뺄 수 없다. 마감을 해제하면 지운다."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    ship_date = models.DateField("출하일")
+    closed_at = models.DateTimeField("마감 일시", default=timezone.now)
+    closed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="마감한 사람")
+
+    class Meta:
+        verbose_name = "고객 출하 마감"
+        verbose_name_plural = "고객 출하 마감"
+        constraints = [models.UniqueConstraint(fields=['customer', 'ship_date'], name='uniq_customer_ship_close')]
+
+    def __str__(self):
+        return f"{self.customer} {self.ship_date} 마감"
+
+
+class CustomerShipListEvent(models.Model):
+    """출하리스트 기록: 마감, 마감 해제(사유), 해제 실패, 줄을 뺀 일."""
+    ACTIONS = [('close', '출하 마감'), ('reopen', '마감 해제'), ('denied', '해제 실패'), ('remove', '줄 빼기')]
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    ship_date = models.DateField("출하일")
+    action = models.CharField("한 일", max_length=10, choices=ACTIONS)
+    detail = models.CharField("내용", max_length=300, blank=True)
+    reason = models.CharField("사유", max_length=200, blank=True)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="한 사람")
+    created_at = models.DateTimeField("일시", default=timezone.now)
+
+    class Meta:
+        verbose_name = "고객 출하리스트 기록"
+        verbose_name_plural = "고객 출하리스트 기록"
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{self.ship_date} {self.get_action_display()} {self.detail}"

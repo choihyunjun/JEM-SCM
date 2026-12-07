@@ -206,7 +206,25 @@
     </div>
     {% endif %}
 
-    {% if can_edit %}
+    {% if unclosed_count %}
+    <div class="dtl-alert-warn mb-3" id="csUnclosed">
+        <i class="bi bi-unlock"></i>
+        <div>마감하지 않은 지난 출하일이 {{ unclosed_count }}일 있습니다:
+            {% for day in unclosed_days %}<a class="cs-day-link" href="?tab=list&date={{ day|date:'Y-m-d' }}">{{ day|date:"m-d" }}</a>{% endfor %}{% if unclosed_count > unclosed_days|length %} 외 {{ unclosed_count|add:"-5" }}일{% endif %}.
+            출하가 끝난 날은 [출하 마감]을 눌러 잠가 주세요.</div>
+    </div>
+    {% endif %}
+
+    {% if list_close %}
+    <div class="dtl-alert-warn mb-3" id="csClosedNote">
+        <i class="bi bi-lock-fill"></i>
+        <div><strong>{{ ship_date|date:"Y-m-d" }} 출하리스트는 마감되었습니다.</strong>
+            {{ list_close.closed_by.username|default:"-" }} · {{ list_close.closed_at|date:"Y-m-d H:i" }}.
+            줄을 넣거나 뺄 수 없습니다.{% if can_edit %} 고쳐야 하면 아래 [마감 해제]를 누르고 비밀번호와 사유를 넣어 주세요.{% endif %}</div>
+    </div>
+    {% endif %}
+
+    {% if can_edit and not list_close %}
     <div class="dtl-card cs-entry-card">
         <div class="dtl-card-header"><i class="bi bi-plus-square"></i> 출하할 품목 넣기</div>
         <div class="dtl-card-body">
@@ -271,6 +289,19 @@
             {% if ship.has_invoice %}
                 {% if ship.invoice_problems %}<span class="dtl-pill red ms-1">송장 불일치 {{ ship.invoice_problems }}</span>{% elif ship.lines %}<span class="dtl-pill green ms-1">송장과 일치</span>{% endif %}
             {% endif %}
+            {% if list_close %}<span class="dtl-pill slate ms-1"><i class="bi bi-lock-fill me-1"></i>마감</span>{% endif %}
+            {% if can_edit and list_close %}
+            <button type="button" class="dtl-btn-outline ms-auto" style="padding: 0.3rem 0.9rem;" data-bs-toggle="modal" data-bs-target="#csReopenModal">
+                <i class="bi bi-unlock me-1"></i>마감 해제
+            </button>
+            {% elif can_edit and ship.lines %}
+            <form method="post" action="{% url 'material:customer_shipping_list_close' %}" class="ms-auto" id="csCloseForm"
+                  onsubmit="return confirm('{{ ship_date|date:'Y-m-d' }} 출하리스트를 마감합니다.{% if not ship.has_invoice %} 아직 송장(납품 내역)을 올리지 않은 날입니다.{% elif ship.invoice_problems %} 송장과 다른 곳이 {{ ship.invoice_problems }}곳 있습니다.{% endif %} 마감하면 줄을 넣거나 뺄 수 없습니다. 계속할까요?');">
+                {% csrf_token %}
+                <input type="hidden" name="ship_date" value="{{ ship_date|date:'Y-m-d' }}">
+                <button type="submit" class="dtl-btn-outline" style="padding: 0.3rem 0.9rem;"><i class="bi bi-lock me-1"></i>출하 마감</button>
+            </form>
+            {% endif %}
         </div>
         <div class="table-responsive">
             <table class="table table-hover mb-0 cs-table" id="csListTable">
@@ -321,11 +352,15 @@
                         </td>
                         {% if can_edit %}
                         <td class="pe-3 text-end">
+                            {% if list_close %}
+                            <span class="text-muted" title="마감된 출하일입니다. 고치려면 [마감 해제]를 눌러 주세요."><i class="bi bi-lock-fill"></i></span>
+                            {% else %}
                             <form method="post" action="{% url 'material:customer_shipping_list_delete' line.row.pk %}" class="d-inline"
-                                  onsubmit="return confirm('이 줄을 출하리스트에서 뺍니다. 아래 줄의 시리얼은 다시 계산됩니다. 계속할까요?');">
+                                  onsubmit="return confirm('{% if ship.has_invoice and line.invoice.state == 'same' %}송장과 일치한 줄입니다. {% endif %}이 줄을 출하리스트에서 뺍니다. 아래 줄의 시리얼은 다시 계산됩니다. 계속할까요?');">
                                 {% csrf_token %}
                                 <button class="btn btn-sm btn-outline-secondary">빼기</button>
                             </form>
+                            {% endif %}
                         </td>
                         {% endif %}
                     </tr>
@@ -730,9 +765,77 @@
             </table>
         </div>
     </div>
+    <div class="dtl-card">
+        <div class="dtl-card-header"><i class="bi bi-journal-text"></i> 출하리스트 기록 <span class="cs-head-meta ms-2">마감 · 마감 해제 · 뺀 줄</span></div>
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 cs-table" id="csEventTable">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">일시</th>
+                        <th>한 사람</th>
+                        <th>출하일</th>
+                        <th>한 일</th>
+                        <th>내용</th>
+                        <th class="pe-3">사유</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for event in list_events %}
+                    <tr>
+                        <td class="ps-3">{{ event.created_at|date:"Y-m-d H:i" }}</td>
+                        <td>{{ event.user.username|default:"-" }}</td>
+                        <td><a href="?tab=list&date={{ event.ship_date|date:'Y-m-d' }}">{{ event.ship_date|date:"Y-m-d" }}</a></td>
+                        <td>
+                            {% if event.action == 'close' %}<span class="dtl-pill slate">출하 마감</span>
+                            {% elif event.action == 'reopen' %}<span class="dtl-pill amber">마감 해제</span>
+                            {% elif event.action == 'denied' %}<span class="dtl-pill red">해제 실패</span>
+                            {% else %}<span class="dtl-pill red">줄 빼기</span>{% endif %}
+                        </td>
+                        <td>{{ event.detail }}</td>
+                        <td class="pe-3">{{ event.reason|default:"-" }}</td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="6" class="text-center text-muted py-4">아직 기록이 없습니다.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
     <p class="text-muted small">같은 줄(송장번호·순번·수주·품번·LOT·수량이 모두 같은 줄)은 한 번만 들어갑니다. 기간이 겹치는 파일을 다시 올려도 됩니다. 취소는 가장 마지막에 올린 것만 할 수 있습니다.</p>
     {% endif %}
 </div>
+
+{% if can_edit and tab == 'list' and list_close %}
+{# 마감 해제 #}
+<div class="modal fade" id="csReopenModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" action="{% url 'material:customer_shipping_list_reopen' %}" autocomplete="off">
+            {% csrf_token %}
+            <input type="hidden" name="ship_date" value="{{ ship_date|date:'Y-m-d' }}">
+            <div class="modal-header">
+                <h5 class="modal-title fs-6 fw-bold">{{ ship_date|date:"Y-m-d" }} 출하리스트 마감 해제</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body">
+                <label class="dtl-form-label" for="csReopenReason">해제하는 사유</label>
+                <input type="text" class="form-control dtl-form-control" id="csReopenReason" name="reason" maxlength="200" required
+                       placeholder="예: LOT을 잘못 적어 고칩니다">
+                <label class="dtl-form-label mt-3" for="csReopenPassword">본인 로그인 비밀번호</label>
+                <input type="password" class="form-control dtl-form-control" id="csReopenPassword" name="password" required autocomplete="current-password">
+                <ul class="text-muted small mt-3 mb-0 ps-3">
+                    <li>해제하면 이 날 출하리스트에 줄을 넣고 뺄 수 있게 됩니다.</li>
+                    <li>누가 언제 왜 해제했는지 [올린 기록] 탭에 남습니다.</li>
+                    <li>고친 뒤에는 다시 [출하 마감]을 눌러 주세요.</li>
+                </ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="dtl-btn-outline" data-bs-dismiss="modal">닫기</button>
+                <button type="submit" class="dtl-btn-dark">마감 해제</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 {% if can_edit and tab == 'overseas' %}
 {# 해외출하 등록 #}
