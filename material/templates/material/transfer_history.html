@@ -79,7 +79,8 @@
                 <div class="col-auto flex-grow-1" style="max-width: 200px;">
                     <label class="small text-muted mb-1">품번/품명 검색</label>
                     <input type="text" name="q" class="form-control form-control-sm"
-                           placeholder="품번 또는 품명" value="{{ q }}">
+                           placeholder="품번 또는 품명" value="{{ q }}"
+                           data-search-pick="filter" data-search-url="{% url 'api_part_search' %}">
                 </div>
 
                 <div class="col-auto">
@@ -205,6 +206,7 @@
     </div>
 </div>
 
+{% include '_search_pick_script.html' %}
 <!-- Select2 JS -->
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script>

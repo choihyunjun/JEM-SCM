@@ -31,6 +31,28 @@ class SearchPickTests(TestCase):
         self.assertNotContains(response, 'partSearchDropdown')                  # 화면에 따로 만들어 둔 옛 목록은 남기지 않는다
         self.assertNotContains(response, 'selectPart(')
 
+    def test_transfer_history_filter_box_is_marked_for_the_shared_search(self):
+        response = self.client.get(reverse('material:transfer_history'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'window.ErpSearchPick = {attach: attach', count=1)
+        self.assertContains(response, 'data-search-pick="filter" data-search-url="%s"' % reverse('api_part_search'))
+        self.assertContains(response, "querySelectorAll('input[data-search-pick]')")    # 표시가 있는 칸에 저절로 붙는다
+
+    def test_filter_box_search_works_for_staff_who_only_have_that_screen(self):
+        # 조회 칸의 목록은 화면 권한과 상관없이 로그인한 직원이면 뜬다 (재고 조회 권한이 없어도)
+        Part.objects.create(part_no='PK-100', part_name='Pick Case')
+        staff = User.objects.create(username='history-only')
+        staff.profile.role = 'STAFF'
+        staff.profile.can_wms_transfer_history = True
+        staff.profile.save()
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(reverse('material:transfer_history')).status_code, 200)
+        found = json.loads(self.client.get(reverse('api_part_search'), {'q': 'pk-1'}).content)
+        self.assertEqual([(row['part_no'], row['part_name']) for row in found['results']], [('PK-100', 'Pick Case')])
+        # 협력사 계정에는 남의 품목이 목록으로 새지 않는다 (자기 품목만, 연결이 없으면 아무것도)
+        self.client.force_login(User.objects.create(username='vendor-user'))    # 새 계정의 기본 역할은 협력사
+        self.assertEqual(json.loads(self.client.get(reverse('api_part_search'), {'q': 'pk-1'}).content), {'results': []})
+
     def test_part_search_answers_in_the_shape_the_shared_search_reads(self):
         Part.objects.create(part_no='PK-100', part_name='Pick <b>Case</b>')
         Part.objects.create(part_no='PK-200', part_name='Other')

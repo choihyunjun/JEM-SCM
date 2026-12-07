@@ -1,6 +1,7 @@
-{# 공용 검색 기능: 입력 칸에 글자를 치면 바로 아래에 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 줄이 들어간다.
-   쓰는 화면에서 이 파일을 include 한 뒤 ErpSearchPick.attach(입력 칸, 설정)을 부른다. 설정은 아래 attach 설명 참고.
-   include 한 화면에서만 동작하므로, 붙이지 않은 화면에는 아무 영향이 없다. #}
+{# 공용 검색 기능: 입력 칸에 글자를 치면 바로 아래에 목록이 뜬다. include 한 화면에서만 동작하므로, 붙이지 않은 화면에는 아무 영향이 없다.
+   · 하나를 고르는 칸: Tab·Enter로 맨 위(또는 화살표로 고른) 줄이 들어간다. ErpSearchPick.attach(입력 칸, 설정)으로 붙인다 (설정은 아래 attach 설명).
+   · 조회 조건 칸: 목록은 참고용이다. Enter는 친 글자 그대로 조회하고, 화살표나 마우스로 줄을 골랐을 때만 그 값으로 조회한다.
+     입력 칸에 data-search-pick="filter" data-search-url="검색 주소"를 적어 두면 따로 부르지 않아도 붙는다. #}
 <style>
     .erp-pick-menu { position: fixed; z-index: 1080; box-sizing: border-box; width: max-content; max-width: min(40rem, 90vw);
                      max-height: 280px; overflow-y: auto; text-align: left; }
@@ -56,10 +57,12 @@
        설정.map       서버가 준 한 줄을 {code, name, also}로 바꾸는 함수 (없으면 part_no·part_name을 쓴다)
        설정.minLength 몇 글자부터 찾을지 (기본: 화면 목록 1, 서버 2)
        설정.emptyText 찾은 것이 없을 때 보일 글
+       설정.suggest   참이면 조회 조건 칸 방식: 처음에는 아무 줄도 고르지 않은 채로 뜨고, 고르지 않으면 Tab·Enter를 건드리지 않는다
        설정.onPick    한 줄을 골랐을 때 부를 함수 (고른 줄, 'tab' | 'enter' | 'mouse') */
     function attach(input, options) {
         options = options || {};
         var remote = !!options.url;
+        var suggest = !!options.suggest;
         var minLength = options.minLength || (remote ? 2 : 1);
         var map = options.map || function (row) { return {code: row.part_no, name: row.part_name}; };
         var menu = document.createElement('div');
@@ -111,9 +114,10 @@
             }
         }
         function open(list, text) {
+            if (suggest && !list.length) { close(); return; }   // 조회 칸에서는 '찾은 것 없음'을 띄우지 않는다 (친 글자로 조회하면 된다)
             menu.textContent = '';
             shown = list;
-            active = list.length ? 0 : -1;
+            active = (list.length && !suggest) ? 0 : -1;
             shownFor = text;
             if (!list.length) { add(menu, 'div', options.emptyText || '검색 결과 없음', 'px-3 py-2 text-muted small'); }
             list.forEach(function (item, index) {
@@ -179,7 +183,8 @@
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 if (visible && shown.length) {
                     event.preventDefault();
-                    active = (active + (event.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length;
+                    if (active < 0) { active = event.key === 'ArrowDown' ? 0 : shown.length - 1; }
+                    else { active = (active + (event.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length; }
                     paint();
                 } else if (!remote || text.length >= minLength) {
                     event.preventDefault();
@@ -189,7 +194,12 @@
                 }
             } else if ((event.key === 'Tab' && !event.shiftKey) || event.key === 'Enter') {
                 var how = event.key === 'Tab' ? 'tab' : 'enter';
-                if (ready) {                                    // 맨 위(또는 화살표로 고른) 줄을 넣는다. Tab이면 커서는 그대로 다음 칸으로 간다
+                if (suggest) {                                  // 조회 칸: 줄을 골라 둔 경우에만 그 값을 넣는다. 아니면 평소대로(Enter = 친 글자로 조회)
+                    if (ready && active >= 0) {
+                        if (how === 'enter') { event.preventDefault(); }
+                        pick(shown[active], how);
+                    }
+                } else if (ready) {                             // 맨 위(또는 화살표로 고른) 줄을 넣는다. Tab이면 커서는 그대로 다음 칸으로 간다
                     if (how === 'enter') { event.preventDefault(); }
                     pick(shown[active], how);
                     if (how === 'enter') { moveOn(); }
@@ -215,7 +225,7 @@
         menu.addEventListener('mousedown', function (event) {
             var row = event.target.closest ? event.target.closest('.erp-pick-option') : null;
             event.preventDefault();                             // 누르는 동안 입력 칸이 포커스를 잃지 않게
-            if (row) { pick(shown[parseInt(row.dataset.index, 10)], 'mouse'); moveOn(); }
+            if (row) { pick(shown[parseInt(row.dataset.index, 10)], 'mouse'); if (!suggest) { moveOn(); } }
         });
         input.addEventListener('blur', function () {
             setTimeout(function () {
@@ -228,6 +238,23 @@
         return {close: close};
     }
 
+    function attachMarked() {                                   // data-search-pick 표시가 있는 칸에 붙인다
+        Array.prototype.forEach.call(document.querySelectorAll('input[data-search-pick]'), function (input) {
+            if (input.dataset.searchPickOn) { return; }
+            input.dataset.searchPickOn = '1';
+            var filter = input.dataset.searchPick === 'filter';
+            attach(input, {
+                url: input.dataset.searchUrl,
+                suggest: filter,
+                onPick: !filter ? null : function (item, how) {  // 조회 칸: Enter나 마우스로 골랐으면 바로 조회한다 (Tab은 값만 넣는다)
+                    if (how === 'tab' || !input.form) { return; }
+                    if (input.form.requestSubmit) { input.form.requestSubmit(); } else { input.form.submit(); }
+                }
+            });
+        });
+    }
+
     window.ErpSearchPick = {attach: attach, ranked: ranked};
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', attachMarked); } else { attachMarked(); }
 })();
 </script>
