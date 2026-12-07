@@ -22,7 +22,14 @@
     .cs-bar .cs-spacer { margin-left: auto; }
     /* 품목 × 날짜 표: 왼쪽 품목 칸과 머리글을 고정 */
     .cs-matrix-wrap { overflow: auto; max-height: 68vh; }
-    .cs-matrix { border-collapse: separate; border-spacing: 0; margin: 0; }
+    /* 날짜 칸은 모두 같은 너비: 고정 배치에 표 너비를 (품목 + 합계 + 날짜 칸 수 × 한 칸)으로 못 박는다. 화면보다 넓으면 좌우로 넘긴다 */
+    .cs-matrix { border-collapse: separate; border-spacing: 0; margin: 0; table-layout: fixed;
+                 width: calc(22.5rem + var(--cs-cols, 31) * var(--cs-col, 4.5rem)); }
+    .cs-matrix thead th.cs-stick { width: 16rem; }
+    .cs-matrix thead th.cs-sum-head { width: 6.5rem; }
+    /* ERP에서도 출고 처리된 출하: 공용 녹색 알약(dtl-pill green)과 같은 글자색 */
+    .cs-matrix td.cs-erp-done { color: #047857; font-weight: 600; }
+    .cs-erp-key { color: #047857; font-weight: 600; }
     .cs-matrix th, .cs-matrix td { font-size: 0.78rem; white-space: nowrap; padding: 0.3rem 0.5rem; border-bottom: 1px solid #eef0f2; border-right: 1px solid #f3f4f6; }
     .cs-matrix thead th { position: sticky; top: 0; z-index: 2; background: #f9fafb; color: #6b7280; font-weight: 600; text-align: center; }
     .cs-matrix .cs-stick { position: sticky; left: 0; z-index: 1; background: #fff; text-align: left; min-width: 15rem; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; }
@@ -457,11 +464,11 @@
 
     <div class="dtl-card">
         <div class="cs-matrix-wrap">
-            <table class="cs-matrix">
+            <table class="cs-matrix" style="--cs-cols: {{ matrix.columns|length }}; --cs-col: {{ matrix.column_rem|stringformat:'.2f' }}rem;">
                 <thead>
                     <tr>
                         <th class="cs-stick">품목</th>
-                        <th>합계</th>
+                        <th class="cs-sum-head">합계</th>
                         {% for column in matrix.columns %}
                         <th {% if view == 'day' and column|date:"w" == "0" or view == 'day' and column|date:"w" == "6" %}class="cs-off"{% endif %}>
                             {% if view == 'day' %}{{ column|date:"j" }}<br><span class="fw-normal">{{ column|date:"D"|slice:":1" }}</span>{% else %}{{ column|date:"Y-m" }}{% endif %}
@@ -482,14 +489,21 @@
                             <span class="cs-sub ms-1" style="font-size: 0.72rem; color: #9ca3af;">{% if row.item %}{{ row.item.part_name|truncatechars:24 }}{% else %}기준정보 없음{% endif %}</span>
                         </td>
                         <td class="cs-num cs-sum">{% if row.total %}{{ row.total|intcomma }}{% endif %}</td>
-                        {% for value in row.cells %}<td class="cs-num">{% if value %}{{ value|intcomma }}{% endif %}</td>{% endfor %}
+                        {% for value, mark in row.pairs %}<td class="cs-num{% if mark %} cs-erp-done{% endif %}"{% if mark %} title="{{ mark }}"{% endif %}>{% if value %}{{ value|intcomma }}{% endif %}</td>{% endfor %}
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
-    <p class="text-muted small">날짜는 포털의 송장일자 기준입니다. 출하가 없는 칸은 비워 둡니다.</p>
+    <p class="text-muted small">
+        날짜는 포털의 송장일자 기준입니다. 출하가 없는 칸은 비워 둡니다.
+        <span class="cs-erp-key">녹색 숫자</span>는 ERP에서도 출고 처리된 출하입니다{% if view == 'month' %} (월별 보기에서는 그 달의 출하가 모두 처리됐을 때만 녹색){% endif %}.
+        같은 품번·같은 수량의 ERP 출고가 송장일부터 {{ erp_match_days }}일 안에 있으면 처리된 것으로 봅니다 (숫자에 마우스를 올리면 ERP 출고일이 보입니다).
+        {% if matrix.erp_since %}이 기간의 출하(품목·날짜별) {{ matrix.erp_done|add:matrix.erp_open|intcomma }}건 중 ERP 출고 처리 {{ matrix.erp_done|intcomma }}건, 아직 {{ matrix.erp_open|intcomma }}건.
+        {% if matrix.erp_unknown %}ERP 출고 자료는 {{ matrix.erp_since|date:"Y-m-d" }}부터 있어서, 그 전 출하는 표시하지 않습니다.{% endif %}
+        {% else %}이 기간 품목의 ERP 출고 자료가 아직 없습니다.{% endif %}
+    </p>
 
     {% elif tab == 'items' %}
     {# ============================== 기준정보 ============================== #}

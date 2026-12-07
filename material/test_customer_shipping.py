@@ -1,6 +1,7 @@
 """고객 출하 관리: 납품 내역 올리기(중복 제외), 출하리스트(검증·시리얼), 출하 정보 계산, 출하 현황 표, 권한, 재고 불변."""
 import zipfile
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from io import BytesIO
 
 import openpyxl
@@ -8,10 +9,11 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from orders.models import Part
-from .customer_shipping import (add_missing_items, read_delivery_rows, read_master_items, save_delivery_rows,
-                                shipping_list, shipping_matrix, shipping_summary)
+from .customer_shipping import (add_missing_items, erp_shipped, read_delivery_rows, read_master_items,
+                                save_delivery_rows, shipping_list, shipping_matrix, shipping_summary)
 from .models import (CustomerShipItem, CustomerShipListRow, CustomerShipPendingUpload, CustomerShipRecord,
                      CustomerShipUpload, MaterialStock, MaterialTransaction, Warehouse)
 
@@ -197,6 +199,153 @@ class CalculationTests(TestCase):
         month = shipping_matrix(items, date(2026, 11, 1), view='month')
         self.assertEqual((month['columns'][0], month['columns'][-1]), (date(2025, 12, 1), date(2026, 11, 1)))
         self.assertEqual(month['rows'][0]['cells'][-2:], [999, 220])
+
+
+class ErpShippedTests(TestCase):
+    """출하 현황의 녹색 표시: 포털 납품을 ERP 고객출고(OUT_ERP 이력)와 품번·수량으로 짝짓는 규칙.
+
+    2026-11-02는 월요일이다. ERP 출고일은 보통 송장일의 다음 영업일이다.
+    """
+    PART = '5061-0194'
+
+    def setUp(self):
+        self.item = CustomerShipItem.objects.create(customer_part_no='CKC14-14008', part_no=self.PART,
+                                                    part_name='JOINT CAP', box_qty=15000, sort_order=10)
+        self.part = Part.objects.create(part_no=self.PART, part_name='JOINT CAP')
+        self.upload = CustomerShipUpload.objects.create(file_name='t.xlsx')
+        self.count = 0
+
+    def ship(self, qty, invoice_date, part=None):
+        self.count += 1
+        return CustomerShipRecord.objects.create(
+            upload=self.upload, row_key=f'k{self.count}', part_no=part or self.PART, quantity=qty,
+            lot_no=invoice_date.strftime('%Y%m%d'), lot_date=invoice_date, invoice_no=f'AG{self.count}',
+            delivery_seq='000001', invoice_date=invoice_date)
+
+    def erp_out(self, qty, day, hour=9, kind='OUT_ERP', part=None):
+        self.count += 1
+        moment = timezone.make_aware(datetime(day.year, day.month, day.day, hour, 10))
+        return MaterialTransaction.objects.create(
+            transaction_no=f'TRX-T{self.count:04d}', transaction_type=kind, date=moment, part=part or self.part,
+            quantity=Decimal(-qty), erp_incoming_no=f'IS{self.count}-1', remark='ERP출고(물류창고→경신)')
+
+    def matched(self):
+        found, since = erp_shipped([self.PART])
+        return {day: erp_day for (part_no, day), erp_day in found.items()}, since
+
+    def test_next_workday_with_the_same_quantity_counts_as_shipped(self):
+        self.ship(100, date(2026, 11, 2))
+        self.ship(50, date(2026, 11, 2))                  # 같은 날 여러 줄은 합쳐서 본다
+        self.erp_out(150, date(2026, 11, 3))
+        self.ship(700, date(2026, 11, 6))                 # 금요일 → 다음 영업일은 월요일
+        self.erp_out(400, date(2026, 11, 9))              # ERP가 같은 날 두 줄로 나눠 적어도 합쳐서 본다
+        self.erp_out(300, date(2026, 11, 9))
+        found, since = self.matched()
+        self.assertEqual(found, {date(2026, 11, 2): date(2026, 11, 3), date(2026, 11, 6): date(2026, 11, 9)})
+        self.assertEqual(since, date(2026, 11, 3))
+
+    def test_erp_day_is_read_in_korean_time(self):
+        self.ship(100, date(2026, 11, 2))
+        self.erp_out(100, date(2026, 11, 3), hour=0)      # 한국 시각 0시대 = 협정 세계시로는 전날
+        self.assertEqual(self.matched()[0], {date(2026, 11, 2): date(2026, 11, 3)})
+
+    def test_missing_erp_day_does_not_shift_the_days_after_it(self):
+        for day in (2, 3, 4):                             # 매일 같은 수량
+            self.ship(1000, date(2026, 11, day))
+        self.erp_out(1000, date(2026, 11, 3))
+        self.erp_out(1000, date(2026, 11, 5))             # 11-03 출하분의 ERP 출고(11-04)만 없다
+        self.assertEqual(self.matched()[0],
+                         {date(2026, 11, 2): date(2026, 11, 3), date(2026, 11, 4): date(2026, 11, 5)})
+
+    def test_one_erp_shipment_is_used_only_once(self):
+        self.ship(1000, date(2026, 11, 2))
+        self.ship(1000, date(2026, 11, 3))
+        self.erp_out(1000, date(2026, 11, 3))
+        self.assertEqual(self.matched()[0], {date(2026, 11, 2): date(2026, 11, 3)})
+
+    def test_late_or_same_day_erp_shipment_counts_within_the_window(self):
+        self.ship(500, date(2026, 11, 2))
+        self.erp_out(500, date(2026, 11, 9))              # 7일 뒤: 인정
+        self.ship(200, date(2026, 11, 10))
+        self.erp_out(200, date(2026, 11, 10))             # 같은 날: 인정
+        self.ship(300, date(2026, 11, 16))
+        self.erp_out(300, date(2026, 11, 24))             # 8일 뒤: 인정하지 않는다
+        self.ship(900, date(2026, 11, 18))
+        self.erp_out(900, date(2026, 11, 17))             # 송장일보다 앞선 ERP 출고: 인정하지 않는다
+        self.assertEqual(self.matched()[0],
+                         {date(2026, 11, 2): date(2026, 11, 9), date(2026, 11, 10): date(2026, 11, 10)})
+
+    def test_different_or_merged_quantity_is_not_marked(self):
+        self.ship(1300, date(2026, 11, 2))
+        self.ship(2600, date(2026, 11, 3))
+        self.erp_out(3900, date(2026, 11, 4))             # ERP가 두 출하를 한 건으로 합쳐 등록
+        self.ship(100, date(2026, 11, 9))
+        self.erp_out(90, date(2026, 11, 10))
+        self.assertEqual(self.matched()[0], {})
+
+    def test_only_customer_shipment_history_of_that_part_counts(self):
+        other = Part.objects.create(part_no='ZZ-9', part_name='다른 품목')
+        self.ship(100, date(2026, 11, 2))
+        self.erp_out(100, date(2026, 11, 3), kind='OUT_MANUAL')
+        self.erp_out(100, date(2026, 11, 3), part=other)
+        self.assertEqual(self.matched(), ({}, None))
+
+    def test_shipments_before_the_first_erp_record_are_left_unmarked(self):
+        self.ship(100, date(2026, 10, 1))
+        self.ship(100, date(2026, 11, 2))
+        self.erp_out(100, date(2026, 11, 3))
+        found, since = self.matched()
+        self.assertEqual((found, since), ({date(2026, 11, 2): date(2026, 11, 3)}, date(2026, 11, 3)))
+
+    def test_matrix_marks_shipped_cells_and_counts_them(self):
+        self.ship(100, date(2026, 11, 2))
+        self.erp_out(100, date(2026, 11, 3))
+        self.ship(70, date(2026, 11, 9))                  # ERP 출고 없음
+        self.ship(40, date(2026, 10, 30))                 # 10월분: ERP 출고 자료(11-03~)보다 앞
+        items = list(CustomerShipItem.objects.all())
+        day = shipping_matrix(items, date(2026, 11, 1))
+        row = day['rows'][0]
+        self.assertEqual(row['cells'][1], 100)
+        self.assertEqual((row['marks'][1], row['marks'][8]), ('ERP 출고 2026-11-03', ''))
+        self.assertEqual(row['pairs'][1], (100, 'ERP 출고 2026-11-03'))
+        self.assertEqual((day['erp_done'], day['erp_open'], day['erp_since']), (1, 1, date(2026, 11, 3)))
+        month = shipping_matrix(items, date(2026, 11, 1), view='month')
+        self.assertEqual(month['rows'][0]['marks'][-2:], ['', ''])      # 11월은 하루가 미처리라 녹색이 아니다
+        self.erp_out(70, date(2026, 11, 10))
+        month = shipping_matrix(items, date(2026, 11, 1), view='month')
+        self.assertEqual(month['rows'][0]['marks'][-2:], ['', '이 달 출하 2일 모두 ERP 출고 처리'])
+        self.assertEqual((month['erp_done'], month['erp_open'], month['erp_unknown']), (2, 0, True))
+
+    def test_matrix_without_any_erp_record_marks_nothing(self):
+        self.ship(100, date(2026, 11, 2))
+        day = shipping_matrix(list(CustomerShipItem.objects.all()), date(2026, 11, 1))
+        self.assertEqual((day['erp_since'], day['erp_done'], day['erp_open']), (None, 0, 0))
+        self.assertEqual(set(day['rows'][0]['marks']), {''})
+
+    def test_matrix_columns_get_one_shared_width(self):
+        self.ship(100, date(2026, 11, 2))
+        items = list(CustomerShipItem.objects.all())
+        narrow = shipping_matrix(items, date(2026, 11, 1))['column_rem']
+        self.ship(12345678, date(2026, 11, 3))
+        wide = shipping_matrix(items, date(2026, 11, 1))['column_rem']
+        self.assertGreater(wide, narrow)                  # 가장 긴 숫자가 들어갈 만큼 넓어진다
+
+    def test_status_screen_shows_shipped_cells_in_green_and_reads_only(self):
+        self.ship(100, date(2026, 11, 2))
+        self.erp_out(100, date(2026, 11, 3))
+        self.ship(70, date(2026, 11, 9))
+        viewer = User.objects.create(username='viewer')
+        viewer.profile.can_wms_customer_ship_view = True
+        viewer.profile.save()
+        self.client.force_login(viewer)
+        before = MaterialTransaction.objects.count()
+        response = self.client.get(reverse('material:customer_shipping'), {'tab': 'status', 'month': '2026-11'})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="cs-num cs-erp-done" title="ERP 출고 2026-11-03">100</td>')
+        self.assertContains(response, '<td class="cs-num">70</td>')
+        self.assertContains(response, 'ERP 출고 처리 1건, 아직 1건')
+        self.assertContains(response, '--cs-cols: 30;')
+        self.assertEqual(MaterialTransaction.objects.count(), before)
 
 
 class ScreenTests(TestCase):

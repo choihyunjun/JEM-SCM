@@ -34,7 +34,7 @@ from openpyxl.worksheet.properties import PageSetupProperties
 from orders.access import has_permission
 from orders.decorators import wms_permission_required
 from .models import (SHIP_DESTINATIONS, CustomerShipItem, CustomerShipListRow, CustomerShipPendingUpload,
-                     CustomerShipRecord, CustomerShipUpload)
+                     CustomerShipRecord, CustomerShipUpload, MaterialTransaction)
 from .quantities import human_quantity, input_quantity
 
 VIEW = 'can_wms_customer_ship_view'
@@ -45,6 +45,7 @@ TABS = ('list', 'info', 'status', 'items', 'uploads')
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 PASTE_NAME = '붙여넣기'          # 붙여넣어 올린 자료가 올린 기록에 남는 이름
 MAX_PASTE_CHARS = 2_000_000     # 이보다 많으면 파일로 올리게 한다
+ERP_MATCH_DAYS = 7              # ERP 출고일이 송장일보다 이만큼 늦어도 같은 출하로 본다 (보통은 다음 영업일)
 PENDING_GAP_ROWS = 30           # 확인 대기 카드에 보여 줄 차이 줄 수 (넘으면 "외 n곳")
 DESTINATIONS = dict(SHIP_DESTINATIONS)          # 도착처 값 → 이름 (사외창고·송도공장·베트남)
 
@@ -577,8 +578,66 @@ def _add_months(day, count):
     return date(index // 12, index % 12 + 1, 1)
 
 
+def _next_workday(day):
+    day += timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
+def erp_shipped(part_nos):
+    """포털 납품(품번·송장일자별 합계)마다 ERP에서도 출고 처리됐는지 맞춰 본다. 읽기만 한다.
+
+    ERP 고객출고(OUT_ERP 이력)에는 송장번호·LOT이 없어서 품번과 수량으로 짝짓는다. ERP 출고일은 거의 항상 송장일의
+    다음 영업일이다 (2026년 운영 자료: 하루 뒤 717건, 주말을 낀 3일 뒤 103건, 같은 날은 1건). 그래서
+      1) 다음 영업일에 같은 수량의 ERP 출고가 있으면 그것과 짝짓고,
+      2) 남은 것은 송장일 순서대로, 당일~ERP_MATCH_DAYS일 안의 같은 수량 ERP 출고 중 아직 안 쓴 가장 이른 것과 짝짓는다.
+    ERP 출고 하나는 한 번만 쓴다. 1)을 먼저 하므로, 매일 같은 수량이 나가는 품목에서 ERP 출고가 하루 빠져도
+    그 뒤 날짜들이 한 칸씩 밀려 짝지어지지 않는다.
+    돌려주는 값: ({(품번, 송장일): ERP 출고일}, ERP 출고 자료가 있는 첫날 또는 None)
+    """
+    erp = defaultdict(lambda: defaultdict(int))
+    rows = (MaterialTransaction.objects.filter(transaction_type='OUT_ERP', part__part_no__in=list(part_nos))
+            .values_list('part__part_no', 'date', 'quantity'))
+    for part_no, moment, quantity in rows:
+        day = timezone.localtime(moment).date() if timezone.is_aware(moment) else moment.date()
+        erp[part_no][day] += -int(quantity)                           # 출고는 음수로 적혀 있다
+    since = min((day for days in erp.values() for day in days), default=None)
+    if since is None:
+        return {}, None
+    shipped = defaultdict(lambda: defaultdict(int))
+    # ERP 출고 자료 첫날의 출고는 그 며칠 전 송장일 것이므로, 그만큼 앞선 납품부터 본다
+    grouped = (CustomerShipRecord.objects.filter(customer=CUSTOMER, part_no__in=list(erp),
+                                                 invoice_date__gte=since - timedelta(days=ERP_MATCH_DAYS))
+               .values_list('part_no', 'invoice_date').annotate(q=Sum('quantity')).order_by())
+    for part_no, invoice_date, quantity in grouped:
+        shipped[part_no][invoice_date] += quantity or 0
+    matched = {}
+    for part_no, days in shipped.items():
+        free = erp[part_no]
+        waiting = []
+        for day in sorted(days):
+            expected = _next_workday(day)
+            if free.get(expected) == days[day]:
+                matched[(part_no, day)] = expected
+                del free[expected]
+            else:
+                waiting.append(day)
+        for day in waiting:
+            hit = next((day + timedelta(days=n) for n in range(ERP_MATCH_DAYS + 1)
+                        if free.get(day + timedelta(days=n)) == days[day]), None)
+            if hit:
+                matched[(part_no, day)] = hit
+                del free[hit]
+    return matched, since
+
+
 def shipping_matrix(items, month, view='day', only_shipped=False):
-    """품목 × 날짜(또는 월) 출하수량 표. view='day'는 그 달의 날짜별, 'month'는 그 달까지 12개월."""
+    """품목 × 날짜(또는 월) 출하수량 표. view='day'는 그 달의 날짜별, 'month'는 그 달까지 12개월.
+
+    줄마다 cells(수량)와 같은 순서의 marks가 있다: ERP에서도 출고 처리된 칸이면 안내 글, 아니면 빈 글자.
+    월별 보기에서는 그 달의 출하가 모두 처리됐을 때만 표시한다.
+    """
     if view == 'month':
         first = _add_months(month, -11)
         last = _add_months(month, 1) - timedelta(days=1)
@@ -589,22 +648,48 @@ def shipping_matrix(items, month, view='day', only_shipped=False):
         columns = [first + timedelta(days=n) for n in range((last - first).days + 1)]
         bucket = (lambda day: day)
     sums = defaultdict(int)
+    days = defaultdict(list)                                            # 칸마다 그 안에 든 송장일들
     grouped = (CustomerShipRecord.objects.filter(customer=CUSTOMER, invoice_date__gte=first, invoice_date__lte=last)
                .values_list('part_no', 'invoice_date').annotate(q=Sum('quantity')).order_by())
     for part_no, invoice_date, quantity in grouped:
         sums[(part_no, bucket(invoice_date))] += quantity or 0
+        days[(part_no, bucket(invoice_date))].append(invoice_date)
+    erp_dates, erp_since = erp_shipped({part_no for (part_no, _) in sums})
     if only_shipped and view == 'day':
         shipped = {column for (_, column) in sums}
         columns = [column for column in columns if column in shipped]
     known = {item.part_no for item in items}
     extra = sorted({part_no for (part_no, _) in sums if part_no not in known})
+    def mark(part_no, column):
+        inside = days.get((part_no, column))
+        if not inside or not all((part_no, day) in erp_dates for day in inside):
+            return ''
+        if view == 'month':
+            return f'이 달 출하 {len(inside)}일 모두 ERP 출고 처리'
+        return f"ERP 출고 {erp_dates[(part_no, inside[0])]:%Y-%m-%d}"
+
     rows = []
+    erp_done = erp_open = 0
     for item, part_no in [(item, item.part_no) for item in items] + [(None, part_no) for part_no in extra]:
         cells = [sums.get((part_no, column), 0) for column in columns]
-        rows.append({'item': item, 'part_no': part_no, 'cells': cells, 'total': sum(cells)})
+        marks = [mark(part_no, column) for column in columns]
+        for column in columns:                                          # 처리 현황은 송장일 단위로 센다
+            for day in days.get((part_no, column), ()):
+                if (part_no, day) in erp_dates:
+                    erp_done += 1
+                elif erp_since and day >= erp_since:                    # 그 전 출하는 ERP 자료가 없어 알 수 없다
+                    erp_open += 1
+        rows.append({'item': item, 'part_no': part_no, 'cells': cells, 'marks': marks, 'total': sum(cells),
+                     'pairs': list(zip(cells, marks))})
     totals = [sum(row['cells'][index] for row in rows) for index in range(len(columns))]
+    # 칸 너비를 모두 같게: 표에서 가장 긴 숫자(날짜별 합계)가 들어갈 만큼만 잡는다.
+    # 굵은 숫자 한 자 0.48rem, 쉼표 0.26rem, 칸 안쪽 여백과 여유 1.15rem (화면에서 잰 값)
+    widest = max([f'{value:,}' for value in totals] + ['000,000'], key=len)
+    digits = sum(letter.isdigit() for letter in widest)
     return {'columns': columns, 'rows': rows, 'totals': totals, 'grand_total': sum(totals),
-            'first': first, 'last': last}
+            'first': first, 'last': last, 'erp_since': erp_since, 'erp_done': erp_done, 'erp_open': erp_open,
+            'erp_unknown': bool(erp_since and first < erp_since) or erp_since is None,
+            'column_rem': round(digits * 0.48 + (len(widest) - digits) * 0.26 + 1.15, 2)}
 
 
 # ---------------------------------------------------------------------------
@@ -646,7 +731,7 @@ def customer_shipping(request):
         'tab': tab, 'customer': CUSTOMER, 'can_edit': has_permission(request.user, EDIT),
         'last_invoice': last_invoice, 'record_count': records.count(), 'item_count': len(items),
         'first_article_lots': FIRST_ARTICLE_LOTS, 'destinations': SHIP_DESTINATIONS,
-        'max_paste_chars': MAX_PASTE_CHARS,
+        'max_paste_chars': MAX_PASTE_CHARS, 'erp_match_days': ERP_MATCH_DAYS,
     }
     pending = _pending()
     if pending:
