@@ -49,6 +49,10 @@
     .cs-dest-dot { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; border: 1px solid #d1d5db; vertical-align: -1px; margin-right: 0.25rem; }
     .cs-dest-dot.songdo { background: #b5e6a2; border-color: #8fca78; }
     .cs-dest-dot.vietnam { background: #f6c6ad; border-color: #e3a583; }
+    /* 납품 내역 올리기: 엑셀에서 복사한 내용을 붙여넣는 칸 (줄이 접히지 않게 좌우로 넘겨 본다) */
+    .cs-paste { font-size: 0.78rem; white-space: pre; overflow: auto; resize: vertical; }
+    .cs-paste-note { margin-top: 0.4rem; font-size: 0.8rem; color: var(--erp-muted, #6b7280); min-height: 1.2rem; }
+    .cs-paste-note.cs-warn { color: var(--erp-danger, #b91c1c); font-weight: 600; }
 </style>
 
 <div class="container-fluid px-4 py-3">
@@ -622,9 +626,15 @@
                 <div>확인 대기 중인 파일({{ pending.upload.file_name }})이 있어 지금은 올릴 수 없습니다. 화면 위의 카드에서 먼저 넣거나 버려 주세요.</div>
                 {% else %}
                 <label class="dtl-form-label" for="csUploadFile">엑셀 파일 (.xlsx, .xlsm)</label>
-                <input type="file" class="form-control dtl-form-control" id="csUploadFile" name="file" accept=".xlsx,.xlsm" required>
+                <input type="file" class="form-control dtl-form-control" id="csUploadFile" name="file" accept=".xlsx,.xlsm">
+                <label class="dtl-form-label mt-3" for="csUploadPaste">또는 엑셀에서 복사해 붙여넣기</label>
+                <textarea class="form-control dtl-form-control cs-paste" id="csUploadPaste" name="pasted" rows="5" wrap="off" spellcheck="false"
+                          placeholder="머리글 줄(수주번호 … 공급업체)까지 함께 복사한 뒤 여기에 붙여넣습니다 (Ctrl+V)"></textarea>
+                <div class="cs-paste-note" id="csUploadNote" data-empty="파일을 고르거나, 엑셀에서 복사한 내용을 붙여넣어 주세요."
+                     data-both="파일과 붙여넣기 중 하나만 써 주세요." data-max="{{ max_paste_chars|stringformat:'d' }}" data-large="붙여넣은 내용이 너무 많습니다. 이만큼 많은 자료는 엑셀 파일로 올려 주세요."></div>
                 <ul class="text-muted small mt-3 mb-0 ps-3">
                     <li>{{ customer }} 포털에서 내려받은 납품 내역 파일을 그대로 올립니다.</li>
+                    <li>붙여넣을 때는 머리글 줄까지 함께 복사합니다. 칸이 좁아 ####로 보이는 값이 있으면 칸을 넓힌 뒤 복사합니다.</li>
                     <li>지금 쓰는 MASTER 엑셀 파일을 올리면 '출하수량' 시트를 읽고, 기준정보에 없는 품목도 함께 등록합니다.</li>
                     <li>이미 들어 있는 줄은 자동으로 빼므로 기간이 겹쳐도 됩니다.</li>
                     <li>출하리스트가 있는 날짜의 송장은 먼저 대조합니다. 다른 곳이 있으면 바로 넣지 않고 확인을 받습니다.</li>
@@ -829,10 +839,43 @@
 
     // 올리기: 큰 파일은 몇 초 걸리므로 두 번 누르지 않게 한다
     var uploadForm = document.getElementById('csUploadForm');
+    var uploadFile = document.getElementById('csUploadFile');
+    var uploadPaste = document.getElementById('csUploadPaste');
+    var uploadNote = document.getElementById('csUploadNote');
+    // 붙여넣은 줄 수: 칸 안의 줄바꿈(따옴표로 묶여 온다)은 줄로 세지 않는다
+    function pastedLineCount(text) {
+        var count = 0, quoted = false, filled = false;
+        for (var i = 0; i < text.length; i++) {
+            var ch = text.charAt(i);
+            if (ch === '"') { quoted = !quoted; filled = true; }
+            else if (ch === '\n' && !quoted) { if (filled) { count++; } filled = false; }
+            else if (ch !== '\r' && ch !== '\t' && ch !== ' ') { filled = true; }
+        }
+        return count + (filled ? 1 : 0);
+    }
+    function uploadNoteText(text, warn) {
+        uploadNote.textContent = text;
+        uploadNote.classList.toggle('cs-warn', !!warn);
+    }
+    if (uploadForm && uploadPaste) {
+        uploadPaste.addEventListener('input', function () {
+            var lines = pastedLineCount(uploadPaste.value);
+            uploadNoteText(lines ? '붙여넣은 내용 ' + lines.toLocaleString() + '줄 (머리글 줄 포함)' : '', false);
+        });
+        uploadFile.addEventListener('change', function () { uploadNoteText('', false); });
+    }
     if (uploadForm) {
-        uploadForm.addEventListener('submit', function () {
+        uploadForm.addEventListener('submit', function (event) {
             var button = document.getElementById('csUploadSubmit');
             if (!button) { return; }
+            var hasFile = uploadFile.files.length > 0, hasPaste = uploadPaste.value.trim() !== '';
+            var problem = !hasFile && !hasPaste ? 'empty' : hasFile && hasPaste ? 'both'
+                : uploadPaste.value.length > parseInt(uploadNote.getAttribute('data-max'), 10) ? 'large' : '';
+            if (problem) {
+                event.preventDefault();
+                uploadNoteText(uploadNote.getAttribute('data-' + problem), true);
+                return;
+            }
             button.disabled = true;
             button.textContent = '올리는 중…';
         });

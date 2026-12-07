@@ -46,6 +46,25 @@ def load(buffer):
     return openpyxl.load_workbook(buffer, read_only=True, data_only=True)
 
 
+def clip(rows, lead_column=False):
+    """엑셀에서 칸을 복사했을 때 클립보드에 들어가는 글자처럼 만든다.
+
+    칸은 탭, 줄은 CRLF로 나뉘고, 숫자는 화면에 보이는 쉼표 모양으로, 줄바꿈이 든 칸은 따옴표로 묶여 온다.
+    """
+    def cell(value):
+        if value is None:
+            return ''
+        if isinstance(value, bool):
+            return 'TRUE' if value else 'FALSE'
+        if isinstance(value, int):
+            return f' {value:,} '
+        value = str(value)
+        return '"' + value.replace('"', '""') + '"' if any(mark in value for mark in '\n\t"') else value
+
+    return ''.join('\t'.join(([''] if lead_column else []) + [cell(value) for value in values]) + '\r\n'
+                   for values in rows)
+
+
 class ReadTests(TestCase):
     def test_reads_by_header_name_even_with_a_leading_blank_column_and_number_cells(self):
         rows = [line('RKC08-12202', 105000, 20261029, 'AG26121076', '000001', 20261204),
@@ -645,3 +664,77 @@ class UploadCheckTests(TestCase):
         self.answer('confirm')
         self.answer('discard')
         self.assertEqual(self.stored(), (0, 0, 1))
+
+
+class PasteTests(TestCase):
+    """파일 대신 엑셀에서 복사한 칸을 붙여넣어 올린다. 읽은 뒤의 처리(중복 제외·출하리스트 대조)는 파일과 같다."""
+    LINES = [line('RKC08-12202', 105000, '20261029', 'AG26121076', '000001', '20261204'),
+             line('RKC08-12202', 45000, '20261030', 'AG26121076', '000002', '20261204')]
+
+    def setUp(self):
+        self.upload_url = reverse('material:customer_shipping_upload')
+        self.editor = User.objects.create(username='editor')
+        self.editor.profile.can_wms_customer_ship_edit = True
+        self.editor.profile.save()
+        self.client.force_login(self.editor)
+
+    def paste(self, text, **extra):
+        return self.client.post(self.upload_url, dict({'pasted': text, 'tab': 'uploads'}, **extra), follow=True)
+
+    def stored(self):
+        return (CustomerShipRecord.objects.count(), CustomerShipUpload.objects.count(),
+                CustomerShipPendingUpload.objects.count())
+
+    def test_pasted_cells_are_stored_like_a_file(self):
+        head = [name.replace('DeliverySeq', 'Delivery\nSeq') for name in HEAD]       # 머리글 칸 안의 줄바꿈
+        lines = [list(values) for values in self.LINES]
+        lines[0][3] = '경신\n_050WP_8F'                                              # 품명 칸 안의 줄바꿈
+        response = self.paste(clip([head] + lines + [[None] * 25], lead_column=True))
+        self.assertContains(response, '붙여넣은 2줄 중 새로 넣은 줄 2건')
+        self.assertEqual(
+            list(CustomerShipRecord.objects.values_list('part_no', 'quantity', 'lot_date', 'invoice_date', 'invoice_no',
+                                                        'delivery_seq', 'order_line', 'box_qty')),
+            [('RKC08-12202', 105000, date(2026, 10, 29), date(2026, 12, 4), 'AG26121076', '000001', '00010', 2500),
+             ('RKC08-12202', 45000, date(2026, 10, 30), date(2026, 12, 4), 'AG26121076', '000002', '00010', 2500)])
+        upload = CustomerShipUpload.objects.get()
+        self.assertEqual((upload.file_name, upload.uploaded_by, upload.total_rows, upload.new_rows),
+                         ('붙여넣기', self.editor, 2, 2))
+        # 같은 자료를 파일로 올리면 이미 있는 줄로 본다: 붙여넣기와 파일이 같은 줄로 읽힌다
+        same_file = SimpleUploadedFile('같은자료.xlsx', book(self.LINES).getvalue())
+        response = self.client.post(self.upload_url, {'file': same_file}, follow=True)
+        self.assertContains(response, '새로 넣은 줄 0건, 이미 있어서 뺀 줄 2건')
+
+    def test_paste_without_the_header_line_is_refused(self):
+        self.assertContains(self.paste(clip(self.LINES)), '머리글 줄')
+        self.assertContains(self.paste('아무 글자나 붙여넣음'), '머리글 줄')
+        self.assertEqual(self.stored(), (0, 0, 0))
+
+    def test_cells_shown_as_hashes_are_refused(self):
+        lines = [list(self.LINES[0])]
+        lines[0][10] = '#######'                                                    # 칸이 좁아 값 대신 ####가 복사됐다
+        self.assertContains(self.paste(clip([HEAD] + lines)), '####로 보이는 칸')
+        self.assertEqual(self.stored(), (0, 0, 0))
+
+    def test_file_and_paste_together_or_neither_is_refused(self):
+        self.assertContains(self.paste('  \r\n'), '올릴 파일을 고르거나')
+        response = self.paste(clip([HEAD] + self.LINES), file=SimpleUploadedFile('a.xlsx', book(self.LINES).getvalue()))
+        self.assertContains(response, '하나만 써 주세요')
+        self.assertEqual(self.stored(), (0, 0, 0))
+
+    def test_unreadable_pasted_lines_are_reported_by_their_position(self):
+        broken = line('RKC08-12202', 100, '20261029', 'AG26121076', '000003', '날짜아님')
+        response = self.paste(clip([HEAD] + self.LINES + [broken]))
+        self.assertContains(response, '붙여넣은 내용의 줄 번호: 4')
+        self.assertEqual(self.stored(), (2, 1, 0))
+
+    def test_pasted_invoice_that_differs_from_the_list_is_held_like_a_file(self):
+        CustomerShipListRow.objects.create(ship_date=date(2026, 12, 4), part_no='RKC08-12202',
+                                           lot_date=date(2026, 10, 29), quantity=100000)
+        response = self.paste(clip([HEAD] + self.LINES))
+        self.assertContains(response, '붙여넣은 내용이 출하리스트와 2곳 다릅니다')
+        self.assertEqual(self.stored(), (0, 0, 1))
+        pending = CustomerShipPendingUpload.objects.get()
+        self.assertEqual(pending.file_name, '붙여넣기')
+        self.client.post(reverse('material:customer_shipping_pending_confirm', args=[pending.pk]))
+        self.assertEqual(self.stored(), (2, 1, 0))
+        self.assertEqual(CustomerShipUpload.objects.get().file_name, '붙여넣기')

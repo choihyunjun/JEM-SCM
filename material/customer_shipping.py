@@ -7,6 +7,7 @@
   - 출하리스트: 처음 나가는 LOT이면 "샘플제출 필요" + 시리얼 1번부터, 나간 적 있는 LOT이면 그 LOT의 다음 번호부터.
     더 늦은 LOT이 이미 나갔으면 선입선출 경고
 """
+import csv
 import hashlib
 import math
 import re
@@ -14,7 +15,7 @@ import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from io import BytesIO
+from io import BytesIO, StringIO
 from urllib.parse import quote
 
 import openpyxl
@@ -42,6 +43,8 @@ CUSTOMER = '경신'
 FIRST_ARTICLE_LOTS = 3          # 초물 LOT부터 이 개수의 LOT까지 초물 표식을 붙인다
 TABS = ('list', 'info', 'status', 'items', 'uploads')
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+PASTE_NAME = '붙여넣기'          # 붙여넣어 올린 자료가 올린 기록에 남는 이름
+MAX_PASTE_CHARS = 2_000_000     # 이보다 많으면 파일로 올리게 한다
 PENDING_GAP_ROWS = 30           # 확인 대기 카드에 보여 줄 차이 줄 수 (넘으면 "외 n곳")
 DESTINATIONS = dict(SHIP_DESTINATIONS)          # 도착처 값 → 이름 (사외창고·송도공장·베트남)
 
@@ -230,6 +233,46 @@ def read_master_items(workbook):
             else _text(schedule, 30),
         })
     return items
+
+
+class _PastedSheet:
+    """붙여넣은 표를 엑셀 시트처럼 읽게 해 주는 껍데기 (read_delivery_rows가 쓰는 만큼만 흉내 낸다)."""
+    title = PASTE_NAME
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def iter_rows(self, min_row=1, max_row=None, **_):
+        return iter(self.rows[min_row - 1:max_row])
+
+
+class _PastedBook:
+    def __init__(self, rows):
+        self.sheet = _PastedSheet(rows)
+        self.sheetnames = [PASTE_NAME]
+
+    def __getitem__(self, name):
+        return self.sheet
+
+    def close(self):
+        pass
+
+
+def read_pasted_table(text):
+    """엑셀에서 복사해 붙여넣은 글자(칸은 탭, 줄은 줄바꿈)를 엑셀 파일처럼 읽을 수 있는 표로 바꾼다.
+
+    칸 안에 줄바꿈이 있으면 엑셀이 그 칸을 따옴표로 묶어 보내므로, csv 방식으로 풀어야 줄이 어긋나지 않는다.
+    숫자는 화면에 보이는 모양("105,000")으로 오는데, 쉼표와 앞뒤 공백은 _int가 걷어 낸다.
+    """
+    try:
+        rows = [tuple(row) for row in csv.reader(StringIO(text.replace('\x00', ''), newline=''), delimiter='\t')]
+    except csv.Error:
+        raise ValueError('붙여넣은 내용을 읽지 못했습니다. 엑셀에서 머리글 줄부터 다시 복사해 붙여넣어 주세요.')
+    if any(re.fullmatch(r'#{2,}', cell.strip()) for row in rows for cell in row):
+        # 칸이 좁으면 엑셀이 숫자·날짜를 ####로 보여 주고, 복사해도 그대로 온다
+        raise ValueError('붙여넣은 내용에 ####로 보이는 칸이 있습니다. 엑셀에서 칸 너비를 넓혀 값이 다 보이게 한 뒤 '
+                         '다시 복사해 주세요.')
+    return _PastedBook(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -603,6 +646,7 @@ def customer_shipping(request):
         'tab': tab, 'customer': CUSTOMER, 'can_edit': has_permission(request.user, EDIT),
         'last_invoice': last_invoice, 'record_count': records.count(), 'item_count': len(items),
         'first_article_lots': FIRST_ARTICLE_LOTS, 'destinations': SHIP_DESTINATIONS,
+        'max_paste_chars': MAX_PASTE_CHARS,
     }
     pending = _pending()
     if pending:
@@ -720,51 +764,72 @@ def customer_shipping_upload(request):
         messages.error(request, '확인 대기 중인 파일이 있습니다. 화면 위의 카드에서 먼저 넣거나 버린 뒤에 올려 주세요.')
         return back()
     upload_file = request.FILES.get('file')
-    if not upload_file:
-        messages.error(request, '올릴 파일을 선택해 주세요.')
+    pasted = request.POST.get('pasted') or ''
+    by_paste = not upload_file and bool(pasted.strip())      # 파일 대신 엑셀에서 복사한 내용을 붙여넣어 올린 경우
+    if upload_file and pasted.strip():
+        messages.error(request, '파일과 붙여넣기 중 하나만 써 주세요. 둘 다 들어 있어서 올리지 않았습니다.')
         return back()
-    name = upload_file.name or ''
-    if not name.lower().endswith(('.xlsx', '.xlsm')):
-        messages.error(request, '엑셀 파일(.xlsx, .xlsm)만 올릴 수 있습니다. 옛 형식(.xls)이나 CSV는 엑셀에서 '
-                                '"다른 이름으로 저장 → Excel 통합 문서(.xlsx)"로 바꿔서 올려 주세요.')
+    if not upload_file and not by_paste:
+        messages.error(request, '올릴 파일을 고르거나, 엑셀에서 복사한 내용을 붙여넣어 주세요.')
         return back()
-    if upload_file.size > MAX_UPLOAD_BYTES:
-        messages.error(request, '파일이 너무 큽니다 (30MB 초과).')
-        return back()
-    try:
-        workbook = openpyxl.load_workbook(upload_file, read_only=True, data_only=True, keep_links=False)
-    except Exception:
-        messages.error(request, '엑셀 파일을 열지 못했습니다. 파일이 손상됐거나 암호가 걸려 있는지 확인해 주세요.')
-        return back()
+    if by_paste:
+        name = PASTE_NAME
+        if len(pasted) > MAX_PASTE_CHARS:
+            messages.error(request, '붙여넣은 내용이 너무 많습니다. 이만큼 많은 자료는 엑셀 파일로 올려 주세요.')
+            return back()
+        try:
+            workbook = read_pasted_table(pasted)
+        except ValueError as error:
+            messages.error(request, str(error))
+            return back()
+    else:
+        name = upload_file.name or ''
+        if not name.lower().endswith(('.xlsx', '.xlsm')):
+            messages.error(request, '엑셀 파일(.xlsx, .xlsm)만 올릴 수 있습니다. 옛 형식(.xls)이나 CSV는 엑셀에서 '
+                                    '"다른 이름으로 저장 → Excel 통합 문서(.xlsx)"로 바꿔서 올려 주세요.')
+            return back()
+        if upload_file.size > MAX_UPLOAD_BYTES:
+            messages.error(request, '파일이 너무 큽니다 (30MB 초과).')
+            return back()
+        try:
+            workbook = openpyxl.load_workbook(upload_file, read_only=True, data_only=True, keep_links=False)
+        except Exception:
+            messages.error(request, '엑셀 파일을 열지 못했습니다. 파일이 손상됐거나 암호가 걸려 있는지 확인해 주세요.')
+            return back()
     try:
         sheet_name, rows, problems = read_delivery_rows(workbook)
         master_items = read_master_items(workbook)
     except ValueError as error:
-        messages.error(request, str(error))
+        messages.error(request, '붙여넣은 내용에서 납품 내역 표를 찾지 못했습니다. 머리글 줄(업체품번·납품수량·제조 LOT·'
+                                '송장번호·송장일자가 있는 줄)까지 함께 복사했는지 확인해 주세요.' if by_paste else str(error))
         return back()
     finally:
         workbook.close()
     if not rows:
-        messages.error(request, f"'{sheet_name}' 시트에서 읽을 수 있는 납품 내역이 없습니다.")
+        messages.error(request, '붙여넣은 내용에서 읽을 수 있는 납품 내역이 없습니다. 머리글 아래의 자료 줄도 함께 '
+                                '복사했는지 확인해 주세요.' if by_paste
+                       else f"'{sheet_name}' 시트에서 읽을 수 있는 납품 내역이 없습니다.")
         return back()
     fresh = new_delivery_rows(rows)
     gaps = upload_gaps(fresh)
     if gaps:
         # 출하리스트와 다르면 넣지 않고 먼저 보여 준다. 넣을지 버릴지는 사용자가 카드에서 고른다.
         hold_upload(rows, fresh, master_items, name, request.user)
-        messages.warning(request, f'올린 파일이 출하리스트와 {len(gaps)}곳 다릅니다. 아직 납품 내역에 넣지 않았습니다. '
+        messages.warning(request, f'{"붙여넣은 내용" if by_paste else "올린 파일"}이 출하리스트와 {len(gaps)}곳 다릅니다. '
+                                  '아직 납품 내역에 넣지 않았습니다. '
                                   '아래 확인 대기 카드에서 내용을 보고 넣거나 버려 주세요.')
         return _back('list', date=gaps[0]['ship_date'].isoformat())
     upload = save_delivery_rows(rows, name, request.user)
     made_items = add_missing_items(master_items, request.user) if master_items else 0
-    text = (f"'{sheet_name}' 시트 {upload.total_rows:,}줄 중 새로 넣은 줄 {upload.new_rows:,}건, "
-            f"이미 있어서 뺀 줄 {upload.duplicate_rows:,}건")
+    source = f'붙여넣은 {upload.total_rows:,}줄' if by_paste else f"'{sheet_name}' 시트 {upload.total_rows:,}줄"
+    text = f"{source} 중 새로 넣은 줄 {upload.new_rows:,}건, 이미 있어서 뺀 줄 {upload.duplicate_rows:,}건"
     if made_items:
         text += f", 품목 기준정보 {made_items}개 추가"
     messages.success(request, text + '.')
     if problems:
         shown = ', '.join(map(str, problems[:10])) + (' …' if len(problems) > 10 else '')
-        messages.warning(request, f'읽지 못해 건너뛴 줄 {len(problems)}건 (엑셀 줄 번호: {shown}). '
+        where = '붙여넣은 내용의 줄 번호' if by_paste else '엑셀 줄 번호'
+        messages.warning(request, f'읽지 못해 건너뛴 줄 {len(problems)}건 ({where}: {shown}). '
                                   '업체품번·송장번호·납품수량·송장일자 중 빈 칸이 있는 줄입니다.')
     return back()
 
