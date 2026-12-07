@@ -51,6 +51,13 @@
                       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cs-part-option:last-child { border-bottom: 0; }
     .cs-part-option:hover, .cs-part-option.cs-part-active { background: var(--erp-brand-soft, #f3f4f6); }
+    /* 엑셀 받기 선택 메뉴: 품번 검색 목록과 같은 모양 (굵은 이름 + 흐린 설명) */
+    .cs-excel-menu { padding: 0; overflow: hidden; min-width: 17rem; font-size: 0.85rem; border-color: var(--bs-border-color, #dee2e6); }
+    .cs-excel-menu .dropdown-item { padding: 0.5rem 1rem; border-bottom: 1px solid var(--bs-border-color, #dee2e6); color: var(--erp-ink, #1f2937); }
+    .cs-excel-menu .dropdown-item:last-child { border-bottom: 0; }
+    .cs-excel-menu .dropdown-item:is(:hover, :focus, :active) { background: var(--erp-brand-soft, #f3f4f6); color: var(--erp-ink, #1f2937); }
+    .cs-excel-menu .dropdown-item span { display: block; }
+    .cs-excel-menu .cs-excel-note { color: var(--erp-muted, #6b7280); font-size: 0.8rem; }
     .cs-list-hint { margin-top: 0.75rem; font-size: 0.85rem; color: var(--erp-muted, #6b7280); min-height: 1.3rem; }
     .cs-list-hint strong { color: var(--erp-ink, #1f2937); font-variant-numeric: tabular-nums; }
     .cs-list-hint .cs-warn { color: var(--erp-danger, #b91c1c); font-weight: 600; }
@@ -187,7 +194,13 @@
             <span class="cs-head-meta ms-2">최근 리스트{% for day in recent_dates %}<a class="cs-day-link {% if day == ship_date %}active{% endif %}" href="?tab=list&date={{ day|date:'Y-m-d' }}">{{ day|date:"m-d" }}</a>{% endfor %}</span>
             {% endif %}
             <span class="cs-head-meta cs-spacer">{{ ship.lines|length }}줄 · 수량 <strong>{{ ship.total_quantity|intcomma }}</strong> · 박스 <strong>{{ ship.total_boxes|intcomma }}</strong></span>
-            <a class="dtl-btn-outline" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}"><i class="bi bi-file-earmark-excel me-1"></i>엑셀</a>
+            <div class="dropdown">
+                <a class="dtl-btn-outline dropdown-toggle" id="csListExcel" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-file-earmark-excel me-1"></i>엑셀</a>
+                <div class="dropdown-menu dropdown-menu-end shadow-sm cs-excel-menu" aria-labelledby="csListExcel">
+                    <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}&form=check"><span class="fw-bold">검증 양식 받기</span><span class="cs-excel-note">출하리스트 + 전산 등록 내용 대조 칸</span></a>
+                    <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}"><span class="fw-bold">일반 출하리스트 받기</span><span class="cs-excel-note">지금까지 받던 양식</span></a>
+                </div>
+            </div>
         </form>
     </div>
 
@@ -347,7 +360,7 @@
         처음 나가는 LOT은 "샘플제출 필요"에 시리얼 1번부터, 나간 적 있는 LOT은 그 LOT의 다음 번호부터 시작합니다.
         줄은 넣은 순서대로 놓이되 같은 품번은 붙여서 LOT 순으로 놓입니다. 더 늦은 LOT이 이미 출하된 품번에는 그보다 이른 LOT을 넣을 수 없습니다(선입선출).
         이 날짜의 송장(납품 내역)을 올리면 품번·LOT·수량을 먼저 대조해서, 같으면 바로 넣고 다르면 넣기 전에 물어봅니다.
-        수량 칸 색은 도착처입니다: <span class="cs-dest-dot songdo"></span>송도공장 <span class="cs-dest-dot vietnam ms-2"></span>베트남 <span class="cs-dest-dot ms-2"></span>사외창고. 엑셀은 쓰던 출하리스트 양식 그대로 내려받습니다.
+        수량 칸 색은 도착처입니다: <span class="cs-dest-dot songdo"></span>송도공장 <span class="cs-dest-dot vietnam ms-2"></span>베트남 <span class="cs-dest-dot ms-2"></span>사외창고. 엑셀은 쓰던 출하리스트 양식 그대로, 또는 전산 등록 내용을 붙여넣어 대조하는 검증 양식으로 내려받습니다.
     </p>
 
     {% elif tab == 'info' %}
@@ -839,7 +852,7 @@
                     add(hint, 'span', ' → ');
                     add(hint, 'strong', '같은 LOT: 시리얼 ' + (parseInt(data.lastSerial, 10) + 1) + '번부터');
                 } else if (lot < data.lastLot) {                // 이 리스트에 같은 품번의 더 늦은 LOT이 있다
-                    add(hint, 'span', ' → 같은 품번 줄 사이에 LOT 순서대로 들어갑니다');
+                    add(hint, 'span', ' → 같은 품번 줄 사이에 LOT 순서대로 들어갑니다 (더 늦은 LOT ' + data.lastLot + '은 이 리스트에 함께 나가는 줄이라 선입선출에 걸리지 않습니다)');
                 }
             } else if (lot) {
                 add(hint, 'span', ' → ');

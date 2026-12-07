@@ -28,6 +28,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
@@ -1163,6 +1164,20 @@ LIST_CALC_COLUMNS = (3, 5, 6, 7, 8, 9)                  # 계산으로 채워지
 LIST_NUMBER = '_-* #,##0_-;\\-* #,##0_-;_-* "-"_-;_-@_-'
 DESTINATION_FILLS = {'songdo': 'B5E6A2', 'vietnam': 'F6C6AD'}      # 수량 칸 색: 송도공장 녹색, 베트남 주황색
 
+# '검증 양식' (사용자가 쓰던 '경신 출하등록.xlsx'와 같은 구성): 출하리스트 오른쪽에 대조 칸이 붙고, 경신 전산에 등록된
+# 납품 내역을 붙여넣을 '검증' 시트가 함께 온다. 붙여넣으면 리스트와 같은 순서의 줄끼리 품번·수량·LOT을 비교한다.
+CHECK_SHEET = '검증'
+CHECK_HEADERS = ['수주번호', '수주항번', '품번', '품명', '업체품번', '포장정보', '검사방법', '단위', '미납량', '예정수량',
+                 '납품수량', '단가', '납품금액', '제조 LOT', '비고', '전체비고', 'BOX 수량', '봉지수량', '입하일자',
+                 '송장번호', 'DeliverySeq', 'LifeTimeManager', '송장일자', '수입부품여부', '공급업체']   # 포털 칸 순서, B열부터
+CHECK_ENTRY_HEADERS = ('예정수량', '제조 LOT', '비고')                 # 포털에서 직접 넣는 칸 → 옅은 노란색
+CHECK_NUMBER_FORMATS = {'미납량': '#,##0', '예정수량': '#,##0', '납품수량': '#,##0', '단가': '#,##0.0000',
+                        '납품금액': '#,##0', 'BOX 수량': '#,##0', '봉지수량': '#,##0'}
+# 대조 칸 한 쌍: (제목, 리스트에서 비교할 열 번호, '검증' 시트에서 가져올 머리글, 비교 방법)
+CHECK_PAIRS = (('품번', 1, '업체품번', 'text'), ('수량', 4, '예정수량', 'number'), ('LOT', 9, '제조 LOT', 'text'))
+CHECK_NOTE = ("'검증' 시트의 머리글 아래(B2 칸)부터 경신 전산에 등록된 납품 내역을 붙여넣으면, 오른쪽 칸에 리스트와 같은 순서의 "
+              "줄끼리 품번·수량·LOT을 비교한 결과(일치/불일치)가 나옵니다.")
+
 
 def _tag_text(line):
     if line['first_article']:
@@ -1172,7 +1187,7 @@ def _tag_text(line):
     return '이상없음'
 
 
-def _write_list_form(sheet, ship_date, ship):
+def _write_list_form(sheet, ship_date, ship, more_notes=()):
     """출하리스트를 엑셀 양식 그대로 쓴다: 제목, 빨간 머리글, 계산 칸 회색, 샘플제출 필요·초물은 분홍, 수량 칸은 도착처 색."""
     sheet.title = '출하리스트'
     side = Side(style='thin', color='000000')
@@ -1235,6 +1250,7 @@ def _write_list_form(sheet, ship_date, ship):
         if line['fifo_lot']:
             notes.append(f"선입선출 경고: {line['row'].part_no} LOT {line['row'].lot_date:%Y-%m-%d} "
                          f"(더 늦은 LOT {line['fifo_lot']:%Y-%m-%d}이 이미 출하됨)")
+    notes.extend(more_notes)
     for offset, text in enumerate(notes):
         cell = sheet.cell(row_count + 4 + offset, 1, text)
         cell.font = note_font
@@ -1246,6 +1262,76 @@ def _write_list_form(sheet, ship_date, ship):
     return row_count + 2                                # 표의 마지막 줄 번호
 
 
+def _add_check_block(sheet, last_row):
+    """출하리스트 오른쪽에 대조 칸(품번·수량·LOT)을 붙인다. 리스트 n번째 줄을 '검증' 시트의 n번째 자료 줄과 비교한다."""
+    side = Side(style='thin', color='000000')
+    box = Border(left=side, right=side, top=side, bottom=side)
+    center = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    body = Font(name='맑은 고딕', size=10)
+    taken = PatternFill('solid', fgColor='747474')          # '검증' 시트에서 가져온 값 칸 (쓰던 양식의 짙은 회색)
+    first = len(LIST_HEADERS) + 3                           # 리스트와 좁은 두 칸을 띄운다
+    sheet.column_dimensions[get_column_letter(first - 2)].width = 4.29
+    sheet.column_dimensions[get_column_letter(first - 1)].width = 5
+    sheet.column_dimensions[get_column_letter(first)].width = 18.57
+    alert = CellIsRule(operator='equal', formula=['"불일치"'], font=Font(color='9C0006'),
+                       fill=PatternFill(start_color='FFC7CE', end_color='FFC7CE', fill_type='solid'))
+    for index, (title, list_column, header, kind) in enumerate(CHECK_PAIRS):
+        value_column = first + index * 2
+        value, result = get_column_letter(value_column), get_column_letter(value_column + 1)
+        mine = get_column_letter(list_column)
+        source = get_column_letter(CHECK_HEADERS.index(header) + 2)
+        sheet.merge_cells(start_row=2, start_column=value_column, end_row=2, end_column=value_column + 1)
+        for column in (value_column, value_column + 1):
+            cell = sheet.cell(2, column, title if column == value_column else None)
+            cell.font = Font(name='맑은 고딕', size=11, bold=True, color='FFFFFF')
+            cell.fill, cell.alignment, cell.border = PatternFill('solid', fgColor='C00000'), center, box
+        for row_no in range(3, last_row + 1):
+            there = f'{CHECK_SHEET}!{source}{row_no - 1}'
+            same = (f'IFERROR(${value}{row_no}*1={mine}{row_no}*1,FALSE)' if kind == 'number'
+                    else f'${value}{row_no}&""={mine}{row_no}&""')      # LOT·품번은 숫자로 붙여넣어져도 글자로 비교
+            taken_cell = sheet.cell(row_no, value_column, f'=IF({there}="","미입력",{there})')
+            result_cell = sheet.cell(row_no, value_column + 1,
+                                     f'=IF(${value}{row_no}="미입력","",'
+                                     f'IF({mine}{row_no}="","불일치",IF({same},"일치","불일치")))')
+            for cell in (taken_cell, result_cell):
+                cell.font, cell.alignment, cell.border = body, center, box
+            taken_cell.fill = taken
+            if kind == 'number':
+                taken_cell.number_format = '#,##0'
+        sheet.conditional_formatting.add(f'{result}3:{result}{last_row}', alert)
+
+
+def _write_check_sheet(workbook, row_count):
+    """경신 전산(포털)의 납품 내역을 붙여넣는 '검증' 시트. 머리글은 포털 파일과 같은 순서로 B열부터 둔다."""
+    sheet = workbook.create_sheet(CHECK_SHEET)
+    head_font, body_font = Font(name='Microsoft Sans Serif', size=8.25, bold=True), Font(name='Arial', size=10)
+    middle = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    sheet.column_dimensions['A'].width = 0.86
+    sheet.row_dimensions[1].height = 54.95
+    for column, text in enumerate(CHECK_HEADERS, 2):
+        cell = sheet.cell(1, column, text)
+        cell.font, cell.alignment = head_font, middle
+        cell.fill = PatternFill('solid', fgColor='FFFFE0' if text in CHECK_ENTRY_HEADERS else 'F5F5F5')
+        number_format = CHECK_NUMBER_FORMATS.get(text)
+        for row_no in range(2, row_count + 2):
+            body = sheet.cell(row_no, column)
+            body.font = body_font
+            if number_format:
+                body.number_format = number_format
+            else:
+                body.alignment = Alignment(horizontal='left', vertical='center')
+    sheet.column_dimensions[get_column_letter(CHECK_HEADERS.index('업체품번') + 2)].width = 14.14
+    # 붙여넣은 자료의 송장일자를 한눈에 (쓰던 양식의 노란 칸)
+    last = len(CHECK_HEADERS) + 3
+    day = get_column_letter(CHECK_HEADERS.index('송장일자') + 2)
+    sheet.column_dimensions[get_column_letter(last - 1)].width = 2.43
+    sheet.column_dimensions[get_column_letter(last)].width = 15.86
+    cell = sheet.cell(1, last, f'=IF({day}2="","",{day}2)')
+    cell.font, cell.alignment = Font(name='Arial', size=10, bold=True, color='FF0000'), middle
+    cell.fill = PatternFill('solid', fgColor='FFFF00')
+    return sheet
+
+
 @wms_permission_required(VIEW, EDIT)
 def customer_shipping_excel(request):
     items = _items()
@@ -1254,7 +1340,14 @@ def customer_shipping_excel(request):
     sheet = workbook.active
     if request.GET.get('tab') == 'list':
         ship_date = _day(request.GET.get('date')) or timezone.localdate()
-        last_row = _write_list_form(sheet, ship_date, shipping_list(ship_date, items))
+        ship = shipping_list(ship_date, items)
+        if request.GET.get('form') == 'check':          # 검증 양식: 리스트 + 대조 칸 + '검증' 시트
+            last_row = _write_list_form(sheet, ship_date, ship, more_notes=[CHECK_NOTE])
+            _add_check_block(sheet, last_row)
+            _write_check_sheet(workbook, last_row - 2)
+            return _sheet_response(workbook, f'{CUSTOMER}_출하리스트_검증양식_{ship_date:%Y%m%d}.xlsx',
+                                   text_number_cells=f'I3:I{last_row}')
+        last_row = _write_list_form(sheet, ship_date, ship)
         return _sheet_response(workbook, f'{CUSTOMER}_출하리스트_{ship_date:%Y%m%d}.xlsx',
                                text_number_cells=f'I3:I{last_row}')
     if request.GET.get('tab') == 'status':

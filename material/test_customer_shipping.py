@@ -4,6 +4,7 @@ import zipfile
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
+from urllib.parse import quote
 
 import openpyxl
 from django.apps import apps as django_apps
@@ -655,6 +656,78 @@ class ListScreenTests(TestCase):
         with zipfile.ZipFile(BytesIO(excel.content)) as archive:           # LOT 변환 칸의 초록 삼각형을 끈 설정
             self.assertIn(b'<ignoredError sqref="I3:I37" numberStoredAsText="1"/>',
                           archive.read('xl/worksheets/sheet1.xml'))
+
+    def test_excel_download_in_the_check_form_adds_the_check_columns_and_the_check_sheet(self):
+        self.client.force_login(self.editor)
+        self.add(destination='songdo')
+        self.add(lot_date='2026-12-03', boxes='1')
+        url = reverse('material:customer_shipping_excel')
+        excel = self.client.get(url, {'tab': 'list', 'date': '2026-12-04', 'form': 'check'})
+        self.assertIn(quote('경신_출하리스트_검증양식_20261204.xlsx'), excel['Content-Disposition'])
+        workbook = openpyxl.load_workbook(BytesIO(excel.content))
+        self.assertEqual(workbook.sheetnames, ['출하리스트', '검증'])
+        sheet, check = workbook['출하리스트'], workbook['검증']
+
+        def fill(cell):
+            return cell.fill.fgColor.rgb[-6:] if cell.fill.fill_type else None
+
+        # 왼쪽은 일반 출하리스트 양식 그대로
+        self.assertEqual((sheet['A1'].value, sheet['A2'].value, sheet['I2'].value), ('경신 출하리스트', '부품품번', 'LOT 변환'))
+        self.assertEqual([cell.value for cell in sheet[3]][:9][2:], ['샘플제출 완료', 45000, 3, 3, 5, '초물 표식 1/3', '20261201'])
+        # 오른쪽 대조 칸: 리스트 3번째 줄 ↔ 검증 시트 2번째 줄
+        self.assertEqual([sheet.cell(2, column).value for column in range(10, 18)],
+                         [None, None, '품번', None, '수량', None, 'LOT', None])
+        self.assertTrue({'L2:M2', 'N2:O2', 'P2:Q2'} <= set(map(str, sheet.merged_cells.ranges)))
+        self.assertEqual((fill(sheet['L2']), fill(sheet['L3']), fill(sheet['M3'])), ('C00000', '747474', None))
+        self.assertEqual(sheet['L3'].value, '=IF(검증!F2="","미입력",검증!F2)')
+        self.assertEqual(sheet['M3'].value, '=IF($L3="미입력","",IF(A3="","불일치",IF($L3&""=A3&"","일치","불일치")))')
+        self.assertEqual(sheet['N4'].value, '=IF(검증!K3="","미입력",검증!K3)')
+        self.assertEqual(sheet['O4'].value,
+                         '=IF($N4="미입력","",IF(D4="","불일치",IF(IFERROR($N4*1=D4*1,FALSE),"일치","불일치")))')
+        self.assertEqual(sheet['P37'].value, '=IF(검증!O36="","미입력",검증!O36)')     # 빈 줄까지 양식 35줄 모두
+        self.assertEqual(sheet['Q37'].value, '=IF($P37="미입력","",IF(I37="","불일치",IF($P37&""=I37&"","일치","불일치")))')
+        self.assertIsNone(sheet['L38'].value)
+        marked = {str(rng.sqref): [rule.formula for rule in rules]
+                  for rng, rules in sheet.conditional_formatting._cf_rules.items()}
+        self.assertEqual(marked, {'M3:M37': [['"불일치"']], 'O3:O37': [['"불일치"']], 'Q3:Q37': [['"불일치"']]})
+        self.assertIn("'검증' 시트", sheet['A40'].value)
+        with zipfile.ZipFile(BytesIO(excel.content)) as archive:           # 초록 삼각형 끄기는 그대로, 파일 구조의 맨 끝에
+            first = archive.read('xl/worksheets/sheet1.xml')
+        self.assertTrue(first.endswith(b'<ignoredErrors><ignoredError sqref="I3:I37" numberStoredAsText="1"/>'
+                                       b'</ignoredErrors></worksheet>'))
+        self.assertLess(first.index(b'<conditionalFormatting'), first.index(b'<ignoredErrors'))
+        # 검증 시트: 포털 납품 내역과 같은 머리글이 B열부터, 자료는 비어 있다
+        self.assertEqual([cell.value for cell in check[1]][:26], [None] + HEAD)
+        self.assertEqual([fill(check[ref]) for ref in ('B1', 'K1', 'O1', 'P1')], ['F5F5F5', 'FFFFE0', 'FFFFE0', 'FFFFE0'])
+        self.assertEqual((check['AB1'].value, check['K2'].number_format, check['B2'].value, check.max_row),
+                         ('=IF(X2="","",X2)', '#,##0', None, 36))
+
+        # 전산 자료를 붙여넣은 이 파일을 그대로 올려도 납품 내역으로 읽힌다
+        for row_no, values in enumerate([line('5061-0194', 45000, '20261201', 'AG26120401', '000001', '20261204'),
+                                         line('5061-0194', 15000, '20261203', 'AG26120401', '000002', '20261204')], 2):
+            for column, value in enumerate(values, 2):
+                check.cell(row_no, column, value)
+        buffer = BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+        sheet_name, rows, problems = read_delivery_rows(load(buffer))
+        self.assertEqual((sheet_name, problems, [(row['part_no'], row['quantity'], row['lot_no']) for row in rows]),
+                         ('검증', [], [('5061-0194', 45000, '20261201'), ('5061-0194', 15000, '20261203')]))
+
+        # 일반 양식은 그대로 한 시트
+        plain = openpyxl.load_workbook(BytesIO(self.client.get(url, {'tab': 'list', 'date': '2026-12-04'}).content))
+        self.assertEqual((plain.sheetnames, plain.active['L2'].value, plain.active['A40'].value), (['출하리스트'], None, None))
+
+    def test_excel_button_offers_the_check_form_and_the_plain_form(self):
+        self.client.force_login(self.editor)
+        response = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
+        base = reverse('material:customer_shipping_excel') + '?tab=list&amp;date=2026-12-04'
+        html = response.content.decode().replace('&date=', '&amp;date=').replace('&form=', '&amp;form=')
+        self.assertIn(f'href="{base}&amp;form=check"', html)
+        self.assertIn(f'href="{base}"', html)
+        self.assertContains(response, '검증 양식 받기')
+        self.assertContains(response, '일반 출하리스트 받기')
+        self.assertContains(response, 'data-bs-toggle="dropdown"')
 
     def test_wrong_input_is_refused_with_a_message(self):
         self.client.force_login(self.editor)
