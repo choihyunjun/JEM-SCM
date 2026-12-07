@@ -442,7 +442,7 @@
             <table class="table table-hover mb-0 cs-table" id="csInfoTable">
                 <thead class="table-light">
                     <tr>
-                        <th class="ps-3">고객 품번</th>
+                        <th class="ps-3">품번</th>
                         <th>품명</th>
                         <th class="cs-num">박스 포장수량</th>
                         <th class="cs-num">누적 출하수량</th>
@@ -457,8 +457,8 @@
                 {% for row in rows %}
                     <tr>
                         <td class="ps-3">
-                            <div class="fw-bold">{{ row.item.customer_part_no }}</div>
-                            {% if row.item.part_no != row.item.customer_part_no %}<div class="cs-sub">진영 {{ row.item.part_no }}</div>{% endif %}
+                            <div class="fw-bold">{{ row.item.part_no }}</div>
+                            {% if row.item.part_no != row.item.customer_part_no %}<div class="cs-sub">고객 {{ row.item.customer_part_no }}</div>{% endif %}
                         </td>
                         <td>
                             {{ row.item.part_name|default:"-" }}
@@ -546,8 +546,8 @@
                     </tr>
                     {% for row in matrix.rows %}
                     <tr {% if not row.total %}class="cs-idle"{% endif %}>
-                        <td class="cs-stick" title="{% if row.item %}{{ row.item.part_name }}{% endif %}">
-                            <span class="fw-bold">{% if row.item %}{{ row.item.customer_part_no }}{% else %}{{ row.part_no }}{% endif %}</span>
+                        <td class="cs-stick" title="{% if row.item %}{% if row.item.customer_part_no != row.part_no %}고객 {{ row.item.customer_part_no }} · {% endif %}{{ row.item.part_name }}{% endif %}">
+                            <span class="fw-bold">{{ row.part_no }}</span>
                             <span class="cs-sub ms-1" style="font-size: 0.72rem; color: #9ca3af;">{% if row.item %}{{ row.item.part_name|truncatechars:24 }}{% else %}기준정보 없음{% endif %}</span>
                         </td>
                         <td class="cs-num cs-sum">{% if row.total %}{{ row.total|intcomma }}{% endif %}</td>
@@ -611,8 +611,8 @@
                         <td class="ps-3 fw-bold">{{ line.order.order_no }}</td>
                         <td>{{ line.order.order_line }}</td>
                         <td>
-                            <span class="fw-bold">{{ line.order.customer_part_no }}</span>
-                            <div class="cs-sub">{% if line.order.part_no and line.order.part_no != line.order.customer_part_no %}{{ line.order.part_no }} · {% endif %}{{ line.order.part_name|truncatechars:34 }}</div>
+                            <span class="fw-bold">{% firstof line.order.part_no line.order.customer_part_no %}</span>
+                            <div class="cs-sub">{% if line.order.part_no and line.order.part_no != line.order.customer_part_no %}고객 {{ line.order.customer_part_no }} · {% endif %}{{ line.order.part_name|truncatechars:34 }}</div>
                         </td>
                         <td>{{ line.order.due_date|date:"Y-m-d" }}</td>
                         <td class="cs-num">{{ line.order.order_qty|intcomma }}</td>
@@ -667,8 +667,8 @@
             <table class="table table-hover mb-0 cs-table">
                 <thead class="table-light">
                     <tr>
-                        <th class="ps-3">고객 품번</th>
-                        <th>진영 품번</th>
+                        <th class="ps-3">진영 품번</th>
+                        <th>고객 품번</th>
                         <th>품명</th>
                         <th>구분</th>
                         <th class="cs-num">박스 포장수량</th>
@@ -684,8 +684,8 @@
                 <tbody>
                 {% for item in items %}
                     <tr>
-                        <td class="ps-3 fw-bold">{{ item.customer_part_no }}</td>
-                        <td>{{ item.part_no }}</td>
+                        <td class="ps-3 fw-bold">{{ item.part_no }}</td>
+                        <td>{{ item.customer_part_no }}</td>
                         <td>{{ item.part_name|default:"-" }}</td>
                         <td>{{ item.group|default:"-" }}</td>
                         <td class="cs-num">{% if item.box_qty %}{{ item.box_qty|intcomma }}{% else %}<span class="text-muted">미입력</span>{% endif %}</td>
