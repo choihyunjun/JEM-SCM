@@ -218,6 +218,7 @@
                         <option value="{{ hint.item.part_no }}" label="{% if hint.item.customer_part_no != hint.item.part_no %}{{ hint.item.customer_part_no }} · {% endif %}{{ hint.item.part_name }}"
                                 data-customer-part-no="{{ hint.item.customer_part_no }}" data-name="{{ hint.item.part_name }}" data-box="{{ hint.item.box_qty }}"
                                 data-last-lot="{{ hint.last_lot|date:'Y-m-d' }}" data-last-serial="{{ hint.last_serial|default_if_none:'' }}"
+                                data-shipped-lot="{{ hint.shipped_lot|date:'Y-m-d' }}"
                                 data-destination="{{ hint.item.destination }}"></option>
                         {% endfor %}
                     </datalist>
@@ -344,6 +345,7 @@
     <p class="text-muted small">
         계산 기준: {% if ship.covered %}송장일자 {{ ship.covered|date:"Y-m-d" }}까지의 납품 내역{% else %}납품 내역 없음{% endif %}{% if ship.carried %} + 아직 납품 내역이 안 올라온 출하리스트({% for day in ship.carried %}{{ day|date:"m-d" }}{% if not forloop.last %}, {% endif %}{% endfor %}){% endif %} + 이 리스트의 위쪽 줄.
         처음 나가는 LOT은 "샘플제출 필요"에 시리얼 1번부터, 나간 적 있는 LOT은 그 LOT의 다음 번호부터 시작합니다.
+        줄은 넣은 순서대로 놓이되 같은 품번은 붙여서 LOT 순으로 놓입니다. 더 늦은 LOT이 이미 출하된 품번에는 그보다 이른 LOT을 넣을 수 없습니다(선입선출).
         이 날짜의 송장(납품 내역)을 올리면 품번·LOT·수량을 먼저 대조해서, 같으면 바로 넣고 다르면 넣기 전에 물어봅니다.
         수량 칸 색은 도착처입니다: <span class="cs-dest-dot songdo"></span>송도공장 <span class="cs-dest-dot vietnam ms-2"></span>베트남 <span class="cs-dest-dot ms-2"></span>사외창고. 엑셀은 쓰던 출하리스트 양식 그대로 내려받습니다.
     </p>
@@ -791,6 +793,10 @@
             }
             return null;
         };
+        var blocked = function () {                              // 선입선출에 걸려 넣을 수 없는 LOT인가
+            var option = picked(), lot = lotInput.value;
+            return !!(option && lot && option.dataset.shippedLot && lot < option.dataset.shippedLot);
+        };
         var add = function (parent, tag, text, className) {
             var node = document.createElement(tag);
             node.textContent = text;
@@ -822,16 +828,18 @@
                 add(hint, 'strong', usualOption ? usualOption.textContent : usual);
             }
             var lot = lotInput.value;
-            if (lot && data.lastLot) {
+            if (blocked()) {                                    // 앞선 날짜에 더 늦은 LOT이 이미 나갔다 → 넣을 수 없다
+                add(hint, 'span', ' → ');
+                add(hint, 'span', '선입선출: 더 늦은 LOT ' + data.shippedLot + '이 이미 출하되어 이 LOT은 넣을 수 없습니다', 'cs-warn');
+            } else if (lot && data.lastLot) {
                 if (lot > data.lastLot) {
                     add(hint, 'span', ' → ');
                     add(hint, 'strong', '새 LOT: 샘플제출 필요, 시리얼 1번부터');
                 } else if (lot === data.lastLot && data.lastSerial) {
                     add(hint, 'span', ' → ');
                     add(hint, 'strong', '같은 LOT: 시리얼 ' + (parseInt(data.lastSerial, 10) + 1) + '번부터');
-                } else if (lot < data.lastLot) {
-                    add(hint, 'span', ' → ');
-                    add(hint, 'span', '선입선출 경고: 더 늦은 LOT이 이미 출하됐습니다', 'cs-warn');
+                } else if (lot < data.lastLot) {                // 이 리스트에 같은 품번의 더 늦은 LOT이 있다
+                    add(hint, 'span', ' → 같은 품번 줄 사이에 LOT 순서대로 들어갑니다');
                 }
             } else if (lot) {
                 add(hint, 'span', ' → ');
@@ -954,6 +962,9 @@
         });
         lotInput.addEventListener('input', refresh);
         destInput.addEventListener('change', refresh);
+        listForm.addEventListener('submit', function (event) {   // 서버도 막지만, 친 값을 잃지 않게 여기서 먼저 멈춘다
+            if (blocked()) { event.preventDefault(); refresh(); lotInput.focus(); }
+        });
         if (partInput.value) { settle(); }                       // 방금 넣은 품번이 남아 있으면 안내 줄을 채운다
     }
 

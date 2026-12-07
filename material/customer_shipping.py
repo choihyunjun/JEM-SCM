@@ -5,7 +5,8 @@
   - 최종 LOT = 그 품번으로 출하한 제조 LOT 중 가장 늦은 날짜, 최종 시리얼 = 최종 LOT 출하 합계 ÷ 박스 포장수량
   - 초물 LOT(설변일이 있으면 그날 이후 첫 LOT)부터 LOT 3개까지 초물 표식을 붙인다
   - 출하리스트: 처음 나가는 LOT이면 "샘플제출 필요" + 시리얼 1번부터, 나간 적 있는 LOT이면 그 LOT의 다음 번호부터.
-    더 늦은 LOT이 이미 나갔으면 선입선출 경고
+    더 늦은 LOT이 앞선 날짜에 이미 나갔으면 넣지 않는다 (선입선출. 처음에는 경고만 했다가 사용자 지시로 막음).
+    줄은 넣은 순서대로 놓되, 같은 품번은 붙여서 LOT 순으로 놓는다 (뺐다가 다시 넣어도 제자리).
 """
 import csv
 import hashlib
@@ -545,8 +546,9 @@ def shipping_list(ship_date, items):
     """
     by_part = {item.part_no: item for item in items}
     lots, covered, carried = _lots_before(ship_date)
+    shipped = {part_no: max(part_lots) for part_no, part_lots in lots.items() if part_lots}    # 이 날보다 앞서 나간 가장 늦은 LOT
     lines = []
-    for row in CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('id'):
+    for row in CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('position', 'id'):
         part_lots = lots[row.part_no]
         lines.append(_list_line(row, by_part.get(row.part_no), part_lots))
         part_lots[row.lot_date] += row.quantity
@@ -556,7 +558,8 @@ def shipping_list(ship_date, items):
         part_lots = lots.get(item.part_no) or {}
         last_lot = max(part_lots) if part_lots else None
         serial = (math.ceil(max(part_lots[last_lot], 0) / item.box_qty) if last_lot and item.box_qty else None)
-        hints.append({'item': item, 'last_lot': last_lot, 'last_serial': serial})
+        hints.append({'item': item, 'last_lot': last_lot, 'last_serial': serial,
+                      'shipped_lot': shipped.get(item.part_no)})
     return {
         'lines': lines, 'hints': hints, 'covered': covered, 'carried': carried,
         'has_invoice': has_invoice, 'invoice_extra': extra,
@@ -567,6 +570,40 @@ def shipping_list(ship_date, items):
         'invoice_problems': len(extra) + sum(1 for line in lines
                                              if line['invoice'] and line['invoice']['state'] != 'same'),
     }
+
+
+LIST_GAPS = 'cship_list_gaps'         # 세션: 방금 뺀 줄의 자리 {'출하일|품번': 바로 윗줄 번호(맨 위였으면 0)}
+
+
+def _day_rows(ship_date):
+    return CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('position', 'id')
+
+
+def place_list_row(row, after_id=None):
+    """새로 넣은 줄 row를 그날 리스트의 제자리에 놓고, 그날 줄들의 자리 번호를 1부터 다시 매긴다.
+
+    - 같은 품번이 이미 있으면 그 줄들 옆에 LOT 순으로 끼운다 (같은 LOT이면 먼저 넣은 줄 아래: 시리얼이 이어진다).
+    - 같은 품번이 없으면 맨 아래. 다만 after_id가 있으면(그 품번의 줄을 방금 뺐던 자리) 그 줄 바로 아래, 0이면 맨 위.
+    """
+    others = [other for other in _day_rows(row.ship_date) if other.pk != row.pk]
+    same = [index for index, other in enumerate(others) if other.part_no == row.part_no]
+    at = len(others)
+    if same:
+        at = same[0]
+        for index in same:
+            if others[index].lot_date <= row.lot_date:
+                at = index + 1
+    elif after_id == 0:
+        at = 0
+    elif after_id:
+        at = next((index + 1 for index, other in enumerate(others) if other.pk == after_id), len(others))
+    others.insert(at, row)
+    moved = []
+    for number, entry in enumerate(others, start=1):
+        if entry.position != number:
+            entry.position = number
+            moved.append(entry)
+    CustomerShipListRow.objects.bulk_update(moved, ['position'])
 
 
 def _month_start(day):
@@ -812,6 +849,12 @@ def customer_shipping_list_add(request):
         return back('LOT(제조일)을 날짜로 넣어 주세요.')
     if lot_date > ship_date:
         return back(f'LOT(제조일) {lot_date:%Y-%m-%d}이 출하일 {ship_date:%Y-%m-%d}보다 늦습니다. 날짜를 확인해 주세요.')
+    # 선입선출: 더 늦은 LOT이 앞선 날짜에 이미 나갔으면 넣지 않는다. 같은 날 리스트 안에서는 LOT 순으로 놓이므로 걸리지 않는다.
+    shipped_lots = _lots_before(ship_date)[0].get(item.part_no) or {}
+    later = max((lot for lot in shipped_lots if lot > lot_date), default=None)
+    if later:
+        return back(f'선입선출: {item.part_no}은(는) 더 늦은 LOT {later:%Y-%m-%d}이 이미 출하되어 '
+                    f'LOT {lot_date:%Y-%m-%d}은(는) 넣을 수 없습니다. LOT을 확인해 주세요.')
     quantity_text = (request.POST.get('quantity') or '').strip()
     boxes_text = (request.POST.get('boxes') or '').strip()
     if quantity_text:
@@ -825,17 +868,20 @@ def customer_shipping_list_add(request):
     if destination not in DESTINATIONS:                 # 안 골랐으면 그 품목의 기본 도착처
         destination = item.destination
     keep['dest'] = destination
-    row = CustomerShipListRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=item.part_no,
-                                             lot_date=lot_date, quantity=quantity, destination=destination,
-                                             created_by=request.user)
+    gaps = dict(request.session.get(LIST_GAPS) or {})
+    after_id = gaps.pop(f'{ship_date.isoformat()}|{item.part_no}', None)        # 이 품번의 줄을 방금 뺐으면 그 자리로
+    with transaction.atomic():
+        row = CustomerShipListRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=item.part_no,
+                                                 lot_date=lot_date, quantity=quantity, destination=destination,
+                                                 created_by=request.user)
+        place_list_row(row, after_id)
+    if after_id is not None:
+        request.session[LIST_GAPS] = gaps
     line = next(entry for entry in shipping_list(ship_date, [item])['lines'] if entry['row'].pk == row.pk)
     messages.success(request, f"{item.part_no} · LOT {lot_date:%Y-%m-%d} · {quantity:,}개를 넣었습니다"
                               f" ({DESTINATIONS[destination]}). "
                               f"박스 {line['boxes']:,}개, 시리얼 {line['serial_start']}~{line['serial_end']}"
                               f"{', 샘플제출 필요' if line['new_lot'] else ''}.")
-    if line['fifo_lot']:
-        messages.warning(request, f"선입선출 경고: {item.part_no}은(는) 더 늦은 LOT {line['fifo_lot']:%Y-%m-%d}이 "
-                                  '이미 출하됐습니다. LOT을 다시 확인해 주세요.')
     return back()
 
 
@@ -845,6 +891,13 @@ def customer_shipping_list_delete(request, row_id):
     row = get_object_or_404(CustomerShipListRow, pk=row_id, customer=CUSTOMER)
     ship_date = row.ship_date
     label = f'{row.part_no} · LOT {row.lot_date:%Y-%m-%d} · {row.quantity:,}개'
+    day_rows = list(_day_rows(ship_date))
+    if not any(other.part_no == row.part_no for other in day_rows if other.pk != row.pk):
+        # 이 품번의 마지막 줄을 빼는 것이면 자리를 기억해 둔다: 고쳐서 다시 넣을 때 맨 아래가 아니라 제자리로 들어가게
+        index = next(number for number, other in enumerate(day_rows) if other.pk == row.pk)
+        gaps = dict(request.session.get(LIST_GAPS) or {})
+        gaps[f'{ship_date.isoformat()}|{row.part_no}'] = day_rows[index - 1].pk if index else 0
+        request.session[LIST_GAPS] = dict(list(gaps.items())[-30:])
     row.delete()
     messages.success(request, f'{label} 줄을 출하리스트에서 뺐습니다. 아래 줄의 시리얼은 다시 계산됩니다.')
     return _back('list', date=ship_date.isoformat())

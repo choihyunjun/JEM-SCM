@@ -1,10 +1,12 @@
 """고객 출하 관리: 납품 내역 올리기(중복 제외), 출하리스트(검증·시리얼), 출하 정보 계산, 출하 현황 표, 권한, 재고 불변."""
+import importlib
 import zipfile
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 
 import openpyxl
+from django.apps import apps as django_apps
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -12,8 +14,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from orders.models import Part
-from .customer_shipping import (add_missing_items, erp_shipped, read_delivery_rows, read_master_items,
-                                save_delivery_rows, shipping_list, shipping_matrix, shipping_summary)
+from .customer_shipping import (add_missing_items, erp_shipped, place_list_row, read_delivery_rows,
+                                read_master_items, save_delivery_rows, shipping_list, shipping_matrix,
+                                shipping_summary)
 from .models import (CustomerShipItem, CustomerShipListRow, CustomerShipPendingUpload, CustomerShipRecord,
                      CustomerShipUpload, MaterialStock, MaterialTransaction, Warehouse)
 
@@ -489,6 +492,31 @@ class ListTests(TestCase):
         self.assertEqual((back['fifo_lot'], self.brief(back)), (date(2026, 10, 30), (False, 1, 12, 12)))
         self.assertEqual(self.lines()['fifo_count'], 2)
 
+    def placed(self, day=None):
+        rows = CustomerShipListRow.objects.filter(ship_date=day or self.DAY).order_by('position', 'id')
+        return [(row.part_no, row.lot_date.strftime('%m-%d'), row.position) for row in rows]
+
+    def test_new_row_goes_next_to_the_same_part_even_when_older_rows_have_no_place_number(self):
+        self.plan(2500, date(2026, 10, 30))                     # 자리 번호 없이(0) 들어 있던 줄들
+        self.plan(100, date(2026, 12, 1), part='ZZ-9')
+        place_list_row(self.plan(2500, date(2026, 11, 2)))
+        place_list_row(self.plan(2500, date(2026, 10, 29)))     # 가장 이른 LOT → 같은 품번 줄들의 맨 위
+        self.assertEqual(self.placed(), [('RKC08-12202', '10-29', 1), ('RKC08-12202', '10-30', 2),
+                                         ('RKC08-12202', '11-02', 3), ('ZZ-9', '12-01', 4)])
+
+    def test_migration_groups_existing_rows_by_part_and_lot(self):
+        self.plan(100, date(2026, 12, 1), part='AA')
+        self.plan(100, date(2026, 10, 2), part='BB')
+        self.plan(100, date(2026, 11, 3), part='CC')
+        self.plan(100, date(2026, 10, 8), part='BB')            # 뺐다가 다시 넣어 맨 아래에 붙어 있던 줄
+        self.plan(100, date(2026, 10, 1), part='BB')
+        self.plan(100, date(2026, 10, 8), part='BB', day=date(2026, 12, 5))    # 다른 날은 따로 센다
+        migration = importlib.import_module('material.migrations.0074_customer_ship_list_position')
+        migration.place_rows(django_apps, None)
+        self.assertEqual(self.placed(), [('AA', '12-01', 1), ('BB', '10-01', 2), ('BB', '10-02', 3), ('BB', '10-08', 4),
+                                         ('CC', '11-03', 5)])
+        self.assertEqual(self.placed(date(2026, 12, 5)), [('BB', '10-08', 1)])
+
     def test_partial_box_counts_as_a_box(self):
         self.plan(2501, date(2026, 10, 30))
         line = self.lines()['lines'][0]
@@ -690,11 +718,76 @@ class ListScreenTests(TestCase):
         self.assertNotContains(response, 'list="csListParts"')              # 브라우저 기본 목록은 붙이지 않는다
         self.assertContains(response, 'data-customer-part-no="CKC14-14008"')  # 검색 목록의 자료는 그대로
 
-    def test_older_lot_is_added_with_a_fifo_warning(self):
+    def order(self):
+        rows = CustomerShipListRow.objects.filter(ship_date='2026-12-04').order_by('position', 'id')
+        return [(row.part_no, row.lot_date.strftime('%m-%d')) for row in rows]
+
+    def more_items(self):
+        for sort_order, part_no in enumerate(('P2', 'P3', 'P4'), start=3):
+            CustomerShipItem.objects.create(customer_part_no=part_no, part_no=part_no, box_qty=100,
+                                            sort_order=sort_order * 10)
+
+    def remove(self, part_no, lot):
+        row = CustomerShipListRow.objects.get(ship_date='2026-12-04', part_no=part_no, lot_date=lot)
+        return self.client.post(reverse('material:customer_shipping_list_delete', args=[row.pk]), follow=True)
+
+    def test_older_lot_than_one_already_shipped_is_refused(self):
         self.client.force_login(self.editor)
-        response = self.add(lot_date='2026-11-20', boxes='1')
-        self.assertContains(response, '선입선출 경고')
-        self.assertEqual(CustomerShipListRow.objects.count(), 1)
+        response = self.add(lot_date='2026-11-20', boxes='1')   # 12-01 LOT이 12-03에 이미 나갔다
+        self.assertContains(response, '선입선출')
+        self.assertContains(response, '더 늦은 LOT 2026-12-01이 이미 출하되어')
+        self.assertEqual(CustomerShipListRow.objects.count(), 0)
+        self.assertEqual(self.form(response)[0], '5061-0194')   # 품번은 남아서 LOT만 고쳐 넣으면 된다
+        self.assertContains(response, 'data-shipped-lot="2026-12-01"')
+
+    def test_later_lot_in_the_same_list_does_not_block_and_the_older_one_goes_above_it(self):
+        self.client.force_login(self.editor)
+        self.add(lot_date='2026-12-03', boxes='1')
+        response = self.add(lot_date='2026-12-02', boxes='2')   # 같은 날 리스트의 12-03보다 이르지만, 나간 것은 12-01뿐
+        self.assertEqual(self.order(), [('5061-0194', '12-02'), ('5061-0194', '12-03')])
+        self.assertNotContains(response, '선입선출 경고')
+        self.assertEqual([(line['serial_start'], line['serial_end'], line['fifo_lot'])
+                          for line in response.context['ship']['lines']], [(1, 2, None), (1, 1, None)])
+
+    def test_same_part_rows_stay_together_in_lot_order_and_new_parts_go_to_the_bottom(self):
+        self.more_items()
+        self.client.force_login(self.editor)
+        self.add(part_no='P2', lot_date='2026-12-02')
+        self.add(lot_date='2026-12-03')
+        self.add(part_no='P3', lot_date='2026-12-01')
+        self.add(lot_date='2026-12-01')                         # 같은 품번의 더 이른 LOT → 그 품번 줄들의 맨 위
+        self.add(lot_date='2026-12-02', boxes='1')
+        self.add(lot_date='2026-12-02', boxes='2')              # 같은 LOT을 한 번 더 → 먼저 넣은 줄 바로 아래
+        response = self.add(part_no='P2', lot_date='2026-12-03')
+        self.assertEqual(self.order(), [('P2', '12-02'), ('P2', '12-03'), ('5061-0194', '12-01'), ('5061-0194', '12-02'),
+                                        ('5061-0194', '12-02'), ('5061-0194', '12-03'), ('P3', '12-01')])
+        lines = response.context['ship']['lines']
+        self.assertEqual([(line['row'].quantity, line['serial_start'], line['serial_end']) for line in lines[3:5]],
+                         [(15000, 1, 1), (30000, 2, 3)])        # 같은 LOT 두 줄은 넣은 순서대로 시리얼이 이어진다
+        self.assertEqual(sorted(CustomerShipListRow.objects.values_list('position', flat=True)), list(range(1, 8)))
+
+    def test_row_taken_out_and_added_again_returns_to_its_place(self):
+        self.more_items()
+        self.client.force_login(self.editor)
+        self.add(part_no='P2', lot_date='2026-12-02')
+        self.add(lot_date='2026-12-02')
+        self.add(lot_date='2026-12-03')
+        self.add(part_no='P3', lot_date='2026-12-01')
+        self.remove('5061-0194', '2026-12-02')                  # 같은 품번이 남아 있다 → 다시 넣으면 그 옆 LOT 순
+        self.add(lot_date='2026-12-04')
+        self.assertEqual(self.order(), [('P2', '12-02'), ('5061-0194', '12-03'), ('5061-0194', '12-04'), ('P3', '12-01')])
+        self.remove('P2', '2026-12-02')                         # 그 품번의 하나뿐인 줄(맨 위) → 다시 넣으면 맨 위
+        self.add(part_no='P2', lot_date='2026-12-03')
+        self.assertEqual(self.order()[0], ('P2', '12-03'))
+        self.remove('5061-0194', '2026-12-03')
+        self.remove('5061-0194', '2026-12-04')                  # 마지막 줄까지 뺐다 → 있던 자리(P2 아래)를 기억
+        self.add(part_no='P4', lot_date='2026-12-01')           # 다른 품번은 맨 아래
+        self.add(lot_date='2026-12-02')
+        self.assertEqual(self.order(), [('P2', '12-03'), ('5061-0194', '12-02'), ('P3', '12-01'), ('P4', '12-01')])
+        self.remove('P3', '2026-12-01')                         # 기억한 윗줄(5061)까지 사라지면 맨 아래로
+        self.remove('5061-0194', '2026-12-02')
+        self.add(part_no='P3', lot_date='2026-12-01')
+        self.assertEqual(self.order(), [('P2', '12-03'), ('P4', '12-01'), ('P3', '12-01')])
 
     def test_viewer_can_read_the_list_but_cannot_add_or_remove(self):
         row = CustomerShipListRow.objects.create(ship_date=date(2026, 12, 4), part_no='5061-0194',

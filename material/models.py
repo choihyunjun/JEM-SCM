@@ -1897,13 +1897,15 @@ class CustomerShipListRow(models.Model):
     lot_date = models.DateField("제조 LOT")
     quantity = models.BigIntegerField("수량")
     destination = models.CharField("도착처", max_length=10, choices=SHIP_DESTINATIONS, default='out')
+    # 그날 리스트 안에서의 자리. 넣은 순서대로지만 같은 품번은 붙어 있고 그 안에서는 LOT 순이다.
+    position = models.PositiveIntegerField("표시 순서", default=0)
     created_at = models.DateTimeField("추가 일시", default=timezone.now)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="추가한 사람")
 
     class Meta:
         verbose_name = "고객 출하리스트 줄"
         verbose_name_plural = "고객 출하리스트 줄"
-        ordering = ['ship_date', 'id']
+        ordering = ['ship_date', 'position', 'id']
         indexes = [models.Index(fields=['customer', 'ship_date'], name='cship_list_date_idx')]
 
     def __str__(self):
