@@ -1908,3 +1908,24 @@ class CustomerShipListRow(models.Model):
 
     def __str__(self):
         return f"{self.ship_date} {self.part_no} {self.lot_date:%Y%m%d} {self.quantity}"
+
+
+class CustomerShipPendingUpload(models.Model):
+    """올렸지만 출하리스트와 달라서 아직 납품 내역에 넣지 않은 파일. 사용자가 넣거나 버리면 지운다."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    file_name = models.CharField("파일 이름", max_length=200)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="올린 사람")
+    uploaded_at = models.DateTimeField("올린 일시", default=timezone.now)
+    total_rows = models.PositiveIntegerField("파일의 줄 수", default=0)
+    first_invoice_date = models.DateField("가장 이른 송장일", null=True, blank=True)
+    last_invoice_date = models.DateField("가장 늦은 송장일", null=True, blank=True)
+    rows = models.JSONField("넣을 줄", default=list)                 # 이미 들어 있는 줄을 뺀 새 줄 (날짜는 글자로 둔다)
+    items = models.JSONField("함께 등록할 품목", default=list)        # MASTER 파일에서 읽은 품목 기준정보
+
+    class Meta:
+        verbose_name = "고객 출하 확인 대기 파일"
+        verbose_name_plural = "고객 출하 확인 대기 파일"
+        ordering = ['-uploaded_at', '-id']
+
+    def __str__(self):
+        return f"{self.customer} {self.file_name} (확인 대기 {len(self.rows)}줄)"

@@ -75,6 +75,78 @@
         <li class="nav-item"><a class="nav-link {% if tab == 'uploads' %}active{% endif %}" href="?tab=uploads">올린 기록</a></li>
     </ul>
 
+    {% if pending %}
+    {# 올렸지만 출하리스트와 달라서 아직 넣지 않은 파일. 넣거나 버릴 때까지 모든 탭 위에 나온다. #}
+    <div class="dtl-card mb-4" id="csPendingCard">
+        <div class="dtl-card-header">
+            <i class="bi bi-hourglass-split"></i> 확인 대기 중인 파일
+            {% if pending.gap_count %}<span class="dtl-pill red ms-2">출하리스트와 다른 곳 {{ pending.gap_count }}</span>{% else %}<span class="dtl-pill green ms-2">출하리스트와 일치</span>{% endif %}
+            <span class="cs-head-meta ms-2">{{ pending.upload.file_name }} · {{ pending.upload.uploaded_by.username|default:"-" }} · {{ pending.upload.uploaded_at|date:"Y-m-d H:i" }}</span>
+        </div>
+        <div class="dtl-card-body">
+            {% if pending.gap_count %}
+            <div class="mb-3">이 파일의 송장이 출하리스트와 달라서 <strong>아직 납품 내역에 넣지 않았습니다.</strong> 새로 들어갈 줄은 {{ pending.new_count|intcomma }}건입니다.</div>
+            <div class="table-responsive mb-3">
+                <table class="table mb-0 cs-table" id="csPendingTable">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-3">출하일</th>
+                            <th>부품품번</th>
+                            <th>LOT</th>
+                            <th class="cs-num">출하리스트 수량</th>
+                            <th class="cs-num">송장(전산) 수량</th>
+                            <th>차이</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for gap in pending.gaps %}
+                        <tr>
+                            <td class="ps-3"><a href="?tab=list&date={{ gap.ship_date|date:'Y-m-d' }}">{{ gap.ship_date|date:"Y-m-d" }}</a></td>
+                            <td class="fw-bold">{{ gap.part_no }}</td>
+                            <td>{% if gap.lot_date %}{{ gap.lot_date|date:"Y-m-d" }}{% else %}<span class="text-muted">없음</span>{% endif %}</td>
+                            <td class="cs-num">{% if gap.listed is None %}<span class="text-muted">-</span>{% else %}{{ gap.listed|intcomma }}{% endif %}</td>
+                            <td class="cs-num">{% if gap.invoiced is None %}<span class="text-muted">-</span>{% else %}{{ gap.invoiced|intcomma }}{% endif %}</td>
+                            <td>
+                                {% if gap.state == 'differ' %}<span class="dtl-pill red">수량 다름</span>
+                                {% elif gap.state == 'missing' %}<span class="dtl-pill red">송장에 없음</span>
+                                {% else %}<span class="dtl-pill red">출하리스트에 없음</span>{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if pending.hidden_gaps %}<div class="text-muted small mb-3">외 {{ pending.hidden_gaps }}곳이 더 있습니다.</div>{% endif %}
+            <div class="text-muted small mb-3">
+                전산 등록이 틀렸으면 [버리기]를 누르고, 전산을 고친 뒤 파일을 다시 올립니다.
+                출하리스트가 틀렸으면 리스트를 고치면 이 표가 다시 계산됩니다.
+                실제 출하가 리스트와 달라져서 전산이 맞는 경우에는 [그래도 넣기]를 누릅니다.
+            </div>
+            {% else %}
+            <div class="mb-3">지금은 출하리스트와 일치합니다. [넣기]를 누르면 새 줄 {{ pending.new_count|intcomma }}건이 납품 내역에 들어갑니다.</div>
+            {% endif %}
+            {% if can_edit %}
+            <div class="d-flex flex-wrap gap-2">
+                <form method="post" action="{% url 'material:customer_shipping_pending_confirm' pending.upload.pk %}"
+                      {% if pending.gap_count %}onsubmit="return confirm('출하리스트와 다른 곳이 있는 채로 납품 내역에 넣습니다. 계속할까요?');"{% endif %}>
+                    {% csrf_token %}
+                    <input type="hidden" name="tab" value="{{ tab }}">
+                    {% if tab == 'list' %}<input type="hidden" name="date" value="{{ ship_date|date:'Y-m-d' }}">{% endif %}
+                    <button type="submit" class="dtl-btn-dark">{% if pending.gap_count %}그래도 넣기{% else %}넣기{% endif %}</button>
+                </form>
+                <form method="post" action="{% url 'material:customer_shipping_pending_discard' pending.upload.pk %}"
+                      onsubmit="return confirm('이 파일을 버립니다. 납품 내역에는 아무것도 들어가지 않습니다. 계속할까요?');">
+                    {% csrf_token %}
+                    <input type="hidden" name="tab" value="{{ tab }}">
+                    {% if tab == 'list' %}<input type="hidden" name="date" value="{{ ship_date|date:'Y-m-d' }}">{% endif %}
+                    <button type="submit" class="dtl-btn-outline">버리기</button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
     {% if not record_count and tab != 'items' and tab != 'uploads' %}
     <div class="dtl-card">
         <div class="dtl-card-body text-center py-5">
@@ -213,7 +285,7 @@
                         </td>
                         <td>{{ line.lot_text }}</td>
                         <td>
-                            {% if not ship.has_invoice %}<span class="text-muted small">송장 올리기 전</span>
+                            {% if not ship.has_invoice %}<span class="text-muted small">{% if pending_here %}확인 대기{% else %}송장 올리기 전{% endif %}</span>
                             {% elif line.invoice.state == 'same' %}<span class="dtl-pill green">일치</span>
                             {% elif line.invoice.state == 'differ' %}<span class="dtl-pill red">수량 다름</span><div class="cs-sub">송장 {{ line.invoice.quantity|intcomma }}</div>
                             {% else %}<span class="dtl-pill red">송장에 없음</span>{% endif %}
@@ -248,7 +320,7 @@
     <p class="text-muted small">
         계산 기준: {% if ship.covered %}송장일자 {{ ship.covered|date:"Y-m-d" }}까지의 납품 내역{% else %}납품 내역 없음{% endif %}{% if ship.carried %} + 아직 납품 내역이 안 올라온 출하리스트({% for day in ship.carried %}{{ day|date:"m-d" }}{% if not forloop.last %}, {% endif %}{% endfor %}){% endif %} + 이 리스트의 위쪽 줄.
         처음 나가는 LOT은 "샘플제출 필요"에 시리얼 1번부터, 나간 적 있는 LOT은 그 LOT의 다음 번호부터 시작합니다.
-        이 날짜의 송장(납품 내역)을 올리면 품번·LOT·수량을 자동으로 대조합니다.
+        이 날짜의 송장(납품 내역)을 올리면 품번·LOT·수량을 먼저 대조해서, 같으면 바로 넣고 다르면 넣기 전에 물어봅니다.
         수량 칸 색은 도착처입니다: <span class="cs-dest-dot songdo"></span>송도공장 <span class="cs-dest-dot vietnam ms-2"></span>베트남 <span class="cs-dest-dot ms-2"></span>사외창고. 엑셀은 쓰던 출하리스트 양식 그대로 내려받습니다.
     </p>
 
@@ -546,17 +618,22 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
             </div>
             <div class="modal-body">
+                {% if pending %}
+                <div>확인 대기 중인 파일({{ pending.upload.file_name }})이 있어 지금은 올릴 수 없습니다. 화면 위의 카드에서 먼저 넣거나 버려 주세요.</div>
+                {% else %}
                 <label class="dtl-form-label" for="csUploadFile">엑셀 파일 (.xlsx, .xlsm)</label>
                 <input type="file" class="form-control dtl-form-control" id="csUploadFile" name="file" accept=".xlsx,.xlsm" required>
                 <ul class="text-muted small mt-3 mb-0 ps-3">
                     <li>{{ customer }} 포털에서 내려받은 납품 내역 파일을 그대로 올립니다.</li>
                     <li>지금 쓰는 MASTER 엑셀 파일을 올리면 '출하수량' 시트를 읽고, 기준정보에 없는 품목도 함께 등록합니다.</li>
                     <li>이미 들어 있는 줄은 자동으로 빼므로 기간이 겹쳐도 됩니다.</li>
+                    <li>출하리스트가 있는 날짜의 송장은 먼저 대조합니다. 다른 곳이 있으면 바로 넣지 않고 확인을 받습니다.</li>
                 </ul>
+                {% endif %}
             </div>
             <div class="modal-footer">
                 <button type="button" class="dtl-btn-outline" data-bs-dismiss="modal">닫기</button>
-                <button type="submit" class="dtl-btn-dark" id="csUploadSubmit">올리기</button>
+                {% if not pending %}<button type="submit" class="dtl-btn-dark" id="csUploadSubmit">올리기</button>{% endif %}
             </div>
         </form>
     </div>
@@ -755,6 +832,7 @@
     if (uploadForm) {
         uploadForm.addEventListener('submit', function () {
             var button = document.getElementById('csUploadSubmit');
+            if (!button) { return; }
             button.disabled = true;
             button.textContent = '올리는 중…';
         });

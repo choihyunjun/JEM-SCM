@@ -12,8 +12,8 @@ from django.urls import reverse
 from orders.models import Part
 from .customer_shipping import (add_missing_items, read_delivery_rows, read_master_items, save_delivery_rows,
                                 shipping_list, shipping_matrix, shipping_summary)
-from .models import (CustomerShipItem, CustomerShipListRow, CustomerShipRecord, CustomerShipUpload, MaterialStock,
-                     MaterialTransaction, Warehouse)
+from .models import (CustomerShipItem, CustomerShipListRow, CustomerShipPendingUpload, CustomerShipRecord,
+                     CustomerShipUpload, MaterialStock, MaterialTransaction, Warehouse)
 
 HEAD = ['수주번호', '수주항번', '품번', '품명', '업체품번', '포장정보', '검사방법', '단위', '미납량', '예정수량', '납품수량',
         '단가', '납품금액', '제조 LOT', '비고', '전체비고', 'BOX 수량', '봉지수량', '입하일자', '송장번호', 'DeliverySeq',
@@ -491,3 +491,157 @@ class ListScreenTests(TestCase):
         self.client.force_login(self.editor)
         self.client.post(reverse('material:customer_shipping_list_delete', args=[row.pk]))
         self.assertEqual(CustomerShipListRow.objects.count(), 0)
+
+
+class UploadCheckTests(TestCase):
+    """송장을 올리면 먼저 출하리스트와 대조한다: 같으면 바로 넣고, 다르면 넣지 않고 확인 대기로 두고 물어본다."""
+    DAY = date(2026, 12, 4)
+    SAME = [line('RKC08-12202', 105000, '20261029', 'AG1', '000001', '20261204'),
+            line('RKC08-12202', 45000, '20261030', 'AG1', '000002', '20261204')]
+    WRONG = [line('RKC08-12202', 105000, '20261029', 'AG1', '000001', '20261204'),
+             line('RKC08-12202', 40000, '20261030', 'AG1', '000002', '20261204'),     # 리스트는 45,000
+             line('ZZ-9', 300, '20261201', 'AG1', '000003', '20261204')]              # 리스트에 없는 품번
+
+    def setUp(self):
+        self.url = reverse('material:customer_shipping')
+        self.editor = User.objects.create(username='editor')
+        self.editor.profile.can_wms_customer_ship_edit = True
+        self.editor.profile.save()
+        self.viewer = User.objects.create(username='viewer')
+        self.viewer.profile.can_wms_customer_ship_view = True
+        self.viewer.profile.save()
+        CustomerShipItem.objects.create(customer_part_no='RKC08-12202', part_no='RKC08-12202', part_name='TPA',
+                                        box_qty=2500, sort_order=10)
+        before = CustomerShipUpload.objects.create(file_name='앞선자료.xlsx')       # 12-03까지는 이미 올라와 있다
+        CustomerShipRecord.objects.create(upload=before, row_key='k0', part_no='RKC08-12202', quantity=27500,
+                                          lot_no='20261029', lot_date=date(2026, 10, 29), invoice_no='AG0',
+                                          delivery_seq='000001', invoice_date=date(2026, 12, 3))
+        self.first = self.plan(105000, date(2026, 10, 29))
+        self.second = self.plan(45000, date(2026, 10, 30))
+        self.client.force_login(self.editor)
+
+    def plan(self, qty, lot, part='RKC08-12202'):
+        return CustomerShipListRow.objects.create(ship_date=self.DAY, part_no=part, lot_date=lot, quantity=qty)
+
+    def upload(self, lines, name='송장.xlsx', tab='list', **extra):
+        data = book(lines, **extra).getvalue()
+        return self.client.post(reverse('material:customer_shipping_upload'),
+                                {'file': SimpleUploadedFile(name, data), 'tab': tab, 'date': '2026-12-04'},
+                                follow=True)
+
+    def answer(self, name, tab='list'):
+        pending = CustomerShipPendingUpload.objects.get()
+        return self.client.post(reverse(f'material:customer_shipping_pending_{name}', args=[pending.pk]),
+                                {'tab': tab, 'date': '2026-12-04'}, follow=True)
+
+    def stored(self):
+        """(새로 들어간 납품 내역 줄, 새 올린 기록, 확인 대기 파일) 수. setUp에서 넣어 둔 앞선 자료는 뺀다."""
+        return (CustomerShipRecord.objects.exclude(invoice_no='AG0').count(),
+                CustomerShipUpload.objects.exclude(file_name='앞선자료.xlsx').count(),
+                CustomerShipPendingUpload.objects.count())
+
+    def test_invoice_that_matches_the_list_is_stored_at_once(self):
+        response = self.upload(self.SAME)
+        self.assertContains(response, '새로 넣은 줄 2건')
+        self.assertContains(response, '송장과 일치')
+        self.assertNotContains(response, 'id="csPendingCard"')
+        self.assertEqual(self.stored(), (2, 1, 0))
+
+    def test_invoice_that_differs_is_held_and_nothing_is_stored(self):
+        self.plan(2500, date(2026, 11, 2))                                  # 송장에 없는 줄
+        response = self.upload(self.WRONG, tab='info')                      # 다른 탭에서 올려도 그 날짜 리스트로 온다
+        self.assertEqual(self.stored(), (0, 0, 1))
+        self.assertContains(response, '아직 납품 내역에 넣지 않았습니다')
+        self.assertEqual((response.context['tab'], response.context['ship_date']), ('list', self.DAY))
+        pending = response.context['pending']
+        self.assertEqual((pending['new_count'], pending['gap_count']), (3, 3))
+        self.assertEqual([(g['part_no'], g['lot_date'], g['listed'], g['invoiced'], g['state']) for g in pending['gaps']],
+                         [('RKC08-12202', date(2026, 10, 30), 45000, 40000, 'differ'),
+                          ('RKC08-12202', date(2026, 11, 2), 2500, None, 'missing'),
+                          ('ZZ-9', date(2026, 12, 1), None, 300, 'extra')])
+        self.assertContains(response, '확인 대기</span>')                     # 송장 대조 칸
+        self.assertEqual(response.context['ship']['has_invoice'], False)     # 계산에는 아직 쓰이지 않는다
+        for tab in ('info', 'status', 'items', 'uploads'):                   # 카드는 어느 탭에서나 보인다
+            self.assertContains(self.client.get(self.url, {'tab': tab}), 'id="csPendingCard"')
+
+    def test_held_file_goes_in_when_the_user_says_so(self):
+        self.upload(self.WRONG, name='틀린송장.xlsx')
+        response = self.answer('confirm')
+        self.assertContains(response, '새로 넣은 줄 3건')
+        self.assertEqual(self.stored(), (3, 1, 0))
+        upload = CustomerShipUpload.objects.get(file_name='틀린송장.xlsx')
+        self.assertEqual((upload.file_name, upload.total_rows, upload.new_rows, upload.duplicate_rows,
+                          upload.uploaded_by, upload.first_invoice_date, upload.last_invoice_date),
+                         ('틀린송장.xlsx', 3, 3, 0, self.editor, self.DAY, self.DAY))
+        record = CustomerShipRecord.objects.get(part_no='ZZ-9')
+        self.assertEqual((record.quantity, record.lot_date, record.invoice_date, record.delivery_seq),
+                         (300, date(2026, 12, 1), self.DAY, '000003'))
+        self.assertEqual(response.context['ship_date'], self.DAY)            # 보던 날짜의 리스트로 돌아온다
+        self.assertEqual([l['invoice']['state'] for l in response.context['ship']['lines']], ['same', 'differ'])
+        self.assertContains(self.answer_gone('confirm'), '확인 대기 중인 파일이 없습니다')
+
+    def answer_gone(self, name):
+        return self.client.post(reverse(f'material:customer_shipping_pending_{name}', args=[999]), follow=True)
+
+    def test_held_file_is_dropped_when_discarded_and_the_fixed_file_goes_in(self):
+        self.upload(self.WRONG)
+        response = self.answer('discard')
+        self.assertContains(response, '버렸습니다')
+        self.assertEqual(self.stored(), (0, 0, 0))
+        self.assertContains(self.upload(self.SAME), '송장과 일치')            # 전산을 고친 뒤 다시 받은 파일
+        self.assertEqual(self.stored(), (2, 1, 0))
+
+    def test_another_file_is_refused_while_one_is_waiting(self):
+        self.upload(self.WRONG, name='틀린송장.xlsx')
+        response = self.upload(self.SAME, name='고친송장.xlsx')
+        self.assertContains(response, '확인 대기 중인 파일이 있습니다')
+        self.assertEqual(self.stored(), (0, 0, 1))
+        self.assertEqual(CustomerShipPendingUpload.objects.get().file_name, '틀린송장.xlsx')
+        self.assertNotContains(response, 'id="csUploadFile"')                # 올리기 창도 파일 칸 대신 안내를 보여 준다
+
+    def test_fixing_the_list_clears_the_differences(self):
+        self.upload(self.WRONG[:2])
+        self.assertEqual(self.client.get(self.url).context['pending']['gap_count'], 1)
+        self.second.quantity = 40000                                         # 실제로 40,000만 나갔다 → 리스트를 고친다
+        self.second.save()
+        response = self.client.get(self.url, {'tab': 'list', 'date': '2026-12-04'})
+        self.assertEqual(response.context['pending']['gap_count'], 0)
+        self.assertContains(response, '지금은 출하리스트와 일치합니다')
+        self.assertContains(self.answer('confirm'), '송장과 일치')
+        self.assertEqual(self.stored(), (2, 1, 0))
+
+    def test_dates_without_a_list_are_stored_without_asking(self):
+        response = self.upload([line('RKC08-12202', 5000, '20261030', 'AG9', '000001', '20261205'),
+                                line('ZZ-9', 300, '20261201', 'AG9', '000002', '20261207')] + self.SAME)
+        self.assertContains(response, '새로 넣은 줄 4건')
+        self.assertEqual(self.stored(), (4, 1, 0))
+
+    def test_lines_already_stored_count_together_with_the_new_ones(self):
+        self.upload(self.SAME[:1])                                           # 한 줄만 든 파일 → 둘째 줄이 송장에 없다
+        self.assertEqual(self.stored(), (0, 0, 1))
+        self.answer('confirm')
+        response = self.upload(self.SAME)                                    # 나머지가 든 파일: 이미 있는 줄 + 새 줄 = 리스트
+        self.assertContains(response, '새로 넣은 줄 1건, 이미 있어서 뺀 줄 1건')
+        self.assertEqual(self.stored(), (2, 2, 0))
+        self.assertContains(self.upload(self.SAME), '새로 넣은 줄 0건')       # 같은 파일을 또 올려도 묻지 않는다
+        self.assertEqual(self.stored(), (2, 3, 0))
+
+    def test_master_items_wait_with_the_held_file(self):
+        info = [[None, '양산 일정', '품번', '부품품번', '품명', '박스포장 수량'],
+                [None, '신규', 'CKC1D-K0021', 'CKC1D-K0021', 'DUST CAP', 400]]
+        self.upload(self.WRONG, sheet_name='출하수량', extra_sheets={'출하정보 (최종 LOT)': info})
+        self.assertEqual(CustomerShipItem.objects.count(), 1)
+        response = self.answer('confirm', tab='items')
+        self.assertContains(response, '품목 기준정보 1개 추가')
+        self.assertEqual(response.context['tab'], 'items')
+        self.assertEqual(CustomerShipItem.objects.get(part_no='CKC1D-K0021').box_qty, 400)
+
+    def test_viewer_sees_the_waiting_file_but_cannot_answer(self):
+        self.upload(self.WRONG)
+        self.client.force_login(self.viewer)
+        response = self.client.get(self.url)
+        self.assertContains(response, 'id="csPendingCard"')
+        self.assertNotContains(response, 'customer-shipping/pending/')
+        self.answer('confirm')
+        self.answer('discard')
+        self.assertEqual(self.stored(), (0, 0, 1))

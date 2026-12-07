@@ -32,8 +32,8 @@ from openpyxl.worksheet.properties import PageSetupProperties
 
 from orders.access import has_permission
 from orders.decorators import wms_permission_required
-from .models import (SHIP_DESTINATIONS, CustomerShipItem, CustomerShipListRow, CustomerShipRecord,
-                     CustomerShipUpload)
+from .models import (SHIP_DESTINATIONS, CustomerShipItem, CustomerShipListRow, CustomerShipPendingUpload,
+                     CustomerShipRecord, CustomerShipUpload)
 from .quantities import human_quantity, input_quantity
 
 VIEW = 'can_wms_customer_ship_view'
@@ -42,6 +42,7 @@ CUSTOMER = '경신'
 FIRST_ARTICLE_LOTS = 3          # 초물 LOT부터 이 개수의 LOT까지 초물 표식을 붙인다
 TABS = ('list', 'info', 'status', 'items', 'uploads')
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+PENDING_GAP_ROWS = 30           # 확인 대기 카드에 보여 줄 차이 줄 수 (넘으면 "외 n곳")
 DESTINATIONS = dict(SHIP_DESTINATIONS)          # 도착처 값 → 이름 (사외창고·송도공장·베트남)
 
 # 포털 파일 머리글(공백 제거·소문자) → 저장 칸
@@ -234,23 +235,30 @@ def read_master_items(workbook):
 # ---------------------------------------------------------------------------
 # 저장
 # ---------------------------------------------------------------------------
-@transaction.atomic
-def save_delivery_rows(rows, file_name, user):
-    """이미 있는 줄(같은 row_key)은 빼고 새 줄만 넣는다. 올린 기록을 돌려준다."""
+def new_delivery_rows(rows):
+    """이미 들어 있는 줄(같은 row_key)과 파일 안에서 겹치는 줄을 뺀, 새로 들어갈 줄."""
     keys = [row['row_key'] for row in rows]
     seen = set()
     for start in range(0, len(keys), 500):
         seen.update(CustomerShipRecord.objects.filter(row_key__in=keys[start:start + 500])
                     .values_list('row_key', flat=True))
-    upload = CustomerShipUpload.objects.create(customer=CUSTOMER, file_name=file_name[:200], uploaded_by=user,
-                                               total_rows=len(rows))
     fresh = []
     for row in rows:
         if row['row_key'] in seen:
             continue
         seen.add(row['row_key'])
-        fresh.append(CustomerShipRecord(upload=upload, customer=CUSTOMER, **row))
-    CustomerShipRecord.objects.bulk_create(fresh, batch_size=500)
+        fresh.append(row)
+    return fresh
+
+
+@transaction.atomic
+def save_delivery_rows(rows, file_name, user):
+    """이미 있는 줄(같은 row_key)은 빼고 새 줄만 넣는다. 올린 기록을 돌려준다."""
+    fresh = new_delivery_rows(rows)
+    upload = CustomerShipUpload.objects.create(customer=CUSTOMER, file_name=file_name[:200], uploaded_by=user,
+                                               total_rows=len(rows))
+    CustomerShipRecord.objects.bulk_create(
+        [CustomerShipRecord(upload=upload, customer=CUSTOMER, **row) for row in fresh], batch_size=500)
     dates = [row['invoice_date'] for row in rows]
     upload.new_rows = len(fresh)
     upload.duplicate_rows = len(rows) - len(fresh)
@@ -274,6 +282,93 @@ def add_missing_items(items, user):
         CustomerShipItem.objects.create(customer=CUSTOMER, sort_order=order, updated_by=user, **data)
         made += 1
     return made
+
+
+# ---------------------------------------------------------------------------
+# 넣기 전 대조 (엑셀에서 '검증' 시트로 먼저 확인한 뒤 '출하수량'에 붙이던 순서)
+# ---------------------------------------------------------------------------
+ROW_DATE_FIELDS = ('lot_date', 'arrival_date', 'invoice_date')
+
+
+def upload_gaps(fresh):
+    """새로 들어갈 줄을 넣었을 때 출하리스트와 어긋나는 곳. 출하리스트가 있는 송장일자만 본다.
+
+    그날 이미 들어 있는 납품 내역에 새 줄을 더한 합계를 품번+LOT 묶음으로 리스트와 비교한다 (_invoice_check와 같은 기준).
+    돌려주는 값: [{'ship_date', 'part_no', 'lot_date', 'listed', 'invoiced', 'state'}]
+    state: differ(수량 다름), missing(송장에 없음), extra(출하리스트에 없음)
+    """
+    days = {row['invoice_date'] for row in fresh}
+    if not days:
+        return []
+    listed = defaultdict(lambda: defaultdict(int))
+    planned = CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date__gte=min(days), ship_date__lte=max(days))
+    for ship_date, part_no, lot_date, quantity in planned.values_list('ship_date', 'part_no', 'lot_date', 'quantity'):
+        if ship_date in days:
+            listed[ship_date][(part_no, lot_date)] += quantity
+    gaps = []
+    for day in sorted(listed):
+        invoiced = defaultdict(int)
+        stored = (CustomerShipRecord.objects.filter(customer=CUSTOMER, invoice_date=day)
+                  .values_list('part_no', 'lot_date').annotate(q=Sum('quantity')).order_by())
+        for part_no, lot_date, quantity in stored:
+            invoiced[(part_no, lot_date)] += quantity or 0
+        for row in fresh:
+            if row['invoice_date'] == day:
+                invoiced[(row['part_no'], row['lot_date'])] += row['quantity']
+        for key in sorted(set(listed[day]) | set(invoiced), key=lambda k: (k[0], k[1] or date.min)):
+            want, got = listed[day].get(key), invoiced.get(key)
+            if want == got:
+                continue
+            state = 'missing' if got is None else 'extra' if want is None else 'differ'
+            gaps.append({'ship_date': day, 'part_no': key[0], 'lot_date': key[1], 'listed': want, 'invoiced': got,
+                         'state': state})
+    return gaps
+
+
+def _pending():
+    return CustomerShipPendingUpload.objects.filter(customer=CUSTOMER).select_related('uploaded_by').first()
+
+
+def _pending_rows(pending):
+    """확인 대기 칸(JSON)에 글자로 둔 날짜를 날짜로 되돌린다."""
+    return [{key: date.fromisoformat(value) if key in ROW_DATE_FIELDS and value else value
+             for key, value in row.items()} for row in pending.rows]
+
+
+@transaction.atomic
+def hold_upload(rows, fresh, items, file_name, user):
+    """출하리스트와 달라서 바로 넣지 않는 파일을 확인 대기로 둔다. 새 줄만 보관한다."""
+    dates = [row['invoice_date'] for row in rows]
+    packed = [{key: value.isoformat() if isinstance(value, date) else value for key, value in row.items()}
+              for row in fresh]
+    return CustomerShipPendingUpload.objects.create(
+        customer=CUSTOMER, file_name=file_name[:200], uploaded_by=user, total_rows=len(rows),
+        first_invoice_date=min(dates), last_invoice_date=max(dates), rows=packed, items=items)
+
+
+@transaction.atomic
+def confirm_pending(pending, user):
+    """확인 대기 파일을 납품 내역에 넣는다. 돌려주는 값: (올린 기록, 새로 만든 품목 수)"""
+    upload = save_delivery_rows(_pending_rows(pending), pending.file_name, user)
+    upload.total_rows = pending.total_rows                      # 올린 기록에는 파일 전체 기준으로 남긴다
+    upload.duplicate_rows = pending.total_rows - upload.new_rows
+    upload.first_invoice_date = pending.first_invoice_date
+    upload.last_invoice_date = pending.last_invoice_date
+    upload.save()
+    made_items = add_missing_items(pending.items, user) if pending.items else 0
+    pending.delete()
+    return upload, made_items
+
+
+def pending_state(pending):
+    """확인 대기 카드에 보여 줄 내용. 출하리스트를 고치면 다시 계산되도록 저장하지 않고 볼 때마다 대조한다."""
+    fresh = new_delivery_rows(_pending_rows(pending))
+    gaps = upload_gaps(fresh)
+    return {
+        'upload': pending, 'new_count': len(fresh), 'gaps': gaps[:PENDING_GAP_ROWS],
+        'gap_count': len(gaps), 'hidden_gaps': max(len(gaps) - PENDING_GAP_ROWS, 0),
+        'days': {row['invoice_date'] for row in fresh},
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -509,6 +604,9 @@ def customer_shipping(request):
         'last_invoice': last_invoice, 'record_count': records.count(), 'item_count': len(items),
         'first_article_lots': FIRST_ARTICLE_LOTS, 'destinations': SHIP_DESTINATIONS,
     }
+    pending = _pending()
+    if pending:
+        context['pending'] = pending_state(pending)
     if tab == 'list':
         ship_date = _day(request.GET.get('date')) or today
         recent = (CustomerShipListRow.objects.filter(customer=CUSTOMER).values_list('ship_date', flat=True)
@@ -517,6 +615,7 @@ def customer_shipping(request):
             'ship': shipping_list(ship_date, items), 'ship_date': ship_date, 'today': today,
             'prev_day': ship_date - timedelta(days=1), 'next_day': ship_date + timedelta(days=1),
             'recent_dates': list(recent),
+            'pending_here': bool(pending) and ship_date in context['pending']['days'],
         })
     elif tab == 'info':
         rows, unknown = shipping_summary(items)
@@ -617,6 +716,9 @@ def customer_shipping_upload(request):
     def back():
         return _back(tab, date=back_date.isoformat() if back_date else '')
 
+    if _pending():
+        messages.error(request, '확인 대기 중인 파일이 있습니다. 화면 위의 카드에서 먼저 넣거나 버린 뒤에 올려 주세요.')
+        return back()
     upload_file = request.FILES.get('file')
     if not upload_file:
         messages.error(request, '올릴 파일을 선택해 주세요.')
@@ -645,6 +747,14 @@ def customer_shipping_upload(request):
     if not rows:
         messages.error(request, f"'{sheet_name}' 시트에서 읽을 수 있는 납품 내역이 없습니다.")
         return back()
+    fresh = new_delivery_rows(rows)
+    gaps = upload_gaps(fresh)
+    if gaps:
+        # 출하리스트와 다르면 넣지 않고 먼저 보여 준다. 넣을지 버릴지는 사용자가 카드에서 고른다.
+        hold_upload(rows, fresh, master_items, name, request.user)
+        messages.warning(request, f'올린 파일이 출하리스트와 {len(gaps)}곳 다릅니다. 아직 납품 내역에 넣지 않았습니다. '
+                                  '아래 확인 대기 카드에서 내용을 보고 넣거나 버려 주세요.')
+        return _back('list', date=gaps[0]['ship_date'].isoformat())
     upload = save_delivery_rows(rows, name, request.user)
     made_items = add_missing_items(master_items, request.user) if master_items else 0
     text = (f"'{sheet_name}' 시트 {upload.total_rows:,}줄 중 새로 넣은 줄 {upload.new_rows:,}건, "
@@ -672,6 +782,44 @@ def customer_shipping_upload_cancel(request, upload_id):
     upload.delete()
     messages.success(request, f'마지막 올리기를 취소했습니다. 납품 내역 {count:,}건을 뺐습니다.')
     return _back('uploads')
+
+
+def _back_to_posted_tab(request):
+    """확인 대기 카드는 모든 탭에 나오므로, 단추를 누른 탭(출하리스트면 보던 날짜)으로 돌아간다."""
+    tab = request.POST.get('tab') if request.POST.get('tab') in TABS else 'list'
+    day = _day(request.POST.get('date')) if tab == 'list' else None
+    return _back(tab, date=day.isoformat() if day else '')
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_pending_confirm(request, pending_id):
+    """확인 대기 파일을 납품 내역에 넣는다 (출하리스트와 달라도 전산이 맞다고 본 경우 포함)."""
+    pending = CustomerShipPendingUpload.objects.filter(pk=pending_id, customer=CUSTOMER).first()
+    if not pending:
+        messages.error(request, '확인 대기 중인 파일이 없습니다. 이미 넣었거나 버린 파일입니다.')
+        return _back_to_posted_tab(request)
+    upload, made_items = confirm_pending(pending, request.user)
+    text = (f"'{upload.file_name}' {upload.total_rows:,}줄 중 새로 넣은 줄 {upload.new_rows:,}건, "
+            f"이미 있어서 뺀 줄 {upload.duplicate_rows:,}건")
+    if made_items:
+        text += f", 품목 기준정보 {made_items}개 추가"
+    messages.success(request, text + '.')
+    return _back_to_posted_tab(request)
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_pending_discard(request, pending_id):
+    """확인 대기 파일을 버린다. 납품 내역에는 아무것도 들어가지 않는다."""
+    pending = CustomerShipPendingUpload.objects.filter(pk=pending_id, customer=CUSTOMER).first()
+    if not pending:
+        messages.error(request, '확인 대기 중인 파일이 없습니다. 이미 넣었거나 버린 파일입니다.')
+        return _back_to_posted_tab(request)
+    name = pending.file_name
+    pending.delete()
+    messages.success(request, f"확인 대기 중이던 '{name}'을(를) 버렸습니다. 납품 내역에는 넣지 않았습니다.")
+    return _back_to_posted_tab(request)
 
 
 @require_POST
