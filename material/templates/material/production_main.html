@@ -1,4 +1,5 @@
 {% extends 'material/production_base.html' %}
+{% load auth_extras %}
 
 {% block title %}생산현장관리{% endblock %}
 
@@ -187,6 +188,18 @@
             <div class="shortcut-desc">환율 / 금·은 / 동 시세</div>
         </a>
     </div>
+    {% if user|has_perm:'can_wms_customer_ship_view' or user|has_perm:'can_wms_customer_ship_edit' %}
+    <div class="col-md-4 col-lg-3">
+        <a href="{% url 'material:customer_shipping' %}" class="shortcut-card position-relative">
+            <span class="shortcut-badge" style="background:#f0fff4;color:#38a169;">생산기획팀</span>
+            <div class="shortcut-icon" style="background:#f0fff4;color:#38a169;">
+                <i class="bi bi-truck"></i>
+            </div>
+            <div class="shortcut-title">경신출하관리</div>
+            <div class="shortcut-desc">출하리스트 / 출하 현황 / 해외출하</div>
+        </a>
+    </div>
+    {% endif %}
 </div>
 
 <!-- Q&A -->

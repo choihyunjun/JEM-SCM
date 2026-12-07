@@ -204,6 +204,25 @@ class CalculationTests(TestCase):
         self.assertEqual((month['columns'][0], month['columns'][-1]), (date(2025, 12, 1), date(2026, 11, 1)))
         self.assertEqual(month['rows'][0]['cells'][-2:], [999, 220])
 
+    def test_menu_sits_under_production_planning_as_kyungshin_shipping(self):
+        """메뉴는 생산현장 관리 > 생산기획팀 아래 '경신출하관리'다. WMS 메뉴에는 없고, 출하 권한만 있는 직원에게도 보인다."""
+        self.client.force_login(User.objects.create(username='menu-test', is_superuser=True))
+        link = f'href="{reverse("material:customer_shipping")}"'
+        page = self.client.get(reverse('material:customer_shipping')).content.decode()
+        self.assertIn('생산현장 관리', page)                                      # 생산현장 관리 쪽 메뉴가 그려진다
+        self.assertIn('>경신출하관리</a>', page)
+        self.assertIn('<title>경신출하관리', page.replace('\n', '').replace('<title> ', '<title>'))
+        self.assertNotIn(link, self.client.get(reverse('material:dashboard')).content.decode())      # WMS 메뉴에서는 빠졌다
+        self.assertIn(link, self.client.get(reverse('material:production_main')).content.decode())
+        staff = User.objects.create(username='ship-only')
+        staff.profile.role = 'STAFF'
+        staff.profile.can_wms_customer_ship_view = True
+        staff.profile.save()
+        self.client.force_login(staff)
+        page = self.client.get(reverse('material:customer_shipping')).content.decode()
+        self.assertIn('>경신출하관리</a>', page)
+        self.assertNotIn(reverse('material:market_price'), page)                 # 시세·환율은 그 권한이 있을 때만
+
     def test_matrix_for_a_chosen_date_range(self):
         """출하 현황 '기간 지정': 달을 넘는 기간도 날짜별로 보고, 뒤바뀐 날짜는 바로잡고, 너무 긴 기간은 잘라서 알린다."""
         self.ship('5061-0194', 100, date(2026, 10, 30), date(2026, 10, 30))

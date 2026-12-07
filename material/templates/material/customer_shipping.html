@@ -1,7 +1,7 @@
-{% extends 'base.html' %}
+{% extends 'material/production_base.html' %}
 {% load humanize %}
 
-{% block title %}고객 출하 관리{% endblock %}
+{% block title %}경신출하관리{% endblock %}
 
 {% block content %}
 <style>
@@ -74,7 +74,7 @@
 <div class="container-fluid px-4 py-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-            <span class="dtl-title d-block">고객 출하 관리</span>
+            <span class="dtl-title d-block">경신출하관리</span>
             <span class="text-muted small">{{ customer }} 포털의 납품 내역을 올려 두면 출하리스트의 검증·시리얼과 출하 정보·현황이 자동으로 계산됩니다. 재고는 바꾸지 않습니다.</span>
         </div>
         <div class="d-flex align-items-center gap-3">
