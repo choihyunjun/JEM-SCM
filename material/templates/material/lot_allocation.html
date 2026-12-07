@@ -16,12 +16,6 @@
                         border-radius: 8px 8px 0 0; cursor: pointer; }
     .part-card-header:hover { background: #e9ecef; }
     .part-card-body { padding: 12px 16px; }
-    /* 인라인 자동완성 */
-    #partSearchDropdown { border: 1px solid #dee2e6; border-radius: 0 0 6px 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
-    #partSearchDropdown .list-group-item { border-left: none; border-right: none; border-top: none; padding: 8px 12px; font-size: 0.875rem; }
-    #partSearchDropdown .list-group-item:last-child { border-bottom: none; border-radius: 0 0 6px 6px; }
-    #partSearchDropdown .list-group-item-action:hover { background-color: #f0f7ff; }
-    #partSearchDropdown .list-group-item.selected-item { background-color: #e8f4fd; cursor: default; }
 </style>
 
 <div class="container-fluid" style="max-width: 1200px;">
@@ -166,14 +160,11 @@
                         품번 검색
                         <span class="text-muted fw-normal ms-1">품번 또는 품명 입력 후 선택 → 재고 자동 조회</span>
                     </label>
-                    <div class="position-relative">
+                    <div>
                         <div class="input-group">
                             <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
                             <input type="text" id="partSearchInline" class="form-control dtl-form-control"
                                    placeholder="품번 또는 품명으로 검색 (2자 이상)..." autocomplete="off">
-                        </div>
-                        <div id="partSearchDropdown" class="list-group position-absolute w-100"
-                             style="display:none; z-index:1050; max-height:280px; overflow-y:auto; top:100%;">
                         </div>
                     </div>
                 </div>
@@ -330,6 +321,7 @@
     </div>
 </div>
 
+{% include '_search_pick_script.html' %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
 
@@ -345,60 +337,24 @@ document.addEventListener('DOMContentLoaded', function() {
         {% endfor %}
     };
 
-    // ── 인라인 품번 자동완성 ──
-    let searchTimer = null;
+    // ── 품번 검색 (공용 검색 기능): 고르면 바로 아래에 추가되고, 칸이 비워져 이어서 다음 품번을 찾을 수 있다 ──
     const inlineInput = document.getElementById('partSearchInline');
-    const dropdown = document.getElementById('partSearchDropdown');
-
-    inlineInput.addEventListener('input', function() {
-        clearTimeout(searchTimer);
-        const q = this.value.trim();
-        if (q.length < 2) { dropdown.style.display = 'none'; return; }
-        searchTimer = setTimeout(() => {
-            fetch(`{% url 'material:api_part_search' %}?q=${encodeURIComponent(q)}`)
-                .then(r => r.json())
-                .then(data => {
-                    const results = data.results || [];
-                    dropdown.innerHTML = '';
-                    if (results.length === 0) {
-                        dropdown.innerHTML = '<div class="list-group-item text-muted small py-2">검색 결과가 없습니다.</div>';
-                        dropdown.style.display = 'block';
-                        return;
-                    }
-                    results.forEach(p => {
-                        const already = selectedParts.some(s => s.part_no === p.part_no);
-                        const item = document.createElement('button');
-                        item.type = 'button';
-                        item.className = 'list-group-item list-group-item-action py-2' + (already ? ' selected-item text-muted' : '');
-                        item.innerHTML = `<strong class="${already ? 'text-muted' : 'text-primary'}">${p.part_no}</strong>`
-                            + ` <span class="text-muted small">${p.part_name || ''}</span>`
-                            + (already ? ' <span class="badge bg-success float-end" style="font-size:0.7rem;">선택됨</span>' : '');
-                        if (!already) {
-                            item.addEventListener('click', function() {
-                                selectPart({ part_no: p.part_no, part_name: p.part_name, part_id: p.id });
-                                dropdown.style.display = 'none';
-                                inlineInput.value = '';
-                                inlineInput.focus();
-                            });
-                        }
-                        dropdown.appendChild(item);
-                    });
-                    dropdown.style.display = 'block';
-                })
-                .catch(() => { dropdown.style.display = 'none'; });
-        }, 250);
-    });
-
-    // 드롭다운 외부 클릭 시 닫기
-    document.addEventListener('click', function(e) {
-        if (!e.target.closest('#partSearchInline') && !e.target.closest('#partSearchDropdown')) {
-            dropdown.style.display = 'none';
+    ErpSearchPick.attach(inlineInput, {
+        url: "{% url 'material:api_part_search' %}",
+        stay: true,
+        map: function (row) {       // 이미 고른 품번은 목록에서 알아볼 수 있게 품명 뒤에 적는다
+            const already = selectedParts.some(s => s.part_no === row.part_no);
+            return {code: row.part_no, name: (row.part_name || '') + (already ? ' · 선택됨' : ''), row: row};
+        },
+        onPick: function (item) {
+            selectPart({ part_no: item.row.part_no, part_name: item.row.part_name, part_id: item.row.id });
+            inlineInput.value = '';
         }
     });
 
-    // ESC 키 → 드롭다운 닫기
+    // ESC 키 → 칸 비우기
     inlineInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') { dropdown.style.display = 'none'; inlineInput.value = ''; }
+        if (e.key === 'Escape') { inlineInput.value = ''; }
     });
 
     // ── 품번 선택 ──

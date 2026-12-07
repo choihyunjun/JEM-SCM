@@ -71,7 +71,7 @@
                     <div class="col-12 col-lg-3">
                         <label class="dtl-form-label" style="color:#b91c1c;">출고 품목 검색</label>
                         <div class="input-group">
-                            <input class="form-control dtl-form-control" list="partOptions" id="inputPart" placeholder="품번 또는 품명 검색..." autocomplete="off">
+                            <input class="form-control dtl-form-control" id="inputPart" placeholder="품번 또는 품명 검색..." autocomplete="off">
                             <button class="btn btn-outline-dark" type="button" onclick="openQrScanner()" title="QR 스캔">
                                 <i class="bi bi-qr-code-scan"></i>
                             </button>
@@ -677,8 +677,8 @@
     }
 
     // === 품목 검색 및 매핑 ===
-    document.getElementById('inputPart').addEventListener('input', function() {
-        var val = this.value;
+    function syncPickedPart() {
+        var val = document.getElementById('inputPart').value;
         var options = document.getElementById('partOptions').options;
         var found = false;
         for (var i = 0; i < options.length; i++) {
@@ -704,6 +704,16 @@
             // 유효한 품목 선택 시에만 LOT 로드
             loadAvailableLots();
         }
+    }
+    document.getElementById('inputPart').addEventListener('input', syncPickedPart);
+    // 품목 검색 (공용 검색 기능): 두 글자부터 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 품번이 들어간다
+    document.addEventListener('DOMContentLoaded', function() {
+        var partItems = Array.prototype.map.call(document.getElementById('partOptions').options, function (option) {
+            return {code: option.value, name: option.textContent.replace(/\s+/g, ' ').trim()};
+        });
+        ErpSearchPick.attach(document.getElementById('inputPart'), {
+            items: partItems, minLength: 2, limit: 50, onPick: syncPickedPart
+        });
     });
 
     // === 리스트 추가/삭제 ===

@@ -27,11 +27,9 @@
 
                         <div class="mb-3">
                             <label class="form-label fw-bold">품목 선택 <span class="text-danger">*</span></label>
-                            <div class="position-relative">
+                            <div>
                                 <input type="text" id="partSearchInput" class="form-control"
                                        placeholder="품번 또는 품명 검색..." autocomplete="off">
-                                <div id="partSearchResults" class="list-group position-absolute w-100 shadow"
-                                     style="z-index:1050; max-height:250px; overflow-y:auto; display:none;"></div>
                             </div>
                             <div id="selectedPartDisplay" class="mt-2" style="display:none;">
                                 <span class="dtl-pill blue" style="font-size:0.85rem;" id="selectedPartBadge"></span>
@@ -121,41 +119,15 @@
 </div>
 
 <script>
-let searchTimer = null;
+// 품목 검색 (공용 검색 기능): 두 글자부터 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 품번이 들어간다
 const searchInput = document.getElementById('partSearchInput');
-const searchResults = document.getElementById('partSearchResults');
 
-searchInput.addEventListener('input', function() {
-    clearTimeout(searchTimer);
-    const q = this.value.trim();
-    if (q.length < 2) { searchResults.style.display = 'none'; return; }
-
-    searchTimer = setTimeout(() => {
-        fetch(`{% url "material:api_part_search" %}?q=${encodeURIComponent(q)}`)
-        .then(r => r.json())
-        .then(data => {
-            if (!data.results.length) {
-                searchResults.innerHTML = '<div class="list-group-item text-muted text-center py-2">검색 결과 없음</div>';
-                searchResults.style.display = 'block';
-                return;
-            }
-            let html = '';
-            data.results.forEach(p => {
-                html += `<button type="button" class="list-group-item list-group-item-action py-2"
-                    onclick="selectPart(${p.id}, '${p.part_no}', '${p.part_name.replace(/'/g, "\\'")}')">
-                    <strong>${p.part_no}</strong> <small class="text-muted">${p.part_name}</small>
-                </button>`;
-            });
-            searchResults.innerHTML = html;
-            searchResults.style.display = 'block';
-        });
-    }, 300);
-});
-
-document.addEventListener('click', function(e) {
-    if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
-        searchResults.style.display = 'none';
-    }
+document.addEventListener('DOMContentLoaded', function() {
+    ErpSearchPick.attach(searchInput, {
+        url: '{% url "material:api_part_search" %}',
+        map: function (row) { return {code: row.part_no, name: row.part_name, id: row.id}; },
+        onPick: function (item) { selectPart(item.id, item.code, item.name); }
+    });
 });
 
 function selectPart(id, partNo, partName) {
@@ -163,7 +135,6 @@ function selectPart(id, partNo, partName) {
     document.getElementById('selectedPartBadge').textContent = `${partNo} - ${partName}`;
     document.getElementById('selectedPartDisplay').style.display = 'block';
     document.getElementById('submitBtn').disabled = false;
-    searchResults.style.display = 'none';
     searchInput.value = '';
 }
 
@@ -173,4 +144,5 @@ function clearSelection() {
     document.getElementById('submitBtn').disabled = true;
 }
 </script>
+{% include '_search_pick_script.html' %}
 {% endblock %}

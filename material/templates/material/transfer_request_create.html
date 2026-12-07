@@ -18,12 +18,10 @@
         <div class="dtl-card-header">품목 추가</div>
         <div class="dtl-card-body">
           <div class="row g-2 align-items-end">
-            <div class="col-md-5 position-relative">
+            <div class="col-md-5">
               <label class="dtl-form-label">품번/품명 검색</label>
               <input type="text" id="search-part-no" class="form-control form-control-sm dtl-form-control"
                      placeholder="품번 또는 품명 입력" autocomplete="off">
-              <div id="suggestions" class="position-absolute w-100 bg-white border rounded shadow-sm"
-                   style="display:none;z-index:1050;max-height:280px;overflow-y:auto;top:100%;"></div>
             </div>
             <div class="col-md-3">
               <label class="dtl-form-label">신청수량</label>
@@ -99,6 +97,7 @@
 
 {% block extra_js %}
 {{ block.super }}
+{% include '_search_pick_script.html' %}
 <script>
 (function () {
   const stockApiUrl = "{% url 'material:api_transfer_request_stock' %}";
@@ -113,12 +112,10 @@
   const btnSubmit = document.getElementById('btn-submit');
   const stockPreview = document.getElementById('stock-preview');
   const stockPreviewText = document.getElementById('stock-preview-text');
-  const suggestions = document.getElementById('suggestions');
   const selectedPartNo = document.getElementById('selected-part-no');
   const selectedPartName = document.getElementById('selected-part-name');
 
   let items = [];
-  let searchTimeout = null;
 
   function updateTable() {
     emptyRow.style.display = items.length ? 'none' : '';
@@ -190,7 +187,6 @@
   const partSearchApiUrl = "{% url 'material:api_part_search' %}";
 
   function selectPartByNo(partNo) {
-    suggestions.style.display = 'none';
     fetch(`${stockApiUrl}?part_no=${encodeURIComponent(partNo)}`)
       .then(r => r.json())
       .then(data => {
@@ -205,46 +201,19 @@
       });
   }
 
-  function showSuggestions(results) {
-    if (!results.length) {
-      suggestions.innerHTML = '<div class="px-3 py-2 text-muted small">검색 결과 없음</div>';
-      suggestions.style.display = 'block';
-      return;
-    }
-    suggestions.innerHTML = results.map(r => `
-      <div class="px-3 py-2 border-bottom" style="cursor:pointer;"
-           onmousedown="event.preventDefault();document.getElementById('search-part-no').dataset.selecting='1';selectPartByNoGlobal('${escHtml(r.part_no)}')">
-        <span class="fw-bold text-primary">${escHtml(r.part_no)}</span>
-        <span class="text-muted small ms-2">${escHtml(r.part_name)}</span>
-      </div>
-    `).join('');
-    suggestions.style.display = 'block';
-  }
-
-  searchInput.addEventListener('input', function () {
-    clearTimeout(searchTimeout);
-    const val = this.value.trim();
-    if (val.length < 2) { suggestions.style.display = 'none'; return; }
-    searchTimeout = setTimeout(() => {
-      fetch(`${partSearchApiUrl}?q=${encodeURIComponent(val)}`)
-        .then(r => r.json())
-        .then(data => showSuggestions(data.results || []));
-    }, 300);
-  });
-
-  searchInput.addEventListener('blur', function () {
-    setTimeout(() => { suggestions.style.display = 'none'; }, 200);
+  // 품번 검색 (공용 검색 기능): 두 글자부터 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 품번이 들어간다
+  ErpSearchPick.attach(searchInput, {
+    url: partSearchApiUrl,
+    onPick: function (item) { selectPartByNo(item.code); }
   });
 
   searchInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.defaultPrevented) {     // 목록에서 고른 Enter는 위에서 이미 처리했다. 품번을 다 쳐 둔 경우만 여기로 온다
       e.preventDefault();
       const val = searchInput.value.trim();
       if (val) selectPartByNo(val);
     }
   });
-
-  window.selectPartByNoGlobal = selectPartByNo;
 
   function escHtml(str) {
     return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');

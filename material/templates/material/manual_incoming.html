@@ -98,7 +98,6 @@
                     <div class="col-12 col-lg-3" style="position:relative;">
                         <label class="dtl-form-label" style="color:#4338ca;">입고 품목 검색</label>
                         <input class="form-control dtl-form-control" id="inputPart" placeholder="품번 또는 품명 검색..." autocomplete="off">
-                        <div id="partSearchResults" class="border bg-white shadow-sm" style="display:none; position:absolute; z-index:1050; width:calc(100% - 24px); max-height:300px; overflow-y:auto;"></div>
                         <input type="hidden" id="selectedPartId">
                         <input type="hidden" id="selectedPartName">
                     </div>
@@ -669,59 +668,29 @@
         }
     }
 
-    // --- 품목 AJAX 검색 ---
-    var _partTimer = null;
-    var _partResultsEl = document.getElementById('partSearchResults');
-
+    // --- 품목 검색 (공용 검색 기능): 두 글자부터 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 품번이 들어간다 ---
     document.getElementById('inputPart').addEventListener('input', function() {
-        clearTimeout(_partTimer);
-        var q = this.value.trim();
-
-        // 선택 해제
+        // 글자를 고치면 앞서 고른 품목은 해제한다
         document.getElementById('selectedPartId').value = '';
         document.getElementById('selectedPartName').value = '';
         document.getElementById('partNameDisplay').innerText = '';
         document.getElementById('orderMatchArea').style.display = 'none';
         document.getElementById('orderStatusBadge').style.display = 'none';
-
-        if (q.length < 2) {
-            _partResultsEl.style.display = 'none';
-            return;
-        }
-        _partTimer = setTimeout(function() {
-            fetch('/api/parts/search/?q=' + encodeURIComponent(q))
-                .then(r => r.json())
-                .then(data => {
-                    if (!data.results || data.results.length === 0) {
-                        _partResultsEl.innerHTML = '<div class="p-3 text-muted text-center">검색 결과 없음</div>';
-                        _partResultsEl.style.display = 'block';
-                        return;
-                    }
-                    _partResultsEl.innerHTML = data.results.map(p =>
-                        `<div class="px-3 py-2 border-bottom" style="cursor:pointer;"
-                              onmouseover="this.style.background='#e9ecef'" onmouseout="this.style.background=''"
-                              onclick="pickPart('${p.id}', '${p.part_no}', '${p.part_name.replace(/'/g, "\\'")}')">
-                            <strong>${p.part_no}</strong> <small class="text-muted ms-2">${p.part_name}</small>
-                        </div>`
-                    ).join('');
-                    _partResultsEl.style.display = 'block';
-                });
-        }, 300);
     });
-
-    // 품목 드롭다운 외부 클릭 시 닫기
-    document.addEventListener('click', function(e) {
-        if (!e.target.closest('#inputPart') && !e.target.closest('#partSearchResults')) {
-            _partResultsEl.style.display = 'none';
-        }
+    document.addEventListener('DOMContentLoaded', function() {
+        ErpSearchPick.attach(document.getElementById('inputPart'), {
+            url: '/api/parts/search/',
+            map: function (row) { return {code: row.part_no, name: row.part_name, id: row.id}; },
+            onPick: function (item) { pickPart(item.id, item.code, item.name); }
+        });
     });
 
     function pickPart(id, partNo, partName) {
         document.getElementById('inputPart').value = partNo;
         document.getElementById('selectedPartId').value = id;
         document.getElementById('selectedPartName').value = partName;
-        document.getElementById('partNameDisplay').innerHTML = `<i class="bi bi-check-circle-fill me-1"></i> ${partName}`;
-        _partResultsEl.style.display = 'none';
+        document.getElementById('partNameDisplay').innerHTML = '<i class="bi bi-check-circle-fill me-1"></i> ';
+        document.getElementById('partNameDisplay').appendChild(document.createTextNode(partName));
         checkOpenOrders(partNo);
     }
 

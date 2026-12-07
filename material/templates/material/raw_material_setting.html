@@ -34,11 +34,9 @@
                             </select>
                             {% endif %}
                             <!-- 검색으로 품목 추가 -->
-                            <div class="position-relative">
+                            <div>
                                 <input type="text" id="partSearchInput" class="form-control"
                                        placeholder="품번 또는 품명 검색..." autocomplete="off">
-                                <div id="partSearchResults" class="list-group position-absolute w-100 shadow"
-                                     style="z-index:1050; max-height:250px; overflow-y:auto; display:none;"></div>
                             </div>
                             <div id="selectedPartDisplay" class="mt-2" style="display:none;">
                                 <span class="dtl-pill blue" style="font-size:0.85rem;" id="selectedPartBadge"></span>
@@ -144,56 +142,28 @@
 
 <script>
 // 품목 검색
-let searchTimer = null;
+// (공용 검색 기능): 두 글자부터 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 품번이 들어간다
 let searchResultsData = {};  // part_id → setting 데이터 캐시
 const searchInput = document.getElementById('partSearchInput');
-const searchResults = document.getElementById('partSearchResults');
 
-searchInput.addEventListener('input', function() {
-    clearTimeout(searchTimer);
-    const q = this.value.trim();
-    if (q.length < 2) { searchResults.style.display = 'none'; return; }
-
-    searchTimer = setTimeout(() => {
-        fetch(`{% url "material:api_part_search" %}?q=${encodeURIComponent(q)}`)
-        .then(r => r.json())
-        .then(data => {
-            if (!data.results.length) {
-                searchResults.innerHTML = '<div class="list-group-item text-muted text-center py-2">검색 결과 없음</div>';
-                searchResults.style.display = 'block';
-                return;
-            }
-            // 설정값을 JS 변수에 저장 (onclick에 JSON 직접 삽입 시 따옴표 충돌 방지)
-            searchResultsData = {};
-            data.results.forEach(p => {
-                searchResultsData[p.id] = {
-                    safety_stock: p.safety_stock,
-                    warning_stock: p.warning_stock,
-                    shelf_life_days: p.shelf_life_days,
-                    unit_weight: p.unit_weight,
-                    label_unit: p.label_unit,
-                };
-            });
-
-            let html = '';
-            data.results.forEach(p => {
-                const badge = p.safety_stock !== null ? ' <span style="font-size:8pt;color:#27ae60;">●설정됨</span>' : '';
-                html += `<button type="button" class="list-group-item list-group-item-action py-2"
-                    onclick="selectPartWithSetting(${p.id}, '${p.part_no}', '${p.part_name.replace(/'/g, "\\'")}')">
-                    <strong>${p.part_no}</strong> <small class="text-muted">${p.part_name}</small>${badge}
-                </button>`;
-            });
-            searchResults.innerHTML = html;
-            searchResults.style.display = 'block';
-        });
-    }, 300);
-});
-
-// 검색 외부 클릭 시 닫기
-document.addEventListener('click', function(e) {
-    if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
-        searchResults.style.display = 'none';
-    }
+document.addEventListener('DOMContentLoaded', function() {
+    ErpSearchPick.attach(searchInput, {
+        url: '{% url "material:api_part_search" %}',
+        map: function (row) {       // 이미 설정된 품목은 목록에서 알아볼 수 있게 품명 뒤에 적는다
+            return {code: row.part_no, name: row.part_name + (row.safety_stock !== null ? ' · 설정됨' : ''), row: row};
+        },
+        onPick: function (item) {
+            const p = item.row;
+            searchResultsData[p.id] = {
+                safety_stock: p.safety_stock,
+                warning_stock: p.warning_stock,
+                shelf_life_days: p.shelf_life_days,
+                unit_weight: p.unit_weight,
+                label_unit: p.label_unit,
+            };
+            selectPartWithSetting(p.id, p.part_no, p.part_name);
+        }
+    });
 });
 
 // 품목 선택 (검색) - 기존 설정값 폼에 로드
@@ -215,7 +185,6 @@ function selectPart(id, partNo, partName) {
     document.getElementById('selectedPartBadge').textContent = `${partNo} - ${partName}`;
     document.getElementById('selectedPartDisplay').style.display = 'block';
     document.getElementById('submitBtn').disabled = false;
-    searchResults.style.display = 'none';
     searchInput.value = '';
     const rackSelect = document.getElementById('rackPartSelect');
     if (rackSelect) rackSelect.value = '';
@@ -357,4 +326,5 @@ function applyAutoStock() {
         </div>
     </div>
 </div>
+{% include '_search_pick_script.html' %}
 {% endblock %}

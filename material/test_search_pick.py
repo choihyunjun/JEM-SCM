@@ -84,6 +84,31 @@ class SearchPickTests(TestCase):
         found = json.loads(self.client.get(reverse('api_part_search'), {'q': 'pk-3'}).content)
         self.assertEqual([(row['part_no'], row['vendor_name']) for row in found['results']], [('PK-300', 'Pick Vendor')])
 
+    def test_registration_screens_pick_parts_with_the_shared_search(self):
+        """품번을 치면 화면마다 따로 만든 목록이 뜨던 등록 화면 6곳: 공용 검색 기능을 쓰고, 옛 목록 코드는 남지 않는다."""
+        screens = [                                     # (화면, 붙인 입력 칸, 없어져야 할 옛 코드)
+            ('material:manual_incoming', "getElementById('inputPart'), {", ('partSearchResults', '_partResultsEl')),
+            ('material:manual_outgoing', "getElementById('inputPart'), {", ('list="partOptions"',)),
+            ('material:transfer_request_create', 'ErpSearchPick.attach(searchInput', ('id="suggestions"', 'showSuggestions')),
+            ('material:raw_material_setting', 'ErpSearchPick.attach(searchInput', ('partSearchResults', 'searchResults.')),
+            ('material:production_lot_item_list', 'ErpSearchPick.attach(searchInput', ('partSearchResults', 'searchResults.')),
+            ('material:lot_allocation', 'ErpSearchPick.attach(inlineInput', ('partSearchDropdown', 'dropdown.')),
+        ]
+        for name, attached, gone in screens:
+            with self.subTest(screen=name):
+                page = self.client.get(reverse(name)).content.decode()
+                self.assertIn('window.ErpSearchPick = ', page)
+                self.assertIn('ErpSearchPick.attach(', page)
+                self.assertIn(attached, page)
+                for old in gone:
+                    self.assertNotIn(old, page)
+                self.assertNotIn('{#', page)
+        # 여러 품번을 이어서 고르는 칸(LOT 별도 적용)은 고른 뒤에도 커서가 그 칸에 남는다
+        self.assertIn('stay: true', self.client.get(reverse('material:lot_allocation')).content.decode())
+        script = render_to_string('_search_pick_script.html')
+        self.assertIn('!options.stay', script)
+        self.assertIn('options.limit', script)
+
     def test_filter_box_search_works_for_staff_who_only_have_that_screen(self):
         # 조회 칸의 목록은 화면 권한과 상관없이 로그인한 직원이면 뜬다 (재고 조회 권한이 없어도)
         Part.objects.create(part_no='PK-100', part_name='Pick Case')
