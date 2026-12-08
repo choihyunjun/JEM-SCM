@@ -643,10 +643,17 @@
     {# ============================== 해외출하 현황 ============================== #}
     <div class="dtl-toolbar">
         <div class="cs-bar">
-            <a class="btn btn-sm {% if not overseas_state %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=overseas">전체 {{ overseas.total|intcomma }}</a>
+            <a class="btn btn-sm {% if not overseas_state %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=overseas{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">전체 {{ overseas.total|intcomma }}</a>
             {% for key, name in overseas_states %}
-            <a class="btn btn-sm {% if overseas_state == key %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=overseas&state={{ key }}">{{ name }} {% if key == 'open' %}{{ overseas.counts.open|intcomma }}{% elif key == 'partial' %}{{ overseas.counts.partial|intcomma }}{% else %}{{ overseas.counts.done|intcomma }}{% endif %}</a>
+            <a class="btn btn-sm {% if overseas_state == key %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=overseas&state={{ key }}{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">{{ name }} {% if key == 'open' %}{{ overseas.counts.open|intcomma }}{% elif key == 'partial' %}{{ overseas.counts.partial|intcomma }}{% else %}{{ overseas.counts.done|intcomma }}{% endif %}</a>
             {% endfor %}
+            <form method="get" class="cs-bar ms-2" id="csOverseasSearchForm">
+                <input type="hidden" name="tab" value="overseas">
+                {% if overseas_state %}<input type="hidden" name="state" value="{{ overseas_state }}">{% endif %}
+                <input type="text" name="q" id="csTabSearch" class="form-control dtl-form-control" value="{{ search_word }}" placeholder="품번·수주번호" maxlength="50" autocomplete="off" style="width: 13rem;" aria-label="품번·수주번호">
+                <button type="submit" class="dtl-btn-outline"><i class="bi bi-search me-1"></i>조회</button>
+                {% if search_word %}<a class="dtl-btn-outline" href="?tab=overseas{% if overseas_state %}&state={{ overseas_state }}{% endif %}">지우기</a>{% endif %}
+            </form>
             <span class="cs-head-meta cs-spacer">수주량 <strong>{{ overseas.order_qty|intcomma }}</strong> · 출하 <strong>{{ overseas.shipped|intcomma }}</strong> · 잔량 <strong>{{ overseas.remaining|intcomma }}</strong></span>
             {% if can_edit %}
             <button type="button" class="dtl-btn-dark" data-bs-toggle="modal" data-bs-target="#csOverseasModal">
@@ -711,7 +718,7 @@
                         {% endif %}
                     </tr>
                 {% empty %}
-                    <tr><td colspan="13" class="text-center text-muted py-4">{% if overseas.total %}이 상태의 수주가 없습니다.{% else %}아직 등록한 해외 수주가 없습니다. [해외출하 등록]으로 {{ customer }} 포털의 해외 수주 내역을 올려 주세요.{% endif %}</td></tr>
+                    <tr><td colspan="13" class="text-center text-muted py-4">{% if search_word %}'{{ search_word }}'(으)로 찾은 수주가 없습니다.{% elif overseas.registered %}이 상태의 수주가 없습니다.{% else %}아직 등록한 해외 수주가 없습니다. [해외출하 등록]으로 {{ customer }} 포털의 해외 수주 내역을 올려 주세요.{% endif %}</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
@@ -726,13 +733,20 @@
     {# ============================== 기준정보 ============================== #}
     <div class="dtl-card">
         <div class="dtl-card-header">
-            <i class="bi bi-card-list"></i> 출하 품목 기준정보 <span class="dtl-pill slate ms-1">{{ item_count }}</span>
-            {% if can_edit %}
-            <button type="button" class="dtl-btn-outline ms-auto cs-item-open" style="padding: 0.3rem 0.9rem;"
-                    data-bs-toggle="modal" data-bs-target="#csItemModal">
-                <i class="bi bi-plus-lg me-1"></i>품목 추가
-            </button>
-            {% endif %}
+            <i class="bi bi-card-list"></i> 출하 품목 기준정보 <span class="dtl-pill slate ms-1">{% if search_word %}{{ items|length }} / {% endif %}{{ item_count }}</span>
+            <div class="cs-bar ms-auto">
+                <form method="get" class="cs-bar" id="csItemSearchForm">
+                    <input type="hidden" name="tab" value="items">
+                    <input type="text" name="q" id="csTabSearch" class="form-control dtl-form-control" value="{{ search_word }}" placeholder="품번·품명" maxlength="50" autocomplete="off" style="width: 13rem;" aria-label="품번·품명">
+                    <button type="submit" class="dtl-btn-outline"><i class="bi bi-search me-1"></i>조회</button>
+                    {% if search_word %}<a class="dtl-btn-outline" href="?tab=items">지우기</a>{% endif %}
+                </form>
+                {% if can_edit %}
+                <button type="button" class="dtl-btn-outline cs-item-open" data-bs-toggle="modal" data-bs-target="#csItemModal">
+                    <i class="bi bi-plus-lg me-1"></i>품목 추가
+                </button>
+                {% endif %}
+            </div>
         </div>
         <div class="table-responsive">
             <table class="table table-hover mb-0 cs-table">
@@ -781,7 +795,7 @@
                         {% endif %}
                     </tr>
                 {% empty %}
-                    <tr><td colspan="12" class="text-center text-muted py-4">등록된 품목이 없습니다. MASTER 엑셀 파일을 올리면 '출하정보' 시트의 품목이 함께 들어옵니다.</td></tr>
+                    <tr><td colspan="12" class="text-center text-muted py-4">{% if search_word %}'{{ search_word }}'(으)로 찾은 품목이 없습니다.{% else %}등록된 품목이 없습니다. MASTER 엑셀 파일을 올리면 '출하정보' 시트의 품목이 함께 들어옵니다.{% endif %}</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
@@ -1063,6 +1077,11 @@
 
 {% block extra_js %}
 {% include '_search_pick_script.html' %}
+{% if search_parts %}
+<datalist id="csTabSearchParts" hidden>
+    {% for part in search_parts %}<option value="{{ part.code }}" data-also="{{ part.also }}" data-name="{{ part.name }}"></option>{% endfor %}
+</datalist>
+{% endif %}
 <script>
 (function () {
     // 출하 정보: 품번·품명 찾기 (화면에 이미 있는 줄을 가리기만 한다)
@@ -1073,6 +1092,21 @@
             document.querySelectorAll('#csInfoTable tbody tr').forEach(function (row) {
                 row.hidden = word !== '' && row.textContent.toLowerCase().indexOf(word) === -1;
             });
+        });
+    }
+
+    // 기준정보·해외출하 현황의 조회 칸: 공용 검색 기능의 조회 칸 방식 (목록은 참고용, Enter는 친 글자 그대로 조회, 고르면 그 품번으로 조회)
+    var tabSearch = document.getElementById('csTabSearch');
+    if (tabSearch) {
+        ErpSearchPick.attach(tabSearch, {
+            items: Array.prototype.slice.call(document.querySelectorAll('#csTabSearchParts option')).map(function (option) {
+                return {code: option.value, also: option.dataset.also || '', name: option.dataset.name || ''};
+            }),
+            suggest: true,
+            onPick: function (item, how) {
+                if (how === 'tab' || !tabSearch.form) { return; }
+                if (tabSearch.form.requestSubmit) { tabSearch.form.requestSubmit(); } else { tabSearch.form.submit(); }
+            }
         });
     }
 

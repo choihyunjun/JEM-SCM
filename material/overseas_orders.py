@@ -124,11 +124,19 @@ def save_order_rows(rows, user):
 # ---------------------------------------------------------------------------
 # 계산
 # ---------------------------------------------------------------------------
-def overseas_status(state=''):
-    """수주마다 출하수량·잔량·진행률·출하상태·송장번호·입하일자를 붙인 표. state를 주면 그 상태만 남긴다.
+def _has_word(order, word):
+    """찾는 글자가 수주번호·진영 품번·고객 품번·품명 어디에든 들어 있는지 (대소문자 구분 없음)."""
+    return any(word in (value or '').upper()
+               for value in (order.order_no, order.part_no, order.customer_part_no, order.part_name))
 
-    돌려주는 값: {'lines': [...], 'counts': {상태: 건수}, 'total': 전체 건수, 'order_qty'·'shipped'·'remaining': 합계,
-                 'latest': 마지막으로 등록(수정)한 수주}
+
+def overseas_status(state='', word=''):
+    """수주마다 출하수량·잔량·진행률·출하상태·송장번호·입하일자를 붙인 표.
+
+    word를 주면 수주번호·품번·품명에 그 글자가 든 수주만 세고, state를 주면 그중 그 상태만 남긴다.
+    돌려주는 값: {'lines': [...], 'counts': {상태: 건수}, 'total': (찾은) 전체 건수, 'registered': 등록된 전체 건수,
+                 'order_qty'·'shipped'·'remaining': 합계, 'latest': 마지막으로 등록(수정)한 수주,
+                 'parts': 검색 칸 목록에 쓸 품번들 [{'code', 'also', 'name'}]}
     """
     orders = list(CustomerOverseasOrder.objects.filter(customer=CUSTOMER).select_related('updated_by'))
     shipped = defaultdict(lambda: {'quantity': 0, 'invoices': {}, 'arrivals': set()})
@@ -144,6 +152,16 @@ def overseas_status(state=''):
             if arrival_date:
                 entry['arrivals'].add(arrival_date)
     lines, counts = [], {key: 0 for key, _ in STATES}
+    parts = {}
+    for order in orders:
+        code = order.part_no or order.customer_part_no
+        parts.setdefault(code, {'code': code, 'also': order.customer_part_no if order.customer_part_no != code else '',
+                                'name': order.part_name})
+    word = (word or '').strip().upper()
+    registered = len(orders)
+    latest = max(orders, key=lambda order: order.updated_at, default=None)
+    if word:
+        orders = [order for order in orders if _has_word(order, word)]
     for order in orders:
         entry = shipped.get((order.order_no, order.order_line, order.customer_part_no))
         done = entry['quantity'] if entry else 0
@@ -156,10 +174,10 @@ def overseas_status(state=''):
             'invoices': sorted(entry['invoices'].items(), key=lambda pair: (pair[1], pair[0])) if entry else [],
             'arrivals': sorted(entry['arrivals']) if entry else [],
         })
-    latest = max(orders, key=lambda order: order.updated_at, default=None)
     shown = [line for line in lines if not state or line['state'] == state]
     return {
-        'lines': shown, 'counts': counts, 'total': len(lines), 'latest': latest,
+        'lines': shown, 'counts': counts, 'total': len(lines), 'latest': latest, 'registered': registered,
+        'parts': sorted(parts.values(), key=lambda part: part['code']),
         'order_qty': sum(line['order'].order_qty for line in shown),
         'shipped': sum(line['shipped'] for line in shown),
         'remaining': sum(line['remaining'] for line in shown),

@@ -782,6 +782,11 @@ def _parse_month(text, fallback):
         return _month_start(fallback)
 
 
+def _search_word(request):
+    """기준정보·해외출하 현황의 검색 칸에 친 글자 (주소의 q)."""
+    return (request.GET.get('q') or '').strip()[:50]
+
+
 def _items():
     return list(CustomerShipItem.objects.filter(customer=CUSTOMER))
 
@@ -869,9 +874,22 @@ def customer_shipping(request):
     elif tab == 'overseas':
         from .overseas_orders import STATES, overseas_status      # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
         state = request.GET.get('state') if request.GET.get('state') in dict(STATES) else ''
-        context.update({'overseas': overseas_status(state), 'overseas_state': state, 'overseas_states': STATES})
+        word = _search_word(request)
+        overseas = overseas_status(state, word)
+        context.update({'overseas': overseas, 'overseas_state': state, 'overseas_states': STATES,
+                        'search_word': word, 'search_parts': overseas['parts']})
     elif tab == 'items':
-        context['items'] = items
+        word = _search_word(request)
+        upper = word.upper()
+        context.update({
+            'items': [item for item in items
+                      if upper in item.part_no.upper() or upper in item.customer_part_no.upper()
+                      or upper in (item.part_name or '').upper()] if word else items,
+            'search_word': word,
+            'search_parts': [{'code': item.part_no, 'name': item.part_name,
+                              'also': item.customer_part_no if item.customer_part_no != item.part_no else ''}
+                             for item in items],
+        })
     else:
         from .shipping_close import recent_events
         uploads = list(CustomerShipUpload.objects.filter(customer=CUSTOMER).select_related('uploaded_by')[:50])
