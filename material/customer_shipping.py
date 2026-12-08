@@ -608,7 +608,8 @@ def place_list_row(row, after_id=None):
     """새로 넣은 줄 row를 그날 리스트의 제자리에 놓고, 그날 줄들의 자리 번호를 1부터 다시 매긴다.
 
     - 같은 품번이 이미 있으면 그 줄들 옆에 LOT 순으로 끼운다 (같은 LOT이면 먼저 넣은 줄 아래: 시리얼이 이어진다).
-    - 같은 품번이 없으면 맨 아래. 다만 after_id가 있으면(그 품번의 줄을 방금 뺐던 자리) 그 줄 바로 아래, 0이면 맨 위.
+    - 같은 품번이 없고 after_id가 있으면(그 품번의 줄을 방금 뺐던 자리) 그 줄 바로 아래, 0이면 맨 위.
+    - 그 밖에는 같은 도착처 줄들의 맨 아래. 그 도착처 줄이 아직 없으면 사외창고 → 송도공장 → 베트남 순서에 맞는 자리.
     """
     others = [other for other in _day_rows(row.ship_date) if other.pk != row.pk]
     same = [index for index, other in enumerate(others) if other.part_no == row.part_no]
@@ -622,6 +623,16 @@ def place_list_row(row, after_id=None):
         at = 0
     elif after_id:
         at = next((index + 1 for index, other in enumerate(others) if other.pk == after_id), len(others))
+    else:
+        order = list(DESTINATIONS)
+        rank = {code: number for number, code in enumerate(order)}
+        mine = rank.get(row.destination, len(order))
+        together = [index for index, other in enumerate(others) if other.destination == row.destination]
+        if together:
+            at = together[-1] + 1
+        else:
+            at = next((index for index, other in enumerate(others)
+                       if rank.get(other.destination, len(order)) > mine), len(others))
     others.insert(at, row)
     moved = []
     for number, entry in enumerate(others, start=1):
