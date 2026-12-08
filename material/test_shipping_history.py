@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import CustomerShipItem, CustomerShipRecord, CustomerShipUpload
+from .models import CustomerShipItem, CustomerShipListRow, CustomerShipRecord, CustomerShipUpload
 from .shipping_history import shipping_history
 
 PART, OTHER = '5161-0439', 'RKC08-12202'
@@ -72,6 +72,23 @@ class ShippingHistoryTests(TestCase):
         page = self.client.get(self.page_url, {'tab': 'info', 'hpart': 'NOPE'})
         self.assertContains(page, '조건에 맞는 출하 이력이 없습니다')
 
+    def test_destination_comes_from_that_days_shipping_list(self):
+        day, lot = date(2026, 12, 2), date(2026, 11, 20)
+        CustomerShipListRow.objects.create(ship_date=day, part_no=PART, lot_date=lot, quantity=4000, destination='songdo')
+        CustomerShipListRow.objects.create(ship_date=date(2026, 12, 3), part_no=OTHER, lot_date=date(2026, 11, 28),
+                                           quantity=5000, destination='vietnam')
+        places = lambda: {(line['invoice_date'], line['part_no'], line['lot_date']): line['ship_to']
+                          for line in self.find()['lines']}
+        found = places()
+        self.assertEqual(found[(day, PART, lot)], '송도공장')
+        self.assertEqual(found[(date(2026, 12, 3), OTHER, date(2026, 11, 28))], '베트남')
+        self.assertEqual(found[(date(2026, 12, 1), PART, lot)], '')            # 그날 출하리스트가 없으면 비어 있다
+        # 같은 품번·LOT이 그날 두 곳으로 나갔으면 곳마다 수량을 적는다
+        CustomerShipListRow.objects.create(ship_date=day, part_no=PART, lot_date=lot, quantity=2000, destination='out')
+        self.assertEqual(places()[(day, PART, lot)], '사외창고 2,000 · 송도공장 4,000')
+        page = self.client.get(self.page_url, {'tab': 'info', 'hpart': PART})
+        self.assertContains(page, '사외창고 2,000 · 송도공장 4,000')
+
     def test_excel_download_holds_every_matching_shipment(self):
         response = self.client.get(reverse('material:customer_shipping_excel'), {'tab': 'history', 'hpart': PART})
         sheet = openpyxl.load_workbook(BytesIO(response.content)).active
@@ -79,5 +96,6 @@ class ShippingHistoryTests(TestCase):
         self.assertEqual(rows[0][:2], ('송장일자', '진영 품번'))
         self.assertEqual(len(rows), 4)
         self.assertEqual(rows[2][1:3] + rows[2][5:10], (PART, 'RKC74-K0028', 6000, 3, 4, 6, 'AG2'))
+        self.assertEqual(rows[0][10:12], ('도착처', '납품처'))
         # 조건 없이 부르면 내려받지 않고 화면으로 돌아간다
         self.assertEqual(self.client.get(reverse('material:customer_shipping_excel'), {'tab': 'history'}).status_code, 302)

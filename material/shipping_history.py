@@ -10,13 +10,13 @@ from collections import defaultdict
 
 from django.db.models import Min, Q, Sum
 
-from .customer_shipping import CUSTOMER, _day
-from .models import CustomerShipRecord
+from .customer_shipping import CUSTOMER, DESTINATIONS, _day
+from .models import CustomerShipListRow, CustomerShipRecord
 
 MAX_SHOWN = 500                 # 화면에 보여 줄 건수 (넘으면 최근 것부터 이만큼, 전부는 엑셀로)
 HEADERS = ['송장일자', '진영 품번', '고객 품번', '품명', 'LOT', '수량', '박스 수', '시리얼(시작)', '시리얼(종료)',
-           '송장번호', '납품처']
-WIDTHS = [12, 16, 16, 38, 12, 12, 9, 12, 12, 15, 26]
+           '송장번호', '도착처', '납품처']
+WIDTHS = [12, 16, 16, 38, 12, 12, 9, 12, 12, 15, 18, 26]
 
 
 def history_query(request):
@@ -47,7 +47,7 @@ def shipping_history(items, query):
 
     돌려주는 값: {'lines': [...], 'count', 'total_quantity', 'lot_count', 'part_count'}
     한 건 = {'invoice_date', 'invoice_no', 'part_no', 'item', 'part_name', 'customer_part_no', 'lot_date',
-             'quantity', 'boxes', 'serial_start', 'serial_end', 'destination'}
+             'quantity', 'boxes', 'serial_start', 'serial_end', 'ship_to'(도착처), 'destination'(송장의 납품처)}
     """
     by_part = {item.part_no: item for item in items}
     scope = _scope(items, query['part'])
@@ -83,12 +83,38 @@ def shipping_history(items, query):
             line['serial_end'] = line['serial_start'] + line['boxes'] - 1
             shipped[key] += line['quantity']
         lines.append(line)
+    _add_ship_to(lines)
     lines.reverse()
     return {
         'lines': lines, 'count': len(lines), 'total_quantity': sum(line['quantity'] for line in lines),
         'lot_count': len({(line['part_no'], line['lot_date']) for line in lines if line['lot_date']}),
         'part_count': len({line['part_no'] for line in lines}),
     }
+
+
+def _add_ship_to(lines):
+    """줄마다 'ship_to'(도착처: 사외창고·송도공장·베트남)를 붙인다. 그날 출하리스트의 같은 품번·LOT 줄에서 가져온다.
+
+    출하리스트를 쓰기 전의 출하나 리스트에 없는 송장 줄은 빈 글자다. 한 품번·LOT이 그날 두 곳으로 나갔으면
+    곳마다 수량을 같이 적는다.
+    """
+    if not lines:
+        return
+    days = {line['invoice_date'] for line in lines}
+    rows = (CustomerShipListRow.objects
+            .filter(customer=CUSTOMER, ship_date__gte=min(days), ship_date__lte=max(days),
+                    part_no__in={line['part_no'] for line in lines})
+            .values_list('ship_date', 'part_no', 'lot_date', 'destination').annotate(q=Sum('quantity')).order_by())
+    found = defaultdict(dict)
+    for ship_date, part_no, lot_date, destination, quantity in rows:
+        found[(ship_date, part_no, lot_date)][destination] = quantity or 0
+    for line in lines:
+        places = found.get((line['invoice_date'], line['part_no'], line['lot_date']), {})
+        names = [code for code in DESTINATIONS if code in places]            # 늘 같은 순서로
+        if len(names) == 1:
+            line['ship_to'] = DESTINATIONS[names[0]]
+        else:
+            line['ship_to'] = ' · '.join(f'{DESTINATIONS[code]} {places[code]:,}' for code in names)
 
 
 def history_context(request, items):
@@ -106,4 +132,4 @@ def history_context(request, items):
 def history_sheet_rows(items, query):
     return [[line['invoice_date'], line['part_no'], line['customer_part_no'], line['part_name'], line['lot_date'],
              line['quantity'], line['boxes'], line['serial_start'], line['serial_end'], line['invoice_no'],
-             line['destination']] for line in shipping_history(items, query)['lines']]
+             line['ship_to'], line['destination']] for line in shipping_history(items, query)['lines']]

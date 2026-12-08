@@ -470,6 +470,7 @@
                         <th class="cs-num">박스 수</th>
                         <th class="cs-num">시리얼</th>
                         <th>송장번호</th>
+                        <th>도착처</th>
                         <th class="pe-3">납품처</th>
                     </tr>
                 </thead>
@@ -486,13 +487,14 @@
                         <td class="cs-num">{% if line.boxes %}{{ line.boxes|intcomma }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
                         <td class="cs-num">{% if line.serial_start %}<span class="fw-bold">{{ line.serial_start }}{% if line.serial_end != line.serial_start %} ~ {{ line.serial_end }}{% endif %}</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
                         <td>{{ line.invoice_no }}</td>
+                        <td>{% if line.ship_to %}{{ line.ship_to }}{% else %}<span class="text-muted" title="이 날 출하리스트에 이 품번·LOT 줄이 없습니다">-</span>{% endif %}</td>
                         <td class="pe-3">{{ line.destination|default:"-" }}</td>
                     </tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
-        <div class="px-3 py-2 text-muted small border-top">시리얼은 같은 품번·LOT으로 먼저 나간 수량을 지금 기준정보의 박스 포장수량으로 나눠 매긴 번호입니다 (출하리스트와 같은 계산). 박스 포장수량이 도중에 바뀐 품목은 예전 라벨의 번호와 다를 수 있습니다.</div>
+        <div class="px-3 py-2 text-muted small border-top">시리얼은 같은 품번·LOT으로 먼저 나간 수량을 지금 기준정보의 박스 포장수량으로 나눠 매긴 번호입니다 (출하리스트와 같은 계산). 박스 포장수량이 도중에 바뀐 품목은 예전 라벨의 번호와 다를 수 있습니다. 도착처는 그날 출하리스트에 넣은 값이며, 출하리스트를 쓰기 전의 출하는 비어 있습니다.</div>
         {% endif %}
         {% else %}
         <div class="px-3 py-2 cs-head-meta">품번이나 날짜를 넣고 [조회]를 누르면, 그 품번이 어떤 LOT·몇 번 시리얼로 언제 나갔는지 나옵니다. 아래 표의 품번을 눌러도 됩니다.</div>

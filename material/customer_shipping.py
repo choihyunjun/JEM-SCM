@@ -1414,7 +1414,7 @@ def customer_shipping_excel(request):
         if query is None:
             return _back('info')
         sheet.title = '출하이력'
-        _write_table(sheet, HEADERS, history_sheet_rows(items, query), {2, 3, 4, 10, 11}, WIDTHS)
+        _write_table(sheet, HEADERS, history_sheet_rows(items, query), {2, 3, 4, 10, 11, 12}, WIDTHS)
         label = '_'.join(str(part) for part in (query['part'], f"{query['first']:%Y%m%d}" if query['first'] else '',
                                                 f"{query['last']:%Y%m%d}" if query['last'] else '') if part)
         return _sheet_response(workbook, f'{CUSTOMER}_출하이력_{label}.xlsx')
