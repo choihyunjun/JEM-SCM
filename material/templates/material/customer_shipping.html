@@ -92,8 +92,8 @@
         <li class="nav-item"><a class="nav-link {% if tab == 'info' %}active{% endif %}" href="?tab=info">출하 정보</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'status' %}active{% endif %}" href="?tab=status">출하 현황</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'overseas' %}active{% endif %}" href="?tab=overseas">해외출하 현황</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'items' %}active{% endif %}" href="?tab=items">기준정보 <span class="dtl-pill slate ms-1">{{ item_count }}</span></a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'uploads' %}active{% endif %}" href="?tab=uploads">올린 기록</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'items' %}active{% endif %}" href="?tab=items">기준정보</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'uploads' %}active{% endif %}" href="?tab=uploads">업로드 내역</a></li>
     </ul>
 
     {% if pending %}
@@ -724,7 +724,7 @@
     {# ============================== 기준정보 ============================== #}
     <div class="dtl-card">
         <div class="dtl-card-header">
-            <i class="bi bi-card-list"></i> 출하 품목 기준정보
+            <i class="bi bi-card-list"></i> 출하 품목 기준정보 <span class="dtl-pill slate ms-1">{{ item_count }}</span>
             {% if can_edit %}
             <button type="button" class="dtl-btn-outline ms-auto cs-item-open" style="padding: 0.3rem 0.9rem;"
                     data-bs-toggle="modal" data-bs-target="#csItemModal">
@@ -790,7 +790,7 @@
     {% else %}
     {# ============================== 올린 기록 ============================== #}
     <div class="dtl-card">
-        <div class="dtl-card-header"><i class="bi bi-clock-history"></i> 납품 내역 올린 기록</div>
+        <div class="dtl-card-header"><i class="bi bi-clock-history"></i> 납품 내역 업로드 내역</div>
         <div class="table-responsive">
             <table class="table table-hover mb-0 cs-table">
                 <thead class="table-light">
@@ -893,7 +893,7 @@
                 <input type="password" class="form-control dtl-form-control" id="csReopenPassword" name="password" required autocomplete="current-password">
                 <ul class="text-muted small mt-3 mb-0 ps-3">
                     <li>해제하면 이 날 출하리스트에 줄을 넣고 뺄 수 있게 됩니다.</li>
-                    <li>누가 언제 왜 해제했는지 [올린 기록] 탭에 남습니다.</li>
+                    <li>누가 언제 왜 해제했는지 [업로드 내역] 탭에 남습니다.</li>
                     <li>고친 뒤에는 다시 [출하 마감]을 눌러 주세요.</li>
                 </ul>
             </div>
