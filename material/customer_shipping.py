@@ -421,8 +421,25 @@ def pending_state(pending):
 # ---------------------------------------------------------------------------
 # 계산
 # ---------------------------------------------------------------------------
+def boxes_used(records, by_part):
+    """납품 내역에서 품번별 {LOT: 이미 쓴 박스 수(= 마지막 시리얼)}.
+
+    같은 날·같은 송장·같은 품번·같은 LOT의 줄은 한 번의 출하로 묶고, 출하마다 박스 수를 올림해서 더한다.
+    누적 수량을 한꺼번에 나누면 덜 찬 박스가 두 번 나간 LOT에서 번호가 겹친다 (900 + 900 → 1박스로 잘못 센다).
+    """
+    used = defaultdict(lambda: defaultdict(int))
+    grouped = (records.exclude(lot_date=None).values_list('part_no', 'lot_date', 'invoice_date', 'invoice_no')
+               .annotate(q=Sum('quantity')).order_by())
+    for part_no, lot_date, _invoice_date, _invoice_no, quantity in grouped:
+        item = by_part.get(part_no)
+        if item and item.box_qty and (quantity or 0) > 0:
+            used[part_no][lot_date] += math.ceil(quantity / item.box_qty)
+    return used
+
+
 def shipping_summary(items):
     """품목별 누적 출하·최종 LOT·최종 시리얼·초물 표식 남은 횟수. 엑셀 '출하정보' 시트와 같은 규칙."""
+    used = boxes_used(CustomerShipRecord.objects.filter(customer=CUSTOMER), {item.part_no: item for item in items})
     by_part = defaultdict(lambda: {'total': 0, 'lots': defaultdict(int), 'last_invoice': None})
     grouped = (CustomerShipRecord.objects.filter(customer=CUSTOMER)
                .values_list('part_no', 'lot_date').annotate(q=Sum('quantity'), d=Max('invoice_date')).order_by())
@@ -445,7 +462,7 @@ def shipping_summary(items):
             row['last_lot'] = max(lots)
             row['last_lot_qty'] = lots[row['last_lot']]
             if item.box_qty:
-                row['last_serial'] = math.ceil(row['last_lot_qty'] / item.box_qty)
+                row['last_serial'] = used[item.part_no][row['last_lot']]
             since = sorted(lot for lot in lots if not item.design_change_date or lot >= item.design_change_date)
             if since:
                 row['first_lot'], row['lots_since'] = since[0], len(since)
@@ -461,12 +478,13 @@ def shipping_summary(items):
     return rows, unknown
 
 
-def _lots_before(ship_date):
-    """그날 출하리스트 계산의 출발점: 품번별 {LOT: 이미 나간 수량}.
+def _lots_before(ship_date, by_part):
+    """그날 출하리스트 계산의 출발점: 품번별 {LOT: 이미 나간 수량}과 {LOT: 이미 쓴 박스 수}.
 
     그날보다 앞선 송장일자의 납품 내역에, 납품 내역이 아직 올라오지 않은 앞 날짜의 출하리스트를 더한다
     (어제 출하분을 아직 안 올렸어도 어제 출하리스트가 있으면 시리얼이 이어진다).
-    돌려주는 값: (품번별 LOT 수량, 납품 내역이 올라와 있는 마지막 송장일, 대신 더한 출하리스트 날짜들)
+    박스 수는 출하(송장 묶음·리스트 줄)마다 올림해서 더한다.
+    돌려주는 값: (품번별 LOT 수량, 품번별 LOT 박스 수, 납품 내역이 올라와 있는 마지막 송장일, 대신 더한 출하리스트 날짜들)
     """
     records = CustomerShipRecord.objects.filter(customer=CUSTOMER, invoice_date__lt=ship_date)
     covered = records.aggregate(d=Max('invoice_date'))['d']
@@ -475,20 +493,23 @@ def _lots_before(ship_date):
                .annotate(q=Sum('quantity')).order_by())
     for part_no, lot_date, quantity in grouped:
         lots[part_no][lot_date] += quantity or 0
+    used = boxes_used(records, by_part)
     earlier = CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date__lt=ship_date)
     if covered:
         earlier = earlier.filter(ship_date__gt=covered)
     carried = set()
     for row in earlier:
         lots[row.part_no][row.lot_date] += row.quantity
+        item = by_part.get(row.part_no)
+        if item and item.box_qty:
+            used[row.part_no][row.lot_date] += math.ceil(row.quantity / item.box_qty)
         carried.add(row.ship_date)
-    return lots, covered, sorted(carried)
+    return lots, used, covered, sorted(carried)
 
 
-def _list_line(row, item, lots):
-    """출하리스트 한 줄 계산. lots = 이 품번으로 이 줄보다 먼저 나간 {LOT: 수량}."""
+def _list_line(row, item, lots, used=0):
+    """출하리스트 한 줄 계산. lots = 이 품번으로 이 줄보다 먼저 나간 {LOT: 수량}, used = 이 LOT으로 이미 쓴 박스 수."""
     box_qty = item.box_qty if item else 0
-    shipped = max(lots.get(row.lot_date, 0), 0)                     # 이 LOT으로 이미 나간 수량
     later = [lot for lot in lots if lot > row.lot_date]
     line = {
         'row': row, 'item': item,
@@ -500,7 +521,7 @@ def _list_line(row, item, lots):
     if box_qty:
         line['boxes'] = math.ceil(row.quantity / box_qty)
         line['loose'] = row.quantity % box_qty                      # 0이 아니면 마지막 박스가 덜 찬다
-        line['serial_start'] = math.ceil(shipped / box_qty) + 1
+        line['serial_start'] = used + 1
         line['serial_end'] = line['serial_start'] + line['boxes'] - 1
     basis = item.design_change_date if item else None
     if not basis or row.lot_date >= basis:
@@ -547,19 +568,21 @@ def shipping_list(ship_date, items):
     계산값은 저장하지 않으므로, 납품 내역을 뒤늦게 올리면 그 뒤 날짜의 리스트가 알아서 다시 맞춰진다.
     """
     by_part = {item.part_no: item for item in items}
-    lots, covered, carried = _lots_before(ship_date)
+    lots, used, covered, carried = _lots_before(ship_date, by_part)
     shipped = {part_no: max(part_lots) for part_no, part_lots in lots.items() if part_lots}    # 이 날보다 앞서 나간 가장 늦은 LOT
     lines = []
     for row in CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('position', 'id'):
         part_lots = lots[row.part_no]
-        lines.append(_list_line(row, by_part.get(row.part_no), part_lots))
+        line = _list_line(row, by_part.get(row.part_no), part_lots, used[row.part_no][row.lot_date])
+        lines.append(line)
         part_lots[row.lot_date] += row.quantity
+        used[row.part_no][row.lot_date] += line['boxes'] or 0
     has_invoice, extra = _invoice_check(ship_date, lines)
     hints = []                                                      # 입력 칸 아래에 보여 줄 품번별 현재 기준값
     for item in items:
         part_lots = lots.get(item.part_no) or {}
         last_lot = max(part_lots) if part_lots else None
-        serial = (math.ceil(max(part_lots[last_lot], 0) / item.box_qty) if last_lot and item.box_qty else None)
+        serial = (used[item.part_no][last_lot] or None) if last_lot and item.box_qty else None
         hints.append({'item': item, 'last_lot': last_lot, 'last_serial': serial,
                       'shipped_lot': shipped.get(item.part_no)})
     return {
@@ -884,7 +907,7 @@ def customer_shipping_list_add(request):
     if lot_date > ship_date:
         return back(f'LOT(제조일) {lot_date:%Y-%m-%d}이 출하일 {ship_date:%Y-%m-%d}보다 늦습니다. 날짜를 확인해 주세요.')
     # 선입선출: 더 늦은 LOT이 앞선 날짜에 이미 나갔으면 넣지 않는다. 같은 날 리스트 안에서는 LOT 순으로 놓이므로 걸리지 않는다.
-    shipped_lots = _lots_before(ship_date)[0].get(item.part_no) or {}
+    shipped_lots = _lots_before(ship_date, {item.part_no: item})[0].get(item.part_no) or {}
     later = max((lot for lot in shipped_lots if lot > lot_date), default=None)
     if later:
         return back(f'선입선출: {item.part_no}은(는) 더 늦은 LOT {later:%Y-%m-%d}이 이미 출하되어 '

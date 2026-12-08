@@ -2,15 +2,15 @@
 
 출하 정보 탭은 품목별 '최종' 값만 보여 주므로, 지난 출하는 품번이나 날짜(기간)로 찾을 때만 여기서 펼친다.
 근거는 올려 둔 납품 내역(송장)이다. 같은 날·같은 송장·같은 품번·같은 LOT의 줄은 한 건으로 묶는다.
-시리얼은 저장된 값이 아니라 출하리스트와 같은 규칙으로 계산한다: 같은 품번·LOT으로 먼저 나간 수량을
-지금 기준정보의 박스 포장수량으로 나눈 다음 번호부터 매긴다.
+시리얼은 저장된 값이 아니라 출하리스트와 같은 규칙으로 계산한다: 같은 품번·LOT으로 먼저 나간 출하들의
+박스 수(출하마다 지금 기준정보의 박스 포장수량으로 나눠 올림)를 더한 다음 번호부터 매긴다.
 """
 import math
 from collections import defaultdict
 
 from django.db.models import Min, Q, Sum
 
-from .customer_shipping import CUSTOMER, DESTINATIONS, _day
+from .customer_shipping import CUSTOMER, DESTINATIONS, _day, boxes_used
 from .models import CustomerShipListRow, CustomerShipRecord
 
 MAX_SHOWN = 500                 # 화면에 보여 줄 건수 (넘으면 최근 것부터 이만큼, 전부는 엑셀로)
@@ -51,14 +51,13 @@ def shipping_history(items, query):
     """
     by_part = {item.part_no: item for item in items}
     scope = _scope(items, query['part'])
-    shipped = defaultdict(int)                          # (품번, LOT) → 조회 기간보다 먼저 나간 수량
+    used = defaultdict(int)                             # (품번, LOT) → 조회 기간보다 먼저 쓴 박스 수
     wanted = scope
     if query['first']:
         wanted = wanted.filter(invoice_date__gte=query['first'])
-        earlier = (scope.filter(invoice_date__lt=query['first']).exclude(lot_date=None)
-                   .values_list('part_no', 'lot_date').annotate(q=Sum('quantity')).order_by())
-        for part_no, lot_date, quantity in earlier:
-            shipped[(part_no, lot_date)] = quantity or 0
+        for part_no, part_lots in boxes_used(scope.filter(invoice_date__lt=query['first']), by_part).items():
+            for lot_date, boxes in part_lots.items():
+                used[(part_no, lot_date)] = boxes
     if query['last']:
         wanted = wanted.filter(invoice_date__lte=query['last'])
     grouped = (wanted.values('invoice_date', 'invoice_no', 'part_no', 'lot_date')
@@ -77,11 +76,10 @@ def shipping_history(items, query):
         }
         if row['lot_date'] and item and item.box_qty:
             key = (row['part_no'], row['lot_date'])
-            before = max(shipped[key], 0)
-            line['boxes'] = math.ceil(line['quantity'] / item.box_qty)
-            line['serial_start'] = math.ceil(before / item.box_qty) + 1
+            line['boxes'] = max(math.ceil(line['quantity'] / item.box_qty), 0)
+            line['serial_start'] = used[key] + 1
             line['serial_end'] = line['serial_start'] + line['boxes'] - 1
-            shipped[key] += line['quantity']
+            used[key] += line['boxes']
         lines.append(line)
     _add_ship_to(lines)
     lines.reverse()

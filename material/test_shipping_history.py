@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from .customer_shipping import shipping_list, shipping_summary
 from .models import CustomerShipItem, CustomerShipListRow, CustomerShipRecord, CustomerShipUpload
 from .shipping_history import shipping_history
 
@@ -57,6 +58,33 @@ class ShippingHistoryTests(TestCase):
         history = self.find(first=date(2026, 12, 2), last=date(2026, 12, 3))
         self.assertEqual([(line['part_no'], line['serial_start'], line['serial_end']) for line in history['lines']],
                          [(OTHER, 1, 2), (PART, 1, 1), (PART, 4, 6)])        # 기간 앞에 나간 3박스를 이어서 센다
+
+    def test_two_part_filled_boxes_of_one_lot_do_not_share_a_serial(self):
+        # 샘플처럼 덜 찬 박스(900개)가 같은 LOT에서 두 번 나가면 박스는 2개다. 누적 수량(1,800)으로 세면 1개로 잘못 센다.
+        lot = date(2026, 12, 1)
+        self.record(PART, 900, lot, 'AG4', date(2026, 12, 4))
+        self.record(PART, 900, lot, 'AG5', date(2026, 12, 5))
+        found = [(line['invoice_date'].day, line['serial_start'], line['serial_end'])
+                 for line in self.find(part=PART)['lines'] if line['lot_date'] == lot]
+        self.assertEqual(found, [(5, 2, 2), (4, 1, 1)])
+        self.assertEqual(self.find(first=date(2026, 12, 5))['lines'][0]['serial_start'], 2)     # 기간 앞의 박스도 같게 센다
+        summary = {row['item'].part_no: row for row in shipping_summary(self.items)[0]}
+        self.assertEqual((summary[PART]['last_lot'], summary[PART]['last_serial']), (lot, 2))
+        # 다음 출하리스트: 같은 LOT을 두 줄(도착처가 다름)로 넣으면 줄마다 박스를 센다 → 3번, 4번, 그다음은 5번부터
+        day = date(2026, 12, 8)
+        for quantity, place in ((1000, 'out'), (1000, 'songdo'), (4000, 'out')):
+            CustomerShipListRow.objects.create(ship_date=day, part_no=PART, lot_date=lot, quantity=quantity,
+                                               destination=place)
+        listed = shipping_list(day, self.items)
+        self.assertEqual([(line['serial_start'], line['serial_end']) for line in listed['lines']],
+                         [(3, 3), (4, 4), (5, 6)])
+        hint = next(hint for hint in listed['hints'] if hint['item'].part_no == PART)
+        self.assertEqual(hint['last_serial'], 6)
+        # 그 리스트의 송장이 아직 안 올라온 다음 날에도 번호가 이어진다
+        CustomerShipListRow.objects.create(ship_date=date(2026, 12, 9), part_no=PART, lot_date=lot, quantity=2000,
+                                           destination='out')
+        self.assertEqual(shipping_list(date(2026, 12, 9), self.items)['lines'][0]['serial_start'], 7)
+
     def test_screen_shows_history_only_when_asked(self):
         page = self.client.get(self.page_url, {'tab': 'info'})
         self.assertContains(page, '출하 이력 조회')
