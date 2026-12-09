@@ -263,8 +263,9 @@ class LabelTestPageTests(TestCase):
         body = response.content.decode('utf-8')
         self.assertTrue(body.startswith('@echo off\r\n'))
         self.assertNotIn('\n', body.replace('\r\n', ''))        # 줄 끝은 모두 CRLF
-        self.assertIn('ns0000:Tray3', body)
-        self.assertIn('ns0000:Label', body)
+        self.assertIn('JobInputBin', body)         # 급지함(트레이 3)과
+        self.assertIn('PageMediaType', body)       # 용지 종류(라벨용지)를 맞춘다
+        self.assertIn('Read-Host', body)           # 어느 프린터로 할지는 실행한 사람이 고른다
 
     def test_label_page_stays_in_the_production_menu(self):
         self.client.force_login(User.objects.create_superuser('labelmenu', password='x'))
