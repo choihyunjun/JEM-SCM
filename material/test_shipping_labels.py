@@ -243,6 +243,24 @@ class LabelHistoryTests(TestCase):
         self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk], 'reissue': '1'})
         self.assertEqual(set(CustomerShipLabel.objects.values_list('reprint_count', flat=True)), {1})
 
+    def test_a_label_can_be_reissued_again_and_again_and_the_print_window_has_its_own_button(self):
+        # 재발행 화면에서 인쇄 창이 자동으로 안 열린 적이 있다: 직접 여는 단추를 항상 같이 둔다
+        from .models import CustomerShipLabel
+        row = self.add(4000)
+        self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk]})
+        for count in (1, 2, 3):
+            sent = self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk], 'reissue': '1'})
+            self.assertIn('print=1', sent['Location'])
+            self.assertEqual(set(CustomerShipLabel.objects.values_list('reprint_count', flat=True)), {count})
+            page = self.client.get(sent['Location'])
+            self.assertTrue(page.context['print_now'])
+            self.assertContains(page, 'id="labelPrintNow"')
+            self.assertNotContains(page, 'draft"')
+        self.assertEqual(self.stored(), [1, 2])                                  # 번호는 그대로, 새로 생기지 않는다
+        plain = self.client.get(reverse('material:customer_shipping_labels'), {'date': DAY.isoformat()})
+        self.assertNotContains(plain, 'id="labelPrintNow"')
+        self.assertContains(plain, 'id="labelPickAll"')
+
 
 class LabelTestPageTests(TestCase):
     def test_test_page_uses_sample_values_and_records_nothing(self):

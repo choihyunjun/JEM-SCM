@@ -118,6 +118,17 @@
     </form>
     {% endif %}
 
+    {% if print_now %}
+    {# 방금 발행(재발행)한 화면. 인쇄 창은 자동으로 열어 보지만 브라우저가 막는 때가 있어, 직접 여는 단추를 항상 같이 둔다. #}
+    <div class="dtl-card mb-3" id="labelPrintCard">
+        <div class="dtl-card-body lp-bar">
+            <span class="dtl-pill green">발행내역에 기록됨</span>
+            <span class="lp-meta">고른 라벨 <strong>{{ labels.label_count|intcomma }}</strong>장을 찍을 차례입니다. 인쇄 창이 열리지 않았거나 닫았다면 오른쪽 단추를 누르세요. 이 단추는 발행내역을 다시 건드리지 않고 인쇄 창만 엽니다.</span>
+            <button type="button" class="dtl-btn-dark lp-spacer" id="labelPrintNow"><i class="bi bi-printer me-1"></i>인쇄 창 열기</button>
+        </div>
+    </div>
+    {% endif %}
+
     <div class="dtl-toolbar">
         <form method="get" class="lp-bar">
             <span class="lp-meta">출하일</span>
@@ -150,7 +161,7 @@
             <div class="table-responsive lp-rows">
                 <table class="table table-hover mb-0 lp-table">
                     <thead class="table-light">
-                        <tr><th class="ps-3"></th><th>부품품번</th><th>품명</th><th>LOT</th><th class="lp-num">수량</th><th class="lp-num">라벨 수</th><th class="lp-num">시리얼</th><th>발행</th><th class="pe-3"></th></tr>
+                        <tr><th class="ps-3"><input type="checkbox" class="form-check-input" id="labelPickAll" title="전체 선택 / 해제" aria-label="전체 선택"></th><th>부품품번</th><th>품명</th><th>LOT</th><th class="lp-num">수량</th><th class="lp-num">라벨 수</th><th class="lp-num">시리얼</th><th>발행</th><th class="pe-3"></th></tr>
                     </thead>
                     <tbody>
                     {% for entry in labels.rows %}
@@ -300,7 +311,28 @@
     document.querySelectorAll('.sheet:not(.test)').forEach(function (sheet) {
         if (!sheet.querySelector('.label:not(.draft)')) { sheet.classList.add('all-draft'); }
     });
-    {% if print_now %}window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 300); });{% endif %}
+    {% if print_now %}
+    window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 300); });
+    document.getElementById('labelPrintNow').addEventListener('click', function () { window.print(); });
+    {% endif %}
+
+    // 전체 선택: 표 머리의 칸을 누르면 고를 수 있는 줄을 모두 고르거나 푼다. 줄을 하나씩 바꾸면 머리 칸도 따라간다.
+    var all = document.getElementById('labelPickAll');
+    if (all) {
+        var boxes = Array.prototype.slice.call(form.querySelectorAll('input[name=row]:not(:disabled)'));
+        var sync = function () {
+            var on = boxes.filter(function (box) { return box.checked; }).length;
+            all.checked = boxes.length > 0 && on === boxes.length;
+            all.indeterminate = on > 0 && on < boxes.length;
+        };
+        all.disabled = !boxes.length;
+        all.addEventListener('change', function () {
+            boxes.forEach(function (box) { box.checked = all.checked; });
+            sync();
+        });
+        boxes.forEach(function (box) { box.addEventListener('change', sync); });
+        sync();
+    }
 
     // 미리 보기: 종이 한 장(297mm)이 칸 너비에 들어오게 화면에서만 줄인다.
     var stage = document.getElementById('labelStage');
