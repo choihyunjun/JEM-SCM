@@ -152,7 +152,7 @@
         <div class="dtl-card mb-3">
             <div class="dtl-card-header">
                 <div class="lp-bar w-100">
-                    <span><i class="bi bi-list-check"></i> 찍을 줄</span>
+                    <span><i class="bi bi-list-check"></i> 발행할 라벨</span>
                     {% if labels.new_count %}<span class="dtl-pill slate">새로 발행 {{ labels.new_count|intcomma }}</span>{% endif %}
                     {% if labels.reissue_count %}<span class="dtl-pill amber">재발행 {{ labels.reissue_count|intcomma }}</span>{% endif %}
                     {% if labels.part_filled_count %}<span class="dtl-pill slate" title="기준 포장수량이 아니라 출하리스트에 등록한 실제 수량으로 찍힙니다">덜 찬 박스 {{ labels.part_filled_count }}</span>{% endif %}
@@ -278,7 +278,7 @@
                     {% endfor %}
                 </div></div>
                 {% empty %}
-                <div class="lp-empty text-center text-muted py-5">{% if labels.rows %}찍을 줄을 골라 주세요.{% else %}{{ ship_date|date:"Y-m-d" }} 출하리스트에 줄이 없습니다.{% endif %}</div>
+                <div class="lp-empty text-center text-muted py-5">{% if labels.rows %}발행할 라벨을 선택해 주세요.{% else %}{{ ship_date|date:"Y-m-d" }} 출하리스트에 줄이 없습니다.{% endif %}</div>
                 {% endfor %}
             </div>
         </div>
@@ -306,7 +306,7 @@
                 copy.value = box.value;
                 send.appendChild(copy);
             });
-            if (!any) { alert('찍을 줄을 골라 주세요.'); return; }
+            if (!any) { alert('발행할 라벨을 선택해 주세요.'); return; }
             if (again && !confirm('이미 발행한 라벨 ' + again + '장이 들어 있습니다.\n같은 라벨을 다시 찍습니다(재발행). 계속할까요?')) { return; }
             document.getElementById('labelReissue').value = again ? '1' : '';
             send.submit();

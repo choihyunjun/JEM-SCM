@@ -224,7 +224,7 @@ def customer_shipping_labels_issue(request):
     picked = _picked(request.POST.getlist('row'))
     pack = request.POST.get('pack') == '1'
     if not picked:
-        messages.error(request, '찍을 줄을 골라 주세요.')
+        messages.error(request, '발행할 라벨을 선택해 주세요.')
         return _label_page(ship_date, pack=pack)
     try:
         fresh, again = issue_labels(ship_date, _items(), picked, request.user, request.POST.get('reissue') == '1')
