@@ -259,6 +259,9 @@ class LabelHistoryTests(TestCase):
         self.assertEqual(self.stored(), [1, 2])                                  # 번호는 그대로, 새로 생기지 않는다
         plain = self.client.get(reverse('material:customer_shipping_labels'), {'date': DAY.isoformat()})
         self.assertNotContains(plain, 'id="labelPrintNow"')
+        # 전부 발행된 날은 미리 고른 줄이 없어 찍을 장이 0이지만, 줄을 골라 재발행할 수 있게 단추는 잠그지 않는다
+        self.assertEqual(plain.context['labels']['sheets'], [])
+        self.assertContains(plain, 'id="labelIssue">')
         self.assertContains(plain, 'id="labelPickAll"')
 
 

@@ -105,7 +105,7 @@
         <div class="d-flex align-items-center gap-2">
             <a class="dtl-btn-outline" href="{% url 'material:customer_shipping' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}"><i class="bi bi-arrow-left me-1"></i>출하리스트</a>
             <a class="dtl-btn-outline" href="{% url 'material:customer_shipping_labels_printer_setup' %}" title="실행하면 이 PC의 프린터 목록이 나오고, 고른 프린터를 '경신 라벨(트레이3)'로 하나 더 등록해 트레이 3 · 라벨용지를 기본값으로 넣습니다. PC마다 한 번만 실행합니다."><i class="bi bi-download me-1"></i>라벨 프린터 설치</a>
-            {% if can_edit %}<button type="button" class="dtl-btn-dark" id="labelIssue" {% if not labels.sheets %}disabled{% endif %}><i class="bi bi-printer me-1"></i>발행하고 인쇄</button>{% endif %}
+            {% if can_edit %}<button type="button" class="dtl-btn-dark" id="labelIssue"><i class="bi bi-printer me-1"></i>발행하고 인쇄</button>{% endif %}
         </div>
     </div>
 
@@ -324,6 +324,8 @@
             var on = boxes.filter(function (box) { return box.checked; }).length;
             all.checked = boxes.length > 0 && on === boxes.length;
             all.indeterminate = on > 0 && on < boxes.length;
+            // [발행하고 인쇄]는 고른 줄이 있으면 언제나 누를 수 있다. 전부 발행된 날에도 줄을 골라 재발행할 수 있어야 한다.
+            if (issue) { issue.disabled = on === 0; }
         };
         all.disabled = !boxes.length;
         all.addEventListener('change', function () {
