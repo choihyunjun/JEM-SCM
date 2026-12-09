@@ -1912,6 +1912,38 @@ class CustomerShipListRow(models.Model):
         return f"{self.ship_date} {self.part_no} {self.lot_date:%Y%m%d} {self.quantity}"
 
 
+class CustomerShipLabel(models.Model):
+    """발행한 박스 라벨 한 장 (엑셀 라벨 프로그램의 '발행내역'). 같은 품번·LOT·시리얼은 한 번만 발행된다.
+
+    웹에서 인쇄하면 자동으로 쌓이고, 엑셀로 찍던 때의 내역은 파일을 올려 넣는다. 한 번 쓴 번호는 줄을 빼도 남는다.
+    """
+    SOURCES = [('excel', '엑셀'), ('web', '웹')]
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    part_no = models.CharField("진영 품번", max_length=50)
+    lot_date = models.DateField("제조 LOT")
+    serial = models.PositiveIntegerField("시리얼")
+    quantity = models.BigIntegerField("라벨 수량", default=0)
+    ship_date = models.DateField("출하일")                           # 엑셀 내역은 발행일 (거의 모두 출하 당일에 찍었다)
+    source = models.CharField("발행한 곳", max_length=10, choices=SOURCES, default='web')
+    list_row = models.ForeignKey(CustomerShipListRow, on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name='labels', verbose_name="출하리스트 줄")
+    issued_at = models.DateTimeField("발행 일시", default=timezone.now)
+    issued_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="발행한 사람")
+    reprint_count = models.PositiveIntegerField("재발행 횟수", default=0)
+    last_printed_at = models.DateTimeField("마지막 인쇄 일시", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "고객 출하 라벨 발행내역"
+        verbose_name_plural = "고객 출하 라벨 발행내역"
+        ordering = ['part_no', 'lot_date', 'serial']
+        constraints = [models.UniqueConstraint(fields=['customer', 'part_no', 'lot_date', 'serial'],
+                                               name='uniq_customer_ship_label')]
+        indexes = [models.Index(fields=['customer', 'ship_date'], name='cship_label_date_idx')]
+
+    def __str__(self):
+        return f"{self.part_no} {self.lot_date:%Y%m%d} {self.serial:04d}"
+
+
 class CustomerShipPendingUpload(models.Model):
     """올렸지만 출하리스트와 달라서 아직 납품 내역에 넣지 않은 파일. 사용자가 넣거나 버리면 지운다."""
     customer = models.CharField("고객사", max_length=30, default='경신')

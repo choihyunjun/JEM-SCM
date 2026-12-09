@@ -38,6 +38,7 @@ from orders.decorators import wms_permission_required
 from .models import (SHIP_DESTINATIONS, CustomerShipItem, CustomerShipListRow, CustomerShipPendingUpload,
                      CustomerShipRecord, CustomerShipUpload, MaterialTransaction)
 from .quantities import human_quantity, input_quantity
+from .shipping_label_log import label_state, last_issued
 
 VIEW = 'can_wms_customer_ship_view'
 EDIT = 'can_wms_customer_ship_edit'
@@ -516,6 +517,7 @@ def _list_line(row, item, lots, used=0):
         'new_lot': row.lot_date not in lots,                        # 처음 나가는 LOT → 샘플제출 필요
         'fifo_lot': max(later) if later else None,                  # 더 늦은 LOT이 이미 나갔다 → 선입선출 경고
         'boxes': None, 'loose': 0, 'serial_start': None, 'serial_end': None,
+        'serials': [], 'issued': set(),                             # 박스별 시리얼과 그중 라벨을 이미 발행한 번호
         'lot_text': row.lot_date.strftime('%Y%m%d'), 'tag_order': 0, 'first_article': False, 'invoice': None,
     }
     if box_qty:
@@ -565,24 +567,34 @@ def shipping_list(ship_date, items):
     """그날 출하리스트. 줄마다 검증(샘플제출)·박스 수·시리얼·초물 여부를 계산한다 (엑셀 '경신 출하리스트').
 
     위쪽 줄이 아래쪽 줄의 출발점이 된다: 같은 품번·같은 LOT을 두 줄로 넣으면 시리얼이 이어진다.
+    시리얼은 라벨 발행내역과 겹치지 않게 매긴다 (shipping_label_log): 이미 발행한 번호 다음부터, 발행한 줄은 찍힌 번호 그대로.
     계산값은 저장하지 않으므로, 납품 내역을 뒤늦게 올리면 그 뒤 날짜의 리스트가 알아서 다시 맞춰진다.
     """
     by_part = {item.part_no: item for item in items}
     lots, used, covered, carried = _lots_before(ship_date, by_part)
     shipped = {part_no: max(part_lots) for part_no, part_lots in lots.items() if part_lots}    # 이 날보다 앞서 나간 가장 늦은 LOT
     lines = []
-    for row in CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('position', 'id'):
+    rows = list(CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('position', 'id'))
+    issued = label_state(ship_date, rows)
+    for row in rows:
         part_lots = lots[row.part_no]
-        line = _list_line(row, by_part.get(row.part_no), part_lots, used[row.part_no][row.lot_date])
+        before = used[row.part_no][row.lot_date]
+        line = _list_line(row, by_part.get(row.part_no), part_lots, before)
+        if line['boxes']:
+            line['serials'], line['issued'] = issued.serials(row, line['boxes'], before)
+            line['serial_start'], line['serial_end'] = line['serials'][0], line['serials'][-1]
+            used[row.part_no][row.lot_date] = max(before, line['serial_end'])
         lines.append(line)
         part_lots[row.lot_date] += row.quantity
-        used[row.part_no][row.lot_date] += line['boxes'] or 0
     has_invoice, extra = _invoice_check(ship_date, lines)
     hints = []                                                      # 입력 칸 아래에 보여 줄 품번별 현재 기준값
+    last_lots = {item.part_no: max(lots[item.part_no]) for item in items if lots.get(item.part_no)}
+    printed = last_issued(set(last_lots.items()))                   # 발행내역의 마지막 번호가 더 크면 그 값
     for item in items:
-        part_lots = lots.get(item.part_no) or {}
-        last_lot = max(part_lots) if part_lots else None
-        serial = (used[item.part_no][last_lot] or None) if last_lot and item.box_qty else None
+        last_lot = last_lots.get(item.part_no)
+        serial = None
+        if last_lot and item.box_qty:
+            serial = max(used[item.part_no][last_lot], printed.get((item.part_no, last_lot), 0)) or None
         hints.append({'item': item, 'last_lot': last_lot, 'last_serial': serial,
                       'shipped_lot': shipped.get(item.part_no)})
     return {
