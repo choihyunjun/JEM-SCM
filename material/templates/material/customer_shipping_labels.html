@@ -1,96 +1,113 @@
-{% load humanize %}<!DOCTYPE html>
-<html lang="ko">
-<head>
-    <meta charset="UTF-8">
-    <title>경신 라벨 인쇄 {{ ship_date|date:"Y-m-d" }}</title>
-    <style>
-        /* 인쇄 위치(mm). 엑셀 「라벨출력」 양식을 A4 가로에 찍었을 때의 자리와 크기에 맞췄다. */
-        :root {
-            --left-1: 21.5mm; --left-2: 148.8mm;        /* 왼쪽·오른쪽 라벨의 왼쪽 끝 */
-            --top-1: 22.2mm; --top-2: 116.9mm;          /* 위·아래 라벨의 위쪽 끝 */
-            --label-width: 113.8mm;
-            --row: 12.7mm; --code-row: 14mm; --text-row: 9.3mm;
-            --head: 17.4mm; --serial: 36mm;
-            --module: 0.254mm;                          /* 바코드의 가장 가는 막대 (600dpi에서 6점) */
-        }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: "Malgun Gothic", "맑은 고딕", sans-serif; background: #e9ecef; color: #000; }
+{% extends 'material/production_base.html' %}
+{% load humanize %}
 
-        .screen-bar { background: #fff; border-bottom: 1px solid #ced4da; padding: 14px 20px; position: sticky; top: 0; z-index: 10; }
-        .screen-bar h1 { font-size: 17px; display: inline-block; margin-right: 12px; }
-        .screen-bar .meta { font-size: 13px; color: #495057; }
-        .screen-bar .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
-        .screen-bar button, .screen-bar a.button { height: 36px; padding: 0 16px; border: 1px solid #adb5bd; border-radius: 4px; background: #fff; font: inherit; font-size: 14px; cursor: pointer; color: #212529; text-decoration: none; display: inline-flex; align-items: center; }
-        .screen-bar button.main { background: #212529; border-color: #212529; color: #fff; font-weight: bold; }
-        .screen-bar label { font-size: 13px; cursor: pointer; }
-        .pick { margin-top: 10px; max-height: 190px; overflow: auto; border: 1px solid #dee2e6; border-radius: 4px; }
-        .pick table { width: 100%; border-collapse: collapse; font-size: 13px; }
-        .pick th, .pick td { padding: 5px 10px; border-bottom: 1px solid #f1f3f5; text-align: left; white-space: nowrap; }
-        .pick th { background: #f8f9fa; position: sticky; top: 0; }
-        .pick .num { text-align: right; }
-        .pick .why { color: #b02a37; white-space: normal; }
-        .shift { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
-        .shift input[type=number] { width: 78px; height: 32px; padding: 0 6px; border: 1px solid #adb5bd; border-radius: 4px; font: inherit; text-align: right; }
-        .shift button { height: 32px; padding: 0 12px; }
-        .shift .state { color: #495057; }
-        .note { font-size: 12.5px; color: #495057; margin-top: 8px; }
-        .warn { font-size: 13px; color: #b02a37; margin-top: 8px; font-weight: bold; }
-        .flash { margin-top: 10px; padding: 8px 12px; border-radius: 4px; font-size: 13.5px; font-weight: bold; background: #e7f5ec; color: #146c43; }
-        .flash.error { background: #fbe9eb; color: #b02a37; }
-        .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: bold; background: #e9ecef; color: #495057; }
-        .pill.done { background: #e7f5ec; color: #146c43; }
-        .pill.part { background: #fff3cd; color: #946200; }
-        .history { margin-top: 10px; padding-top: 10px; border-top: 1px solid #dee2e6; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
-        .history input[type=file] { font-size: 13px; max-width: 260px; }
-        .history button { height: 32px; padding: 0 12px; }
-        .sheet .draft-mark { position: absolute; left: 0; right: 0; top: 4mm; text-align: center; font-size: 12pt; font-weight: bold; color: #b02a37; }
-        .label.draft { opacity: 0.45; }
-        .sheet.test { display: none; }
-        body.testing .sheet, body.testing .empty { display: none; }
-        body.testing .sheet.test { display: block; }
-        .test-note { position: absolute; left: 0; right: 0; top: 7mm; text-align: center; font-size: 10pt; font-weight: bold; }
-        .printer { margin-top: 10px; padding-top: 10px; border-top: 1px solid #dee2e6; font-size: 13px; }
-        .printer ol { margin: 6px 0 0 20px; color: #495057; line-height: 1.7; }
-        .empty { padding: 60px 20px; text-align: center; color: #495057; }
+{% block title %}경신 라벨 인쇄{% endblock %}
 
-        .sheet { position: relative; width: 297mm; height: 209.5mm; background: #fff; margin: 16px auto; box-shadow: 0 1px 6px rgba(0,0,0,.25); overflow: hidden; }
-        .set { position: absolute; inset: 0; transform: translate(var(--shift-x, 0mm), var(--shift-y, 0mm)); }
-        .label { position: absolute; width: var(--label-width); border: 0.5mm solid #000; }
-        .label.slot-1 { left: var(--left-1); top: var(--top-1); }
-        .label.slot-2 { left: var(--left-1); top: var(--top-2); }
-        .label.slot-3 { left: var(--left-2); top: var(--top-1); }
-        .label.slot-4 { left: var(--left-2); top: var(--top-2); }
-        .label .line { display: flex; height: var(--row); border-bottom: 0.25mm solid #000; }
-        .label .line > div { display: flex; align-items: center; font-weight: bold; white-space: nowrap; overflow: hidden; }
-        .label .head { width: var(--head); justify-content: center; border-right: 0.25mm solid #000; font-size: 13.5pt; flex: none; }
-        .label .head.small { font-size: 11.5pt; }
-        .label .value { flex: 1; padding-left: 4mm; font-size: 16.5pt; }
-        .label .value.name { font-size: 11.5pt; }
-        .label .serial { width: var(--serial); justify-content: flex-end; padding-right: 1.5mm; font-size: 16.5pt; flex: none; }
-        .label .code { height: var(--code-row); display: flex; align-items: center; justify-content: center; border-bottom: 0.25mm solid #000; }
-        .label .code svg { display: block; height: 10.5mm; max-width: 108mm; }
-        .label .code .problem { font-size: 9pt; color: #b02a37; font-weight: bold; padding: 0 3mm; }
-        .label .text { height: var(--text-row); position: relative; display: flex; align-items: flex-start; justify-content: center; font-size: 11.5pt; font-weight: bold; padding-top: 0.6mm; }
-        .label .made { position: absolute; left: 0.6mm; bottom: 0.3mm; font-size: 5pt; font-weight: bold; }
+{% block content %}
+<style>
+    /* 라벨 인쇄 화면 전용. 카드·알약·단추는 공용 dtl-* 서식을 그대로 쓰고, 여기에는 라벨 그림과 이 화면에만 필요한 것만 둔다. */
+    .lp-meta { font-size: 0.85rem; color: var(--erp-muted, #6b7280); }
+    .lp-meta strong { color: var(--erp-ink, #1f2937); font-variant-numeric: tabular-nums; }
+    .lp-table th { font-size: 0.78rem; color: #6b7280; font-weight: 600; white-space: nowrap; }
+    .lp-table td { font-size: 0.88rem; vertical-align: middle; }
+    .lp-table .lp-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .lp-table .lp-serial { font-weight: 700; }
+    .lp-table .lp-why { color: var(--erp-danger, #b91c1c); font-size: 0.8rem; }
+    .lp-rows { max-height: 19rem; overflow: auto; }
+    .lp-rows thead th { position: sticky; top: 0; z-index: 1; }
+    /* 한 줄에 놓인 입력 칸과 단추 높이 맞춤 (공용 테마가 단추 최소 높이를 강제하므로 min-height도 같이 지정) */
+    .lp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .lp-bar :is(.form-control, .dtl-btn-outline, .dtl-btn-dark) { height: 2.25rem; min-height: 0; padding-top: 0; padding-bottom: 0; display: inline-flex; align-items: center; font-size: 0.85rem; }
+    .lp-bar .form-control { width: auto; }
+    .lp-bar .lp-mm { width: 5.5rem; text-align: right; }
+    .lp-fit-name { font-size: 0.85rem; font-weight: 700; color: var(--erp-ink, #1f2937); margin: 0.9rem 0 0.35rem; }
+    .lp-fit-name:first-child { margin-top: 0; }
+    .lp-slide { margin-bottom: 0.35rem; }
+    .lp-slide-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+    .lp-slide-head label { font-size: 0.85rem; margin: 0; color: var(--erp-muted, #6b7280); }
+    .lp-slide-head > span { display: inline-flex; align-items: center; gap: 0.35rem; }
+    .lp-slide-head .lp-mm { width: 5rem; height: 2rem; min-height: 0; padding-top: 0; padding-bottom: 0; text-align: right; font-size: 0.85rem; }
+    .lp-slide .form-range { display: block; }
+    /* 넓은 화면에서는 조정 칸이 따라 내려와, 막대를 움직이면서 미리 보기를 같이 볼 수 있다 */
+    @media (min-width: 1200px) { .lp-side { position: sticky; top: 4.5rem; } }
+    .lp-bar .lp-spacer { margin-left: auto; }
+    .lp-bar label { font-size: 0.85rem; margin: 0; }
+    .lp-note { font-size: 0.8rem; color: var(--erp-muted, #6b7280); margin-top: 0.6rem; }
+    .lp-note strong, .lp-note kbd { color: var(--erp-ink, #1f2937); }
+    .lp-note kbd { background: #f3f4f6; border: 1px solid #d1d5db; border-radius: 3px; padding: 0 0.3rem; font-size: 0.75rem; }
+    .lp-state { font-size: 0.8rem; color: var(--erp-muted, #6b7280); }
+    .lp-stage { background: #eef0f2; padding: 1rem; overflow: auto; }
 
-        @page { size: A4 landscape; margin: 0; }
-        @media print {
-            body { background: #fff; }
-            .screen-bar, .empty { display: none; }
-            .sheet { margin: 0; box-shadow: none; break-after: page; page-break-after: always; }
-            .sheet:last-of-type { break-after: auto; page-break-after: auto; }
-            /* 아직 발행하지 않은 라벨은 인쇄되지 않는다: 발행내역에 기록 없이 찍혀 나가면 번호가 겹칠 수 있다 */
-            .label.draft, .draft-mark { display: none; }
-            .sheet.all-draft { display: none; }
-            body.testing .sheet.test { break-after: auto; page-break-after: auto; }
-        }
-    </style>
-</head>
-<body>
-<div class="screen-bar">
-    <h1>경신 라벨 인쇄</h1>
-    <span class="meta">출하일 <strong>{{ ship_date|date:"Y-m-d" }}</strong> · 라벨 <strong>{{ labels.label_count|intcomma }}</strong>장 · 용지 <strong>{{ labels.sheets|length|intcomma }}</strong>장 (A4 가로, 한 장에 4개)</span>
-    {% for message in messages %}<div class="flash {% if message.tags == 'error' %}error{% endif %}">{{ message }}</div>{% endfor %}
+    /* ── 라벨 그림. 인쇄 위치(mm)는 엑셀 「라벨출력」 양식을 A4 가로에 찍었을 때의 자리와 크기에 맞췄다. ── */
+    .sheet {
+        --left-1: 21.5mm; --left-2: 148.8mm;        /* 왼쪽·오른쪽 라벨의 왼쪽 끝 */
+        --top-1: 22.2mm; --top-2: 116.9mm;          /* 위·아래 라벨의 위쪽 끝 */
+        --label-width: 113.8mm;
+        --row: 12.7mm; --code-row: 14mm; --text-row: 9.3mm;
+        --head: 17.4mm; --serial: 36mm;
+        --module: 0.254mm;                          /* 바코드의 가장 가는 막대 (600dpi에서 6점) */
+        position: relative; width: 297mm; height: 209.5mm; background: #fff; margin: 0 auto 1rem; box-shadow: 0 1px 6px rgba(0,0,0,.2); overflow: hidden;
+        font-family: "Malgun Gothic", "맑은 고딕", sans-serif; color: #000; line-height: normal; text-align: left; letter-spacing: normal;
+    }
+    .sheet:last-child { margin-bottom: 0; }
+    .sheet, .sheet * { box-sizing: border-box; }
+    .sheet .set { position: absolute; inset: 0; transform: translate(var(--shift-x, 0mm), var(--shift-y, 0mm)); }
+    /* 라벨 크기(--label-scale)는 라벨마다 왼쪽 위 모서리를 기준으로 키우거나 줄인다. 오른쪽·아래 두 장만 따로 옮기는 값은 --gap-x, --gap-y */
+    .sheet .label { position: absolute; width: var(--label-width); border: 0.5mm solid #000; margin: 0; padding: 0;
+                    transform: scale(var(--label-scale, 1)); transform-origin: top left;
+                    left: var(--left-1); top: var(--top-1); }
+    .sheet .label:is(.slot-3, .slot-4) { left: calc(var(--left-2) + var(--gap-x, 0mm)); }
+    .sheet .label:is(.slot-2, .slot-4) { top: calc(var(--top-2) + var(--gap-y, 0mm)); }
+    .sheet .label .line { display: flex; height: var(--row); border-bottom: 0.25mm solid #000; }
+    .sheet .label .line > div { display: flex; align-items: center; font-weight: bold; white-space: nowrap; overflow: hidden; }
+    .sheet .label .head { width: var(--head); justify-content: center; border-right: 0.25mm solid #000; font-size: 13.5pt; flex: none; }
+    .sheet .label .head.small { font-size: 11.5pt; }
+    .sheet .label .value { flex: 1; padding-left: 4mm; font-size: 16.5pt; }
+    .sheet .label .value.name { font-size: 11.5pt; }
+    .sheet .label .serial { width: var(--serial); justify-content: flex-end; padding-right: 1.5mm; font-size: 16.5pt; flex: none; }
+    .sheet .label .code { height: var(--code-row); display: flex; align-items: center; justify-content: center; border-bottom: 0.25mm solid #000; }
+    .sheet .label .code svg { display: block; height: 10.5mm; max-width: 108mm; }
+    .sheet .label .code .problem { font-size: 9pt; color: #b02a37; font-weight: bold; padding: 0 3mm; }
+    .sheet .label .text { height: var(--text-row); position: relative; display: flex; align-items: flex-start; justify-content: center; font-size: 11.5pt; font-weight: bold; padding-top: 0.6mm; }
+    .sheet .label .made { position: absolute; left: 0.6mm; bottom: 0.3mm; font-size: 5pt; font-weight: bold; }
+    .sheet .label.draft { opacity: 0.45; }
+    .sheet .test-note { position: absolute; left: 0; right: 0; top: 7mm; text-align: center; font-size: 10pt; font-weight: bold; }
+    .sheet.test { display: none; }
+    body.testing .sheet, body.testing .lp-empty { display: none; }
+    body.testing .sheet.test { display: block; }
+
+    @media screen {
+        /* 화면에서는 종이 한 장이 미리 보기 칸 너비에 들어오게 줄여서 보여 준다. 인쇄 크기와는 무관하다. */
+        .sheet { zoom: var(--lp-zoom, 1); }
+    }
+    @page { size: A4 landscape; margin: 0; }
+    @media print {
+        /* 종이에는 라벨 장만 찍는다. 라벨 장을 감싼 틀은 상자를 없애(display: contents) 여백이 끼어들지 않게 하고,
+           나머지(메뉴·카드·단추)는 모두 숨긴다. 라벨이 종이의 왼쪽 위 끝에서부터 mm 그대로 놓여야 위치가 맞는다. */
+        html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+        body *:has(.sheet) { display: contents !important; }
+        body *:not(:has(.sheet)):not(.sheet):not(.sheet *) { display: none !important; }
+        .sheet { margin: 0; box-shadow: none; break-after: page; page-break-after: always; }
+        .sheet:last-of-type { break-after: auto; page-break-after: auto; }
+        /* 아직 발행하지 않은 라벨은 인쇄되지 않는다: 발행내역에 기록 없이 찍혀 나가면 번호가 겹칠 수 있다 */
+        .sheet .label.draft { display: none; }
+        .sheet.all-draft { display: none; }
+        body.testing .sheet.test { break-after: auto; page-break-after: auto; }
+    }
+</style>
+
+<div class="container-fluid px-4 py-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <span class="dtl-title d-block">경신 라벨 인쇄</span>
+            <span class="text-muted small">출하리스트에 등록한 수량 그대로 박스 라벨을 찍습니다. 찍은 라벨은 발행내역에 남고, 한 번 발행한 번호는 다른 라벨로 다시 나오지 않습니다.</span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <a class="dtl-btn-outline" href="{% url 'material:customer_shipping' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}"><i class="bi bi-arrow-left me-1"></i>출하리스트</a>
+            {% if can_edit %}<button type="button" class="dtl-btn-dark" id="labelIssue" {% if not labels.sheets %}disabled{% endif %}><i class="bi bi-printer me-1"></i>발행하고 인쇄</button>{% endif %}
+        </div>
+    </div>
+
     {% if can_edit %}
     <form method="post" id="labelIssueForm" action="{% url 'material:customer_shipping_labels_issue' %}" hidden>
         {% csrf_token %}
@@ -99,88 +116,152 @@
         {% if pack %}<input type="hidden" name="pack" value="1">{% endif %}
     </form>
     {% endif %}
+
+    <div class="dtl-toolbar">
+        <form method="get" class="lp-bar">
+            <span class="lp-meta">출하일</span>
+            <a class="dtl-btn-outline" href="?date={{ prev_day|date:'Y-m-d' }}" title="전날"><i class="bi bi-chevron-left"></i></a>
+            <input type="date" name="date" class="form-control dtl-form-control" value="{{ ship_date|date:'Y-m-d' }}" onchange="this.form.submit()">
+            <a class="dtl-btn-outline" href="?date={{ next_day|date:'Y-m-d' }}" title="다음 날"><i class="bi bi-chevron-right"></i></a>
+            <span class="lp-meta lp-spacer">라벨 <strong>{{ labels.label_count|intcomma }}</strong>장 · 용지 <strong>{{ labels.sheets|length|intcomma }}</strong>장 (A4 가로, 한 장에 4개)</span>
+        </form>
+    </div>
+
+    {% if labels.problem_count %}
+    <div class="dtl-alert-warn mb-3"><i class="bi bi-exclamation-triangle me-1"></i>바코드를 만들 수 없는 라벨이 {{ labels.problem_count }}장 있습니다. 품번에 한글이나 특수 글자가 있는지 확인해 주세요.</div>
+    {% endif %}
+
     <form method="get" id="labelForm">
         <input type="hidden" name="date" value="{{ ship_date|date:'Y-m-d' }}">
-        <div class="tools">
-            {% if can_edit %}<button type="button" class="main" id="labelIssue" {% if not labels.sheets %}disabled{% endif %}>발행하고 인쇄</button>{% endif %}
-            <button type="submit">고른 줄만 다시 보기</button>
-            {% if picked %}<a class="button" href="?date={{ ship_date|date:'Y-m-d' }}{% if pack %}&pack=1{% endif %}">전부 고르기</a>{% endif %}
-            <label><input type="checkbox" name="pack" value="1" {% if pack %}checked{% endif %} onchange="this.form.submit()"> 빈 자리 없이 이어서 찍기 (끄면 엑셀처럼 줄마다 새 장에서 시작)</label>
+        <div class="dtl-card mb-3">
+            <div class="dtl-card-header">
+                <div class="lp-bar w-100">
+                    <span><i class="bi bi-list-check"></i> 찍을 줄</span>
+                    {% if labels.new_count %}<span class="dtl-pill slate">새로 발행 {{ labels.new_count|intcomma }}</span>{% endif %}
+                    {% if labels.reissue_count %}<span class="dtl-pill amber">재발행 {{ labels.reissue_count|intcomma }}</span>{% endif %}
+                    {% if labels.part_filled_count %}<span class="dtl-pill slate" title="기준 포장수량이 아니라 출하리스트에 등록한 실제 수량으로 찍힙니다">덜 찬 박스 {{ labels.part_filled_count }}</span>{% endif %}
+                    <label class="lp-spacer fw-normal"><input type="checkbox" class="form-check-input me-1" name="pack" value="1" {% if pack %}checked{% endif %} onchange="this.form.submit()">빈 자리 없이 이어서 찍기</label>
+                    <button type="submit" class="dtl-btn-outline">고른 줄만 다시 보기</button>
+                    {% if picked %}<a class="dtl-btn-outline" href="?date={{ ship_date|date:'Y-m-d' }}{% if pack %}&pack=1{% endif %}">처음 상태로</a>{% endif %}
+                </div>
+            </div>
+            {% if labels.rows %}
+            <div class="table-responsive lp-rows">
+                <table class="table table-hover mb-0 lp-table">
+                    <thead class="table-light">
+                        <tr><th class="ps-3"></th><th>부품품번</th><th>품명</th><th>LOT</th><th class="lp-num">수량</th><th class="lp-num">라벨 수</th><th class="lp-num">시리얼</th><th>발행</th><th class="pe-3"></th></tr>
+                    </thead>
+                    <tbody>
+                    {% for entry in labels.rows %}
+                        <tr>
+                            <td class="ps-3"><input type="checkbox" class="form-check-input" name="row" value="{{ entry.line.row.pk }}" data-issued="{{ entry.issued_count }}" {% if entry.chosen and entry.count %}checked{% endif %} {% if not entry.count %}disabled{% endif %}></td>
+                            <td class="fw-bold">{{ entry.line.row.part_no }}</td>
+                            <td>{{ entry.line.item.part_name|default:"-" }}</td>
+                            <td>{{ entry.line.lot_text }}</td>
+                            <td class="lp-num">{{ entry.line.row.quantity|intcomma }}</td>
+                            <td class="lp-num">{{ entry.count|intcomma }}</td>
+                            <td class="lp-num lp-serial">{% if entry.count %}{{ entry.line.serial_start }}{% if entry.line.serial_end != entry.line.serial_start %} ~ {{ entry.line.serial_end }}{% endif %}{% else %}-{% endif %}</td>
+                            <td>{% if not entry.count %}-{% elif entry.state == 'issued' %}<span class="dtl-pill green">발행됨</span>{% elif entry.state == 'partial' %}<span class="dtl-pill amber">일부 발행 {{ entry.issued_count }}/{{ entry.count }}</span>{% else %}<span class="dtl-pill slate">미발행</span>{% endif %}</td>
+                            <td class="pe-3 lp-why">{{ entry.reason }}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="dtl-card-body text-center py-4 text-muted">{{ ship_date|date:"Y-m-d" }} 출하리스트에 줄이 없습니다.</div>
+            {% endif %}
+            <div class="dtl-card-body pt-2 pb-3">
+                <div class="lp-note mt-0"><strong>발행됨</strong> 줄은 골라서 [발행하고 인쇄]를 누르면 같은 라벨을 다시 찍습니다(재발행). 아래 미리 보기에서 흐리게 보이는 미발행 라벨은 발행하기 전에는 인쇄되지 않습니다.</div>
+            </div>
         </div>
-        {% if labels.rows %}
-        <div class="pick">
-            <table>
-                <thead><tr><th></th><th>품번</th><th>품명</th><th>LOT</th><th class="num">수량</th><th class="num">라벨 수</th><th>시리얼</th><th>발행</th><th></th></tr></thead>
-                <tbody>
-                {% for entry in labels.rows %}
-                    <tr>
-                        <td><input type="checkbox" name="row" value="{{ entry.line.row.pk }}" data-issued="{{ entry.issued_count }}" {% if entry.chosen and entry.count %}checked{% endif %} {% if not entry.count %}disabled{% endif %}></td>
-                        <td>{{ entry.line.row.part_no }}</td>
-                        <td>{{ entry.line.item.part_name|default:"-" }}</td>
-                        <td>{{ entry.line.lot_text }}</td>
-                        <td class="num">{{ entry.line.row.quantity|intcomma }}</td>
-                        <td class="num">{{ entry.count|intcomma }}</td>
-                        <td>{% if entry.count %}{{ entry.line.serial_start }}{% if entry.line.serial_end != entry.line.serial_start %} ~ {{ entry.line.serial_end }}{% endif %}{% else %}-{% endif %}</td>
-                        <td>{% if not entry.count %}-{% elif entry.state == 'issued' %}<span class="pill done">발행됨</span>{% elif entry.state == 'partial' %}<span class="pill part">일부 발행 {{ entry.issued_count }}/{{ entry.count }}</span>{% else %}<span class="pill">미발행</span>{% endif %}</td>
-                        <td class="why">{{ entry.reason }}</td>
-                    </tr>
-                {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% endif %}
     </form>
-    <div class="note">[발행하고 인쇄]를 누르면 라벨이 발행내역에 기록되고 인쇄 창이 열립니다. 한 번 발행한 번호는 다른 라벨로 다시 나오지 않습니다. <strong>발행됨</strong> 줄은 골라서 누르면 같은 라벨을 다시 찍습니다(재발행). 흐리게 보이는 미발행 라벨은 인쇄되지 않습니다.</div>
-    <div class="shift">
-        <strong>인쇄 위치 조정</strong>
-        <label>오른쪽으로 <input type="number" id="labelShiftX" step="0.5" min="-30" max="30" value="0"> mm</label>
-        <label>아래로 <input type="number" id="labelShiftY" step="0.5" min="-30" max="30" value="0"> mm</label>
-        <button type="button" id="labelShiftSave">이 위치 저장</button>
-        <button type="button" id="labelShiftReset">0으로 되돌리기</button>
-        <button type="button" id="labelTestPrint">테스트 페이지 인쇄</button>
-        <span class="state" id="labelShiftState"></span>
-    </div>
-    <div class="note">라벨 4개가 한 묶음으로 같이 움직입니다. 왼쪽·위로 옮기려면 음수(-)를 넣습니다. 저장한 위치는 이 PC의 이 브라우저에 남아 다음에도 그대로 적용됩니다. <strong>[테스트 페이지 인쇄]</strong>는 지금 넣은 위치로 견본 라벨 4개만 찍습니다. 발행내역에 남지 않고 번호도 쓰지 않으니, 맞을 때까지 여러 번 찍어도 됩니다.</div>
-    {% if labels.problem_count %}<div class="warn">바코드를 만들 수 없는 라벨이 {{ labels.problem_count }}장 있습니다. 품번에 한글이나 특수 글자가 있는지 확인해 주세요.</div>{% endif %}
-    {% if labels.part_filled_count %}<div class="note">덜 찬 박스 {{ labels.part_filled_count }}장은 기준 포장수량이 아니라 출하리스트에 등록한 실제 수량으로 찍힙니다.</div>{% endif %}
-    <div class="history">
-        <span>발행내역 <strong>{{ history.total|intcomma }}</strong>장 (엑셀 {{ history.excel|intcomma }} · 웹 {{ history.web|intcomma }}){% if history.last_day %} · 마지막 {{ history.last_day|date:"Y-m-d" }}{% endif %}</span>
-        {% if can_edit %}
-        <form method="post" action="{% url 'material:customer_shipping_labels_history' %}" enctype="multipart/form-data" style="display: contents;">
-            {% csrf_token %}
-            <input type="hidden" name="date" value="{{ ship_date|date:'Y-m-d' }}">
-            <input type="file" name="file" accept=".xlsm,.xlsx" required>
-            <button type="submit">엑셀 발행내역 올리기</button>
-        </form>
-        <span class="state">엑셀 라벨 프로그램 파일을 그대로 올리면 그동안 찍은 라벨이 들어갑니다. 이미 있는 번호는 건너뜁니다.</span>
-        {% endif %}
-    </div>
-    <div class="printer">
-        <strong>프린터 설정</strong> <span class="state">프린터를 고르고 설정하는 곳은 [테스트 페이지 인쇄]나 [발행하고 인쇄]를 누르면 열리는 인쇄 창입니다. 한 번 맞춰 두면 브라우저가 기억합니다.</span>
-        <ol>
-            <li>대상(프린터): 라벨을 찍는 프린터</li>
-            <li>용지 A4 · 방향 가로 (이 화면이 가로로 요청하므로 보통 자동으로 잡힙니다)</li>
-            <li>설정 더보기 → 여백 <strong>없음</strong> · 배율 <strong>100</strong> (기본값 또는 실제 크기) · 머리글과 바닥글 끔</li>
-            <li>용지 종류·급지함(수동 급지 등)은 인쇄 창 맨 아래 「시스템 대화상자를 사용하여 인쇄」에서 프린터 속성으로 정합니다</li>
-        </ol>
-    </div>
-    <div class="note">배율이 100이 아니면 라벨 크기와 바코드 굵기가 달라집니다.</div>
-</div>
 
-<div class="sheet test"><div class="test-note">테스트 페이지 · 위치 <span id="labelTestShift"></span> · 실제 라벨이 아닙니다</div><div class="set">
-    {% for label in test_labels %}
-    {% include "material/_customer_shipping_label.html" with slot=forloop.counter %}
-    {% endfor %}
-</div></div>
-{% for sheet in labels.sheets %}
-<div class="sheet"><div class="set">
-    {% for label in sheet %}
-    {% include "material/_customer_shipping_label.html" with slot=forloop.counter %}
-    {% endfor %}
-</div></div>
-{% empty %}
-<div class="empty">{% if labels.rows %}찍을 줄을 골라 주세요.{% else %}{{ ship_date|date:"Y-m-d" }} 출하리스트에 줄이 없습니다.{% endif %}</div>
-{% endfor %}
+    <div class="row g-3 align-items-start">
+        <div class="col-xl-4 lp-side">
+            <div class="dtl-card lp-fit-card">
+                <div class="dtl-card-header"><i class="bi bi-arrows-move"></i> 인쇄 위치 맞추기</div>
+                <div class="dtl-card-body">
+                    <div class="lp-fit-name">전체 (4장 같이)</div>
+                        <div class="lp-slide">
+                            <div class="lp-slide-head"><label for="labelShiftX">오른쪽으로</label><span><input type="number" id="labelShiftX" class="form-control dtl-form-control lp-mm" step="0.5" min="-30" max="30" value="0"><span class="lp-meta">mm</span></span></div>
+                            <input type="range" class="form-range" data-for="labelShiftX" step="0.5" min="-30" max="30" value="0" aria-label="오른쪽으로">
+                        </div>
+                        <div class="lp-slide">
+                            <div class="lp-slide-head"><label for="labelShiftY">아래로</label><span><input type="number" id="labelShiftY" class="form-control dtl-form-control lp-mm" step="0.5" min="-30" max="30" value="0"><span class="lp-meta">mm</span></span></div>
+                            <input type="range" class="form-range" data-for="labelShiftY" step="0.5" min="-30" max="30" value="0" aria-label="아래로">
+                        </div>
+                    <div class="lp-fit-name">오른쪽 두 장만</div>
+                        <div class="lp-slide">
+                            <div class="lp-slide-head"><label for="labelGapX">오른쪽으로</label><span><input type="number" id="labelGapX" class="form-control dtl-form-control lp-mm" step="0.5" min="-30" max="30" value="0"><span class="lp-meta">mm</span></span></div>
+                            <input type="range" class="form-range" data-for="labelGapX" step="0.5" min="-30" max="30" value="0" aria-label="오른쪽으로">
+                        </div>
+                    <div class="lp-fit-name">아래 두 장만</div>
+                        <div class="lp-slide">
+                            <div class="lp-slide-head"><label for="labelGapY">아래로</label><span><input type="number" id="labelGapY" class="form-control dtl-form-control lp-mm" step="0.5" min="-30" max="30" value="0"><span class="lp-meta">mm</span></span></div>
+                            <input type="range" class="form-range" data-for="labelGapY" step="0.5" min="-30" max="30" value="0" aria-label="아래로">
+                        </div>
+                    <div class="lp-fit-name">라벨 크기</div>
+                        <div class="lp-slide">
+                            <div class="lp-slide-head"><label for="labelSize">크기</label><span><input type="number" id="labelSize" class="form-control dtl-form-control lp-mm" step="1" min="80" max="130" value="100"><span class="lp-meta">%</span></span></div>
+                            <input type="range" class="form-range" data-for="labelSize" step="1" min="80" max="130" value="100" aria-label="크기">
+                        </div>
+                    <div class="lp-bar mt-3">
+                        <button type="button" class="dtl-btn-dark" id="labelShiftSave">이 설정 저장</button>
+                        <button type="button" class="dtl-btn-outline" id="labelShiftReset">처음 값으로</button>
+                    </div>
+                    <div class="lp-bar mt-2">
+                        <button type="button" class="dtl-btn-outline" id="labelTestPrint"><i class="bi bi-printer me-1"></i>테스트 페이지 인쇄</button>
+                        <label class="fw-normal"><input type="checkbox" class="form-check-input me-1" id="labelTestShow">견본으로 보기</label>
+                    </div>
+                    <div class="lp-state mt-2" id="labelShiftState">&nbsp;</div>
+                    <div class="lp-note">막대를 움직이면 오른쪽 미리 보기가 바로 따라 움직입니다. 가는 조정은 숫자 칸에 직접 넣거나 막대를 누르고 ←→ 키를 씁니다. 저장한 설정은 이 PC의 이 브라우저에 남습니다.</div>
+                    <div class="lp-note">크기는 라벨마다 왼쪽 위 모서리를 그대로 두고 커지며, 바코드도 같이 커집니다. <strong>테스트 페이지</strong>는 지금 설정으로 견본 라벨 4개만 찍고, 발행내역에 남지 않으며 번호도 쓰지 않습니다.</div>
+                    <div class="lp-note">프린터 고르기·급지함 같은 <strong>윈도우 프린터 설정</strong>은 인쇄 미리 보기에서 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>를 누르면 나옵니다. 용지 A4 가로 · 배율 100% · 여백 없음으로 찍어 주세요.</div>
+                </div>
+            </div>
+            <div class="dtl-card mt-3">
+                <div class="dtl-card-header"><i class="bi bi-clock-history"></i> 발행내역</div>
+                <div class="dtl-card-body">
+                    <div class="lp-meta">지금까지 <strong>{{ history.total|intcomma }}</strong>장 (엑셀 {{ history.excel|intcomma }} · 웹 {{ history.web|intcomma }}){% if history.last_day %} · 마지막 발행 <strong>{{ history.last_day|date:"Y-m-d" }}</strong>{% endif %}</div>
+                    {% if can_edit %}
+                    <form method="post" action="{% url 'material:customer_shipping_labels_history' %}" enctype="multipart/form-data" class="lp-bar mt-3">
+                        {% csrf_token %}
+                        <input type="hidden" name="date" value="{{ ship_date|date:'Y-m-d' }}">
+                        <input type="file" name="file" class="form-control dtl-form-control flex-grow-1" style="padding-top: 0.3rem;" accept=".xlsm,.xlsx" required>
+                        <button type="submit" class="dtl-btn-outline"><i class="bi bi-upload me-1"></i>엑셀 발행내역 올리기</button>
+                    </form>
+                    <div class="lp-note">엑셀 라벨 프로그램 파일을 그대로 올리면 그동안 찍은 라벨이 들어갑니다. 이미 있는 번호는 건너뜁니다.</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        <div class="col-xl-8">
+        <div class="dtl-card">
+            <div class="dtl-card-header"><i class="bi bi-eye"></i> 미리 보기 <span class="lp-meta fw-normal ms-2">종이에는 아래 라벨만 찍힙니다</span></div>
+            <div class="lp-stage" id="labelStage">
+                <div class="sheet test"><div class="test-note">테스트 페이지 · <span id="labelTestShift"></span> · 실제 라벨이 아닙니다</div><div class="set">
+                    {% for label in test_labels %}
+                    {% include "material/_customer_shipping_label.html" with slot=forloop.counter %}
+                    {% endfor %}
+                </div></div>
+                {% for sheet in labels.sheets %}
+                <div class="sheet"><div class="set">
+                    {% for label in sheet %}
+                    {% include "material/_customer_shipping_label.html" with slot=forloop.counter %}
+                    {% endfor %}
+                </div></div>
+                {% empty %}
+                <div class="lp-empty text-center text-muted py-5">{% if labels.rows %}찍을 줄을 골라 주세요.{% else %}{{ ship_date|date:"Y-m-d" }} 출하리스트에 줄이 없습니다.{% endif %}</div>
+                {% endfor %}
+            </div>
+        </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
 <script>
 (function () {
     // [발행하고 인쇄]: 고른 줄을 발행내역에 넣는 요청으로 보낸다. 이미 발행한 줄이 섞여 있으면 재발행인지 묻는다.
@@ -211,38 +292,71 @@
     });
     {% if print_now %}window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 300); });{% endif %}
 
-    // 인쇄 위치 조정: 프린터마다 종이가 조금씩 밀리므로, 맞춘 값을 이 브라우저에 저장해 두고 열 때마다 적용한다.
+    // 미리 보기: 종이 한 장(297mm)이 칸 너비에 들어오게 화면에서만 줄인다.
+    var stage = document.getElementById('labelStage');
+    function fit() {
+        var room = stage.clientWidth - 32, paper = 297 * 96 / 25.4;
+        stage.style.setProperty('--lp-zoom', Math.min(1, Math.max(0.3, room / paper)).toFixed(3));
+    }
+    fit();
+    window.addEventListener('resize', fit);
+
+    // 인쇄 위치 맞추기: 프린터와 라벨지마다 조금씩 다르므로, 맞춘 값을 이 브라우저에 저장해 두고 열 때마다 적용한다.
+    // x·y = 4장 전체 이동, gx = 오른쪽 두 장만, gy = 아래 두 장만 (mm), size = 라벨 크기(%)
     var KEY = 'cshipLabelShift';
-    var boxX = document.getElementById('labelShiftX');
-    var boxY = document.getElementById('labelShiftY');
+    var FIELDS = [
+        {name: 'x', box: 'labelShiftX', low: -30, high: 30, base: 0},
+        {name: 'y', box: 'labelShiftY', low: -30, high: 30, base: 0},
+        {name: 'gx', box: 'labelGapX', low: -30, high: 30, base: 0},
+        {name: 'gy', box: 'labelGapY', low: -30, high: 30, base: 0},
+        {name: 'size', box: 'labelSize', low: 80, high: 130, base: 100}
+    ];
     var state = document.getElementById('labelShiftState');
-    function clean(value) {
+    FIELDS.forEach(function (field) {
+        field.slide = document.querySelector('input[type=range][data-for=' + field.box + ']');
+        field.box = document.getElementById(field.box);
+    });
+    function clean(value, field) {
         var number = parseFloat(value);
-        if (!isFinite(number)) { return 0; }
-        return Math.max(-30, Math.min(30, Math.round(number * 10) / 10));
+        if (!isFinite(number)) { return field.base; }
+        return Math.max(field.low, Math.min(field.high, Math.round(number * 10) / 10));
     }
     function saved() {
-        try {
-            var kept = JSON.parse(localStorage.getItem(KEY) || '{}');
-            return {x: clean(kept.x), y: clean(kept.y)};
-        } catch (error) { return {x: 0, y: 0}; }
+        var kept = {};
+        try { kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (error) { kept = {}; }
+        var values = {};
+        FIELDS.forEach(function (field) { values[field.name] = clean(kept[field.name], field); });
+        return values;
+    }
+    function typed() {
+        var values = {};
+        FIELDS.forEach(function (field) { values[field.name] = clean(field.box.value, field); });
+        return values;
     }
     function apply() {
-        var x = clean(boxX.value), y = clean(boxY.value), kept = saved();
-        document.documentElement.style.setProperty('--shift-x', x + 'mm');
-        document.documentElement.style.setProperty('--shift-y', y + 'mm');
-        document.getElementById('labelTestShift').textContent = '오른쪽 ' + x + 'mm, 아래 ' + y + 'mm';
-        state.textContent = (x === kept.x && y === kept.y) ? (x || y ? '저장된 위치입니다.' : '') : '아직 저장하지 않았습니다.';
+        var now = typed(), kept = saved(), root = document.documentElement.style;
+        root.setProperty('--shift-x', now.x + 'mm');
+        root.setProperty('--shift-y', now.y + 'mm');
+        root.setProperty('--gap-x', now.gx + 'mm');
+        root.setProperty('--gap-y', now.gy + 'mm');
+        root.setProperty('--label-scale', now.size / 100);
+        document.getElementById('labelTestShift').textContent = '전체 오른쪽 ' + now.x + ' 아래 ' + now.y + ' · 오른쪽 두 장 ' + now.gx + ' · 아래 두 장 ' + now.gy + ' (mm) · 크기 ' + now.size + '%';
+        var same = FIELDS.every(function (field) { return now[field.name] === kept[field.name]; });
+        var plain = FIELDS.every(function (field) { return now[field.name] === field.base; });
+        state.textContent = same ? (plain ? '\u00a0' : '저장된 설정입니다.') : '아직 저장하지 않았습니다.';
     }
     var first = saved();
-    boxX.value = first.x;
-    boxY.value = first.y;
+    // 막대와 숫자 칸은 같은 값을 가리킨다: 한쪽을 바꾸면 다른 쪽도 따라가고 미리 보기에 바로 반영된다
+    FIELDS.forEach(function (field) {
+        field.box.value = first[field.name];
+        field.slide.value = first[field.name];
+        field.box.addEventListener('input', function () { field.slide.value = clean(field.box.value, field); apply(); });
+        field.slide.addEventListener('input', function () { field.box.value = field.slide.value; apply(); });
+    });
     apply();
-    boxX.addEventListener('input', apply);
-    boxY.addEventListener('input', apply);
     document.getElementById('labelShiftSave').addEventListener('click', function () {
         try {
-            localStorage.setItem(KEY, JSON.stringify({x: clean(boxX.value), y: clean(boxY.value)}));
+            localStorage.setItem(KEY, JSON.stringify(typed()));
             apply();
         } catch (error) { state.textContent = '이 브라우저에서는 저장할 수 없습니다.'; }
     });
@@ -251,13 +365,14 @@
         document.body.classList.add('testing');
         window.print();
     });
-    window.addEventListener('afterprint', function () { document.body.classList.remove('testing'); });
+    // [견본으로 보기]: 라벨 4개가 다 찬 견본 장을 미리 보기에 띄워 놓고 위치를 맞춘다 (찍을 라벨이 한두 장뿐일 때 쓴다)
+    var show = document.getElementById('labelTestShow');
+    show.addEventListener('change', function () { document.body.classList.toggle('testing', show.checked); });
+    window.addEventListener('afterprint', function () { document.body.classList.toggle('testing', show.checked); });
     document.getElementById('labelShiftReset').addEventListener('click', function () {
-        boxX.value = 0;
-        boxY.value = 0;
+        FIELDS.forEach(function (field) { field.box.value = field.base; field.slide.value = field.base; });
         apply();
     });
 })();
 </script>
-</body>
-</html>
+{% endblock %}

@@ -10,6 +10,8 @@
 바코드는 Code 128(B 세트)이고 내용은 엑셀과 같다: P품번 + Q수량 + S LOT(yyyymmdd) + B시리얼(4자리).
 글꼴을 쓰지 않고 막대를 직접 그리므로 PC에 바코드 글꼴이 없어도 된다.
 """
+from datetime import timedelta
+
 import openpyxl
 from django.contrib import messages
 from django.db import IntegrityError, transaction
@@ -173,6 +175,7 @@ def customer_shipping_labels(request):
         'ship_date': ship_date, 'labels': labels, 'pack': pack, 'picked': bool(picked),
         'can_edit': has_permission(request.user, EDIT), 'history': history_counts(),
         'test_labels': test_labels(),
+        'prev_day': ship_date - timedelta(days=1), 'next_day': ship_date + timedelta(days=1),
         'print_now': request.GET.get('print') == '1' and labels['label_count'] and not labels['new_count'],
     })
 
