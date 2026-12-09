@@ -254,3 +254,22 @@ class LabelTestPageTests(TestCase):
         self.assertEqual(labels[0]['text'], 'PTEST-LABELQ0S00000000B0000')
         self.assertTrue(labels[0]['barcode']['bars'])
         self.assertEqual(CustomerShipLabel.objects.count(), 0)
+
+    def test_printer_setup_file_downloads_as_a_windows_batch_file(self):
+        self.client.force_login(User.objects.create_superuser('labelsetup', password='x'))
+        response = self.client.get(reverse('material:customer_shipping_labels_printer_setup'))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('label_printer_setup.bat', response['Content-Disposition'])
+        body = response.content.decode('utf-8')
+        self.assertTrue(body.startswith('@echo off\r\n'))
+        self.assertNotIn('\n', body.replace('\r\n', ''))        # 줄 끝은 모두 CRLF
+        self.assertIn('ns0000:Tray3', body)
+        self.assertIn('ns0000:Label', body)
+
+    def test_label_page_stays_in_the_production_menu(self):
+        self.client.force_login(User.objects.create_superuser('labelmenu', password='x'))
+        page = self.client.get(reverse('material:customer_shipping_labels')).content.decode()
+        list_page = self.client.get(reverse('material:customer_shipping')).content.decode()
+        marker = 'id="collapseProdPlanning"' if 'id="collapseProdPlanning"' in list_page else '생산기획팀'
+        self.assertIn(marker, list_page)
+        self.assertIn(marker, page)        # 라벨 화면도 출하 화면과 같은 왼쪽 메뉴(생산현장)를 쓴다

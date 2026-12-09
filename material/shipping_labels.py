@@ -11,11 +11,13 @@
 글꼴을 쓰지 않고 막대를 직접 그리므로 PC에 바코드 글꼴이 없어도 된다.
 """
 from datetime import timedelta
+from pathlib import Path
 
 import openpyxl
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -261,3 +263,15 @@ def customer_shipping_labels_history(request):
     note = f' 읽지 못한 줄 {bad:,}개는 넣지 않았습니다.' if bad else ''
     messages.success(request, f'엑셀 발행내역 {len(found):,}장 중 새로 {added:,}장을 넣었습니다 (이미 있던 것 {kept:,}장).{note}')
     return _label_page(ship_date)
+
+
+@wms_permission_required(VIEW, EDIT)
+def customer_shipping_labels_printer_setup(request):
+    """라벨 프린터 설치 파일 받기. PC에서 한 번 실행하면 복합기가 '경신 라벨(트레이3)' 이름으로 하나 더 등록되고
+    기본값이 트레이 3·라벨용지로 맞춰진다. 웹 화면은 PC의 프린터 설정을 직접 바꿀 수 없어서 파일로 내려 준다."""
+    script = Path(__file__).resolve().parent / 'printer_setup' / 'label_printer_setup.bat'
+    # 배치 파일은 줄 끝이 CRLF여야 윈도우 명령 창이 제대로 읽는다 (저장소에는 LF로 들어가 있을 수 있다)
+    text = script.read_text(encoding='utf-8').replace('\r\n', '\n').replace('\n', '\r\n')
+    response = HttpResponse(text.encode('utf-8'), content_type='application/octet-stream')
+    response['Content-Disposition'] = 'attachment; filename="label_printer_setup.bat"'
+    return response

@@ -32,6 +32,7 @@ urlpatterns = [
     path('customer-shipping/labels/', shipping_labels.customer_shipping_labels, name='customer_shipping_labels'),
     path('customer-shipping/labels/issue/', shipping_labels.customer_shipping_labels_issue, name='customer_shipping_labels_issue'),
     path('customer-shipping/labels/history/', shipping_labels.customer_shipping_labels_history, name='customer_shipping_labels_history'),
+    path('customer-shipping/labels/printer-setup/', shipping_labels.customer_shipping_labels_printer_setup, name='customer_shipping_labels_printer_setup'),
     path('customer-shipping/overseas/upload/', overseas_orders.customer_overseas_upload, name='customer_overseas_upload'),
     path('customer-shipping/overseas/<int:order_id>/delete/', overseas_orders.customer_overseas_delete, name='customer_overseas_delete'),
     
