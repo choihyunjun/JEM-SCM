@@ -1915,7 +1915,8 @@ class CustomerShipListRow(models.Model):
 class CustomerShipLabel(models.Model):
     """발행한 박스 라벨 한 장 (엑셀 라벨 프로그램의 '발행내역'). 같은 품번·LOT·시리얼은 한 번만 발행된다.
 
-    웹에서 인쇄하면 자동으로 쌓이고, 엑셀로 찍던 때의 내역은 파일을 올려 넣는다. 한 번 쓴 번호는 줄을 빼도 남는다.
+    웹에서 인쇄하면 자동으로 쌓이고, 엑셀로 찍던 때의 내역은 파일을 올려 넣는다.
+    발행을 취소하면(voided_at) 기록은 남기되 그 번호는 다시 쓸 수 있다: 겹치면 안 되는 것은 취소하지 않은 라벨끼리다.
     """
     SOURCES = [('excel', '엑셀'), ('web', '웹')]
     customer = models.CharField("고객사", max_length=30, default='경신')
@@ -1931,13 +1932,17 @@ class CustomerShipLabel(models.Model):
     issued_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="발행한 사람")
     reprint_count = models.PositiveIntegerField("재발행 횟수", default=0)
     last_printed_at = models.DateTimeField("마지막 인쇄 일시", null=True, blank=True)
+    voided_at = models.DateTimeField("발행 취소 일시", null=True, blank=True)
+    voided_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+                                  verbose_name="발행을 취소한 사람")
 
     class Meta:
         verbose_name = "고객 출하 라벨 발행내역"
         verbose_name_plural = "고객 출하 라벨 발행내역"
         ordering = ['part_no', 'lot_date', 'serial']
         constraints = [models.UniqueConstraint(fields=['customer', 'part_no', 'lot_date', 'serial'],
-                                               name='uniq_customer_ship_label')]
+                                               condition=models.Q(voided_at__isnull=True),
+                                               name='uniq_customer_ship_label_live')]
         indexes = [models.Index(fields=['customer', 'ship_date'], name='cship_label_date_idx')]
 
     def __str__(self):
@@ -2015,7 +2020,8 @@ class CustomerShipListClose(models.Model):
 
 class CustomerShipListEvent(models.Model):
     """출하리스트 기록: 마감, 마감 해제(사유), 해제 실패, 줄을 뺀 일."""
-    ACTIONS = [('close', '출하 마감'), ('reopen', '마감 해제'), ('denied', '해제 실패'), ('remove', '줄 빼기')]
+    ACTIONS = [('close', '출하 마감'), ('reopen', '마감 해제'), ('denied', '해제 실패'), ('remove', '줄 빼기'),
+               ('label_void', '라벨 발행 취소')]
     customer = models.CharField("고객사", max_length=30, default='경신')
     ship_date = models.DateField("출하일")
     action = models.CharField("한 일", max_length=10, choices=ACTIONS)

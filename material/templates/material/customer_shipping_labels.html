@@ -116,6 +116,10 @@
         <input type="hidden" name="reissue" value="" id="labelReissue">
         {% if pack %}<input type="hidden" name="pack" value="1">{% endif %}
     </form>
+    <form method="post" id="labelVoidForm" action="{% url 'material:customer_shipping_labels_void' %}" hidden>
+        {% csrf_token %}
+        <input type="hidden" name="date" value="{{ ship_date|date:'Y-m-d' }}">
+    </form>
     {% endif %}
 
     {% if print_now %}
@@ -154,6 +158,7 @@
                     {% if labels.part_filled_count %}<span class="dtl-pill slate" title="기준 포장수량이 아니라 출하리스트에 등록한 실제 수량으로 찍힙니다">덜 찬 박스 {{ labels.part_filled_count }}</span>{% endif %}
                     <label class="lp-spacer fw-normal"><input type="checkbox" class="form-check-input me-1" name="pack" value="1" {% if pack %}checked{% endif %} onchange="this.form.submit()">빈 자리 없이 이어서 찍기</label>
                     <button type="submit" class="dtl-btn-outline">고른 줄만 다시 보기</button>
+                    {% if can_edit %}<button type="button" class="dtl-btn-outline" id="labelVoid" title="고른 줄의 발행을 취소합니다. LOT이나 품목이 바뀌어 뽑은 라벨을 못 쓰게 됐을 때 씁니다."><i class="bi bi-x-circle me-1"></i>발행 취소</button>{% endif %}
                     {% if picked %}<a class="dtl-btn-outline" href="?date={{ ship_date|date:'Y-m-d' }}{% if pack %}&pack=1{% endif %}">처음 상태로</a>{% endif %}
                 </div>
             </div>
@@ -184,7 +189,7 @@
             <div class="dtl-card-body text-center py-4 text-muted">{{ ship_date|date:"Y-m-d" }} 출하리스트에 줄이 없습니다.</div>
             {% endif %}
             <div class="dtl-card-body pt-2 pb-3">
-                <div class="lp-note mt-0"><strong>발행됨</strong> 줄은 골라서 [발행하고 인쇄]를 누르면 같은 라벨을 다시 찍습니다(재발행). 아래 미리 보기에서 흐리게 보이는 미발행 라벨은 발행하기 전에는 인쇄되지 않습니다.</div>
+                <div class="lp-note mt-0"><strong>발행됨</strong> 줄은 골라서 [발행하고 인쇄]를 누르면 같은 라벨을 다시 찍습니다(재발행). 아래 미리 보기에서 흐리게 보이는 미발행 라벨은 발행하기 전에는 인쇄되지 않습니다. LOT·품목이 바뀌어 뽑은 라벨을 못 쓰게 되면 그 줄을 골라 <strong>[발행 취소]</strong>를 누릅니다(뽑은 라벨은 폐기). 취소한 번호는 다음에 다시 쓰입니다.</div>
             </div>
         </div>
     </form>
@@ -244,7 +249,7 @@
             <div class="dtl-card mt-3">
                 <div class="dtl-card-header"><i class="bi bi-clock-history"></i> 발행내역</div>
                 <div class="dtl-card-body">
-                    <div class="lp-meta">지금까지 <strong>{{ history.total|intcomma }}</strong>장 (엑셀 {{ history.excel|intcomma }} · 웹 {{ history.web|intcomma }}){% if history.last_day %} · 마지막 발행 <strong>{{ history.last_day|date:"Y-m-d" }}</strong>{% endif %}</div>
+                    <div class="lp-meta">지금까지 <strong>{{ history.total|intcomma }}</strong>장 (엑셀 {{ history.excel|intcomma }} · 웹 {{ history.web|intcomma }}){% if history.last_day %} · 마지막 발행 <strong>{{ history.last_day|date:"Y-m-d" }}</strong>{% endif %}{% if history.voided %} · 발행 취소 {{ history.voided|intcomma }}장{% endif %}</div>
                     {% if can_edit %}
                     <form method="post" action="{% url 'material:customer_shipping_labels_history' %}" enctype="multipart/form-data" class="lp-bar mt-3">
                         {% csrf_token %}
@@ -304,6 +309,27 @@
             if (!any) { alert('찍을 줄을 골라 주세요.'); return; }
             if (again && !confirm('이미 발행한 라벨 ' + again + '장이 들어 있습니다.\n같은 라벨을 다시 찍습니다(재발행). 계속할까요?')) { return; }
             document.getElementById('labelReissue').value = again ? '1' : '';
+            send.submit();
+        });
+    }
+    // [발행 취소]: 고른 줄 가운데 발행한 라벨을 취소한다. 종이 라벨은 사람이 버려야 하므로 한 번 더 묻는다.
+    var cancel = document.getElementById('labelVoid');
+    if (cancel) {
+        cancel.addEventListener('click', function () {
+            var count = 0, send = document.getElementById('labelVoidForm');
+            send.querySelectorAll('input[name=row]').forEach(function (old) { old.remove(); });
+            form.querySelectorAll('input[name=row]:checked').forEach(function (box) {
+                var issued = parseInt(box.getAttribute('data-issued'), 10) || 0;
+                if (!issued) { return; }
+                count += issued;
+                var copy = document.createElement('input');
+                copy.type = 'hidden';
+                copy.name = 'row';
+                copy.value = box.value;
+                send.appendChild(copy);
+            });
+            if (!count) { alert('발행한 줄을 골라 주세요. 고른 줄 가운데 발행한 라벨이 없습니다.'); return; }
+            if (!confirm('고른 줄의 라벨 ' + count + '장의 발행을 취소합니다.\n\n이미 뽑은 라벨은 반드시 폐기해 주세요. 취소한 번호는 다음에 다시 쓰이므로, 폐기하지 않고 붙여 내보내면 같은 번호가 두 번 나갑니다.\n\n계속할까요?')) { return; }
             send.submit();
         });
     }

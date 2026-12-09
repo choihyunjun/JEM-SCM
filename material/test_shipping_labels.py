@@ -1,5 +1,5 @@
 """경신출하관리의 박스 라벨: 출하리스트의 줄을 박스마다 한 장씩, 엑셀 라벨 프로그램과 같은 바코드로 찍는다."""
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -242,6 +242,48 @@ class LabelHistoryTests(TestCase):
         self.assertEqual(set(CustomerShipLabel.objects.values_list('reprint_count', flat=True)), {0})
         self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk], 'reissue': '1'})
         self.assertEqual(set(CustomerShipLabel.objects.values_list('reprint_count', flat=True)), {1})
+
+    def test_voiding_frees_the_numbers_and_keeps_the_record(self):
+        from .models import CustomerShipLabel, CustomerShipListEvent
+        void_url = reverse('material:customer_shipping_labels_void')
+        row = self.add(6000)                                                     # 3박스 → 1~3
+        self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk]})
+        self.assertEqual(self.numbers(), [(1, 3, [1, 2, 3])])
+        self.client.post(void_url, {'date': DAY.isoformat(), 'row': [row.pk]})
+        self.assertEqual(self.numbers(), [(1, 3, [])])                           # 다시 미발행, 번호는 그대로 1~3
+        self.assertEqual(CustomerShipLabel.objects.filter(voided_at__isnull=False).count(), 3)
+        self.assertTrue(CustomerShipListEvent.objects.filter(action='label_void').exists())
+        self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk]})          # 같은 번호로 다시 발행
+        self.assertEqual(self.numbers(), [(1, 3, [1, 2, 3])])
+        self.assertEqual(CustomerShipLabel.objects.filter(voided_at__isnull=True).count(), 3)
+        self.assertEqual(CustomerShipLabel.objects.count(), 6)                    # 취소한 기록 3장은 남는다
+        self.assertEqual(self.excel([1, 2, 3, 4], DAY), (1, 3))                   # 엑셀 파일을 다시 올려도 되살아나지 않는다
+
+    def test_a_voided_lot_starts_from_one_again_on_a_later_day(self):
+        row = self.add(4000)
+        self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk]})
+        self.client.post(reverse('material:customer_shipping_labels_void'), {'date': DAY.isoformat(), 'row': [row.pk]})
+        row.delete()
+        self.add(4000, day=DAY + timedelta(days=1))
+        self.assertEqual(self.numbers(DAY + timedelta(days=1)), [(1, 2, [])])                       # 취소하지 않았다면 3~4가 됐을 것이다
+
+    def test_a_row_with_issued_labels_cannot_be_removed_until_they_are_voided(self):
+        row = self.add(4000)
+        remove = reverse('material:customer_shipping_list_delete', args=[row.pk])
+        self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk]})
+        self.client.post(remove)
+        self.assertTrue(CustomerShipListRow.objects.filter(pk=row.pk).exists())  # 발행된 줄은 빠지지 않는다
+        self.client.post(reverse('material:customer_shipping_labels_void'), {'date': DAY.isoformat(), 'row': [row.pk]})
+        self.client.post(remove)
+        self.assertFalse(CustomerShipListRow.objects.filter(pk=row.pk).exists())
+
+    def test_voiding_is_refused_on_a_closed_day(self):
+        from .models import CustomerShipLabel, CustomerShipListClose
+        row = self.add(4000)
+        self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk]})
+        CustomerShipListClose.objects.create(ship_date=DAY, closed_by=self.user)
+        self.client.post(reverse('material:customer_shipping_labels_void'), {'date': DAY.isoformat(), 'row': [row.pk]})
+        self.assertEqual(CustomerShipLabel.objects.filter(voided_at__isnull=False).count(), 0)
 
     def test_a_label_can_be_reissued_again_and_again_and_the_print_window_has_its_own_button(self):
         # 재발행 화면에서 인쇄 창이 자동으로 안 열린 적이 있다: 직접 여는 단추를 항상 같이 둔다

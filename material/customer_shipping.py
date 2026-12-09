@@ -994,6 +994,12 @@ def customer_shipping_list_delete(request, row_id):
         messages.error(request, f'{ship_date:%Y-%m-%d} 출하리스트는 마감되어 줄을 뺄 수 없습니다. '
                                 '고치려면 먼저 [마감 해제]를 눌러 주세요.')
         return _back('list', date=ship_date.isoformat())
+    # 라벨을 발행한 줄은 발행을 취소하기 전에는 뺄 수 없다: 그냥 빼면 뽑아 둔 라벨의 번호가 주인 없이 남는다
+    line = next((entry for entry in shipping_list(ship_date, _items())['lines'] if entry['row'].pk == row.pk), None)
+    if line and line['issued']:
+        messages.error(request, f'{label} 줄은 라벨 {len(line["issued"]):,}장이 발행되어 있어 뺄 수 없습니다. '
+                                '[라벨] 화면에서 이 줄을 골라 [발행 취소]를 한 뒤 빼 주세요.')
+        return _back('list', date=ship_date.isoformat())
     day_rows = list(_day_rows(ship_date))
     if not any(other.part_no == row.part_no for other in day_rows if other.pk != row.pk):
         # 이 품번의 마지막 줄을 빼는 것이면 자리를 기억해 둔다: 고쳐서 다시 넣을 때 맨 아래가 아니라 제자리로 들어가게

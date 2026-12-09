@@ -31,6 +31,7 @@ urlpatterns = [
     path('customer-shipping/excel/', customer_shipping.customer_shipping_excel, name='customer_shipping_excel'),
     path('customer-shipping/labels/', shipping_labels.customer_shipping_labels, name='customer_shipping_labels'),
     path('customer-shipping/labels/issue/', shipping_labels.customer_shipping_labels_issue, name='customer_shipping_labels_issue'),
+    path('customer-shipping/labels/void/', shipping_labels.customer_shipping_labels_void, name='customer_shipping_labels_void'),
     path('customer-shipping/labels/history/', shipping_labels.customer_shipping_labels_history, name='customer_shipping_labels_history'),
     path('customer-shipping/labels/printer-setup/', shipping_labels.customer_shipping_labels_printer_setup, name='customer_shipping_labels_printer_setup'),
     path('customer-shipping/overseas/upload/', overseas_orders.customer_overseas_upload, name='customer_overseas_upload'),

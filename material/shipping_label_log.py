@@ -14,6 +14,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from django.db import transaction
+from django.utils import timezone
 from django.db.models import Count, Max
 
 from .models import CustomerShipLabel
@@ -63,7 +64,7 @@ def label_state(ship_date, rows):
         return state
     wanted = {(row.part_no, row.lot_date) for row in rows}
     row_ids = {row.pk for row in rows}
-    labels = (CustomerShipLabel.objects.filter(customer=CUSTOMER, part_no__in=parts)
+    labels = (CustomerShipLabel.objects.filter(customer=CUSTOMER, part_no__in=parts, voided_at__isnull=True)
               .values_list('part_no', 'lot_date', 'serial', 'ship_date', 'list_row_id'))
     for part_no, lot_date, serial, day, row_id in labels.iterator():
         key = (part_no, lot_date)
@@ -87,17 +88,28 @@ def last_issued(pairs):
     parts = {part_no for part_no, _lot in pairs}
     if not parts:
         return {}
-    found = (CustomerShipLabel.objects.filter(customer=CUSTOMER, part_no__in=parts)
+    found = (CustomerShipLabel.objects.filter(customer=CUSTOMER, part_no__in=parts, voided_at__isnull=True)
              .values_list('part_no', 'lot_date').annotate(last=Max('serial')).order_by())
     return {(part_no, lot_date): last for part_no, lot_date, last in found if (part_no, lot_date) in pairs}
 
 
 def history_counts():
-    """발행내역에 쌓인 라벨 수 {'total', 'excel', 'web', 'last_day'}."""
-    counts = dict(CustomerShipLabel.objects.filter(customer=CUSTOMER).values_list('source').annotate(n=Count('id')))
-    last = CustomerShipLabel.objects.filter(customer=CUSTOMER).aggregate(day=Max('ship_date'))['day']
+    """발행내역에 쌓인 라벨 수 {'total', 'excel', 'web', 'last_day', 'voided'}. 취소한 라벨은 voided에만 센다."""
+    live = CustomerShipLabel.objects.filter(customer=CUSTOMER, voided_at__isnull=True)
+    counts = dict(live.values_list('source').annotate(n=Count('id')))
     return {'total': sum(counts.values()), 'excel': counts.get('excel', 0), 'web': counts.get('web', 0),
-            'last_day': last}
+            'last_day': live.aggregate(day=Max('ship_date'))['day'],
+            'voided': CustomerShipLabel.objects.filter(customer=CUSTOMER, voided_at__isnull=False).count()}
+
+
+def void_serials(part_no, lot_date, serials, user):
+    """발행 취소: 그 번호의 라벨을 취소 표시한다. 기록은 남고, 번호는 다음 출하 때 다시 쓰인다. 돌려주는 값: 취소한 수"""
+    if not serials:
+        return 0
+    return (CustomerShipLabel.objects
+            .filter(customer=CUSTOMER, part_no=part_no, lot_date=lot_date, serial__in=list(serials),
+                    voided_at__isnull=True)
+            .update(voided_at=timezone.now(), voided_by=user if getattr(user, 'pk', None) else None))
 
 
 def _lot_day(value):
@@ -145,7 +157,9 @@ def read_label_history(workbook):
 
 @transaction.atomic
 def save_label_history(labels, user):
-    """읽은 엑셀 발행내역을 넣는다. 이미 있는 번호(품번·LOT·시리얼)는 건드리지 않는다. 돌려주는 값: (넣은 수, 이미 있던 수)"""
+    """읽은 엑셀 발행내역을 넣는다. 이미 있는 번호(품번·LOT·시리얼)는 건드리지 않는다. 돌려주는 값: (넣은 수, 이미 있던 수)
+
+    웹에서 발행을 취소한 번호도 '이미 있는 번호'다: 같은 파일을 다시 올려도 취소한 라벨이 되살아나지 않는다."""
     have = set(CustomerShipLabel.objects.filter(customer=CUSTOMER).values_list('part_no', 'lot_date', 'serial'))
     fresh = []
     for label in labels:

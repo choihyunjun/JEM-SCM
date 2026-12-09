@@ -27,7 +27,7 @@ from orders.access import has_permission
 from orders.decorators import wms_permission_required
 from .customer_shipping import CUSTOMER, EDIT, VIEW, _day, _items, shipping_list
 from .models import CustomerShipLabel
-from .shipping_label_log import history_counts, read_label_history, save_label_history
+from .shipping_label_log import history_counts, read_label_history, save_label_history, void_serials
 
 PER_SHEET = 4                   # A4 가로 한 장에 4개 (좌상 → 좌하 → 우상 → 우하, 엑셀 양식과 같은 순서)
 MAX_LABELS = 2000               # 한 번에 만들 라벨 수의 한도 (수량을 잘못 넣은 줄 때문에 화면이 멈추지 않게)
@@ -210,7 +210,8 @@ def issue_labels(ship_date, items, row_ids, user, reissue=False):
             if line['issued']:
                 # 엑셀로 찍었거나 뺀 줄에 남아 있던 같은 번호의 라벨을 이 줄의 것으로 묶고, 다시 찍은 횟수를 올린다
                 (CustomerShipLabel.objects
-                 .filter(customer=CUSTOMER, part_no=row.part_no, lot_date=row.lot_date, serial__in=line['issued'])
+                 .filter(customer=CUSTOMER, part_no=row.part_no, lot_date=row.lot_date, serial__in=line['issued'],
+                         voided_at__isnull=True)
                  .update(list_row=row, reprint_count=F('reprint_count') + 1, last_printed_at=now))
         return fresh, again
 
@@ -239,6 +240,54 @@ def customer_shipping_labels_issue(request):
     parts = ([f'새로 발행 {fresh:,}장'] if fresh else []) + ([f'재발행 {again:,}장'] if again else [])
     messages.success(request, ' · '.join(parts) + '. 발행내역에 기록했습니다.')
     return _label_page(ship_date, picked, pack, print=1)
+
+
+def void_labels(ship_date, items, row_ids, user):
+    """고른 줄의 발행을 취소한다. 돌려주는 값: 취소한 라벨 수. 마감한 출하일이면 ValueError.
+
+    취소한 번호는 발행하지 않은 것으로 돌아가 그 줄이 다시 '미발행'이 되고, 다음에 같은 번호로 발행할 수 있다.
+    이미 뽑은 종이 라벨은 사람이 폐기해야 한다: 폐기하지 않고 붙여 내보내면 같은 번호가 두 번 나간다.
+    """
+    from .shipping_close import closed_state, record_event
+    if closed_state(ship_date):
+        raise ValueError(f'{ship_date:%Y-%m-%d} 출하리스트는 마감되어 발행을 취소할 수 없습니다. 먼저 [마감 해제]를 해 주세요.')
+    with transaction.atomic():
+        labels = day_labels(ship_date, items, row_ids)
+        count = 0
+        for entry in labels['rows']:
+            line = entry['line']
+            if not entry['chosen'] or not line['issued']:
+                continue
+            row = line['row']
+            done = void_serials(row.part_no, row.lot_date, line['issued'], user)
+            if done:
+                count += done
+                record_event(ship_date, 'label_void',
+                             f'{row.part_no} · LOT {row.lot_date:%Y-%m-%d} · 시리얼 {min(line["issued"])}~{max(line["issued"])} · {done}장',
+                             user)
+        return count
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def customer_shipping_labels_void(request):
+    """[발행 취소]: 고른 줄의 발행한 라벨을 취소한다."""
+    ship_date = _day(request.POST.get('date')) or timezone.localdate()
+    picked = _picked(request.POST.getlist('row'))
+    if not picked:
+        messages.error(request, '발행을 취소할 줄을 골라 주세요.')
+        return _label_page(ship_date)
+    try:
+        count = void_labels(ship_date, _items(), picked, request.user)
+    except ValueError as error:
+        messages.error(request, str(error))
+        return _label_page(ship_date)
+    if count:
+        messages.success(request, f'라벨 {count:,}장의 발행을 취소했습니다. 이미 뽑은 라벨은 폐기해 주세요. '
+                                  '그 번호는 다음에 발행할 때 다시 쓰입니다.')
+    else:
+        messages.error(request, '고른 줄에 발행한 라벨이 없습니다.')
+    return _label_page(ship_date)
 
 
 @require_POST

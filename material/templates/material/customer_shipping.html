@@ -357,7 +357,8 @@
                             <span class="text-muted" title="마감된 출하일입니다. 고치려면 [마감 해제]를 눌러 주세요."><i class="bi bi-lock-fill"></i></span>
                             {% else %}
                             <form method="post" action="{% url 'material:customer_shipping_list_delete' line.row.pk %}" class="d-inline"
-                                  onsubmit="return confirm('{% if ship.has_invoice and line.invoice.state == 'same' %}송장과 일치한 줄입니다. {% endif %}이 줄을 출하리스트에서 뺍니다. 아래 줄의 시리얼은 다시 계산됩니다. 계속할까요?');">
+                                  {% if line.issued %}onsubmit="alert('이 줄은 라벨 {{ line.issued|length }}장이 발행되어 있어 뺄 수 없습니다.\n\n[라벨] 화면에서 이 줄을 골라 [발행 취소]를 한 뒤 빼 주세요.'); return false;"
+                                  {% else %}onsubmit="return confirm('{% if ship.has_invoice and line.invoice.state == 'same' %}송장과 일치한 줄입니다. {% endif %}이 줄을 출하리스트에서 뺍니다. 아래 줄의 시리얼은 다시 계산됩니다. 계속할까요?');"{% endif %}>
                                 {% csrf_token %}
                                 <button class="btn btn-sm btn-outline-secondary">빼기</button>
                             </form>
@@ -875,6 +876,7 @@
                             {% if event.action == 'close' %}<span class="dtl-pill slate">출하 마감</span>
                             {% elif event.action == 'reopen' %}<span class="dtl-pill amber">마감 해제</span>
                             {% elif event.action == 'denied' %}<span class="dtl-pill red">해제 실패</span>
+                            {% elif event.action == 'label_void' %}<span class="dtl-pill amber">라벨 발행 취소</span>
                             {% else %}<span class="dtl-pill red">줄 빼기</span>{% endif %}
                         </td>
                         <td>{{ event.detail }}</td>
