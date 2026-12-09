@@ -105,7 +105,10 @@ class ShippingLabelTests(TestCase):
         page = self.client.get(self.url, {'date': DAY.isoformat()})
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'PRKC02-11185Q900S20261124B0001')
-        self.assertContains(page, '<rect', count=len(code128_bars('PRKC02-11185Q900S20261124B0001')['bars']))
+        # 화면에는 위치 맞추기용 견본 라벨 4장의 바코드도 같이 들어 있다
+        sample = 4 * len(code128_bars('PTEST-LABELQ0S00000000B0000')['bars'])
+        self.assertContains(page, '<rect', count=sample + len(code128_bars('PRKC02-11185Q900S20261124B0001')['bars']))
+        self.assertContains(page, '테스트 페이지 인쇄')
         self.assertContains(page, 'MADE IN KOREA')
         self.assertContains(page, 'id="labelShiftX"')                            # 인쇄 위치 조정 칸
         self.assertNotContains(page, '{#')
@@ -239,3 +242,15 @@ class LabelHistoryTests(TestCase):
         self.assertEqual(set(CustomerShipLabel.objects.values_list('reprint_count', flat=True)), {0})
         self.client.post(self.issue_url, {'date': DAY.isoformat(), 'row': [row.pk], 'reissue': '1'})
         self.assertEqual(set(CustomerShipLabel.objects.values_list('reprint_count', flat=True)), {1})
+
+
+class LabelTestPageTests(TestCase):
+    def test_test_page_uses_sample_values_and_records_nothing(self):
+        from material.models import CustomerShipLabel
+        from material.shipping_labels import test_labels
+
+        labels = test_labels()
+        self.assertEqual(len(labels), 4)
+        self.assertEqual(labels[0]['text'], 'PTEST-LABELQ0S00000000B0000')
+        self.assertTrue(labels[0]['barcode']['bars'])
+        self.assertEqual(CustomerShipLabel.objects.count(), 0)

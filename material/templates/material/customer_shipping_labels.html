@@ -45,6 +45,12 @@
         .history button { height: 32px; padding: 0 12px; }
         .sheet .draft-mark { position: absolute; left: 0; right: 0; top: 4mm; text-align: center; font-size: 12pt; font-weight: bold; color: #b02a37; }
         .label.draft { opacity: 0.45; }
+        .sheet.test { display: none; }
+        body.testing .sheet, body.testing .empty { display: none; }
+        body.testing .sheet.test { display: block; }
+        .test-note { position: absolute; left: 0; right: 0; top: 7mm; text-align: center; font-size: 10pt; font-weight: bold; }
+        .printer { margin-top: 10px; padding-top: 10px; border-top: 1px solid #dee2e6; font-size: 13px; }
+        .printer ol { margin: 6px 0 0 20px; color: #495057; line-height: 1.7; }
         .empty { padding: 60px 20px; text-align: center; color: #495057; }
 
         .sheet { position: relative; width: 297mm; height: 209.5mm; background: #fff; margin: 16px auto; box-shadow: 0 1px 6px rgba(0,0,0,.25); overflow: hidden; }
@@ -76,6 +82,7 @@
             /* 아직 발행하지 않은 라벨은 인쇄되지 않는다: 발행내역에 기록 없이 찍혀 나가면 번호가 겹칠 수 있다 */
             .label.draft, .draft-mark { display: none; }
             .sheet.all-draft { display: none; }
+            body.testing .sheet.test { break-after: auto; page-break-after: auto; }
         }
     </style>
 </head>
@@ -130,9 +137,10 @@
         <label>아래로 <input type="number" id="labelShiftY" step="0.5" min="-30" max="30" value="0"> mm</label>
         <button type="button" id="labelShiftSave">이 위치 저장</button>
         <button type="button" id="labelShiftReset">0으로 되돌리기</button>
+        <button type="button" id="labelTestPrint">테스트 페이지 인쇄</button>
         <span class="state" id="labelShiftState"></span>
     </div>
-    <div class="note">라벨 4개가 한 묶음으로 같이 움직입니다. 왼쪽·위로 옮기려면 음수(-)를 넣습니다. 저장한 위치는 이 PC의 이 브라우저에 남아 다음에도 그대로 적용됩니다.</div>
+    <div class="note">라벨 4개가 한 묶음으로 같이 움직입니다. 왼쪽·위로 옮기려면 음수(-)를 넣습니다. 저장한 위치는 이 PC의 이 브라우저에 남아 다음에도 그대로 적용됩니다. <strong>[테스트 페이지 인쇄]</strong>는 지금 넣은 위치로 견본 라벨 4개만 찍습니다. 발행내역에 남지 않고 번호도 쓰지 않으니, 맞을 때까지 여러 번 찍어도 됩니다.</div>
     {% if labels.problem_count %}<div class="warn">바코드를 만들 수 없는 라벨이 {{ labels.problem_count }}장 있습니다. 품번에 한글이나 특수 글자가 있는지 확인해 주세요.</div>{% endif %}
     {% if labels.part_filled_count %}<div class="note">덜 찬 박스 {{ labels.part_filled_count }}장은 기준 포장수량이 아니라 출하리스트에 등록한 실제 수량으로 찍힙니다.</div>{% endif %}
     <div class="history">
@@ -147,24 +155,27 @@
         <span class="state">엑셀 라벨 프로그램 파일을 그대로 올리면 그동안 찍은 라벨이 들어갑니다. 이미 있는 번호는 건너뜁니다.</span>
         {% endif %}
     </div>
-    <div class="note">인쇄 창에서 용지 A4 · 방향 가로 · 배율 100%(실제 크기) · 여백 없음으로 맞춰 주세요. 배율이 바뀌면 바코드 굵기가 달라집니다.</div>
+    <div class="printer">
+        <strong>프린터 설정</strong> <span class="state">프린터를 고르고 설정하는 곳은 [테스트 페이지 인쇄]나 [발행하고 인쇄]를 누르면 열리는 인쇄 창입니다. 한 번 맞춰 두면 브라우저가 기억합니다.</span>
+        <ol>
+            <li>대상(프린터): 라벨을 찍는 프린터</li>
+            <li>용지 A4 · 방향 가로 (이 화면이 가로로 요청하므로 보통 자동으로 잡힙니다)</li>
+            <li>설정 더보기 → 여백 <strong>없음</strong> · 배율 <strong>100</strong> (기본값 또는 실제 크기) · 머리글과 바닥글 끔</li>
+            <li>용지 종류·급지함(수동 급지 등)은 인쇄 창 맨 아래 「시스템 대화상자를 사용하여 인쇄」에서 프린터 속성으로 정합니다</li>
+        </ol>
+    </div>
+    <div class="note">배율이 100이 아니면 라벨 크기와 바코드 굵기가 달라집니다.</div>
 </div>
 
+<div class="sheet test"><div class="test-note">테스트 페이지 · 위치 <span id="labelTestShift"></span> · 실제 라벨이 아닙니다</div><div class="set">
+    {% for label in test_labels %}
+    {% include "material/_customer_shipping_label.html" with slot=forloop.counter %}
+    {% endfor %}
+</div></div>
 {% for sheet in labels.sheets %}
 <div class="sheet"><div class="set">
     {% for label in sheet %}
-    <div class="label slot-{{ forloop.counter }} {% if not label.issued %}draft{% endif %}">
-        <div class="line"><div class="head">P/NO</div><div class="value">{{ label.part_no }}</div></div>
-        <div class="line"><div class="head">품명</div><div class="value name">{{ label.part_name }}</div></div>
-        <div class="line"><div class="head">QTY</div><div class="value">{{ label.quantity|intcomma }}</div></div>
-        <div class="line"><div class="head small">LOT NO</div><div class="value">{{ label.lot_text }}</div><div class="serial">{{ label.serial }}</div></div>
-        <div class="code">
-            {% if label.barcode %}
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ label.barcode.modules }} 10" preserveAspectRatio="none" shape-rendering="crispEdges" style="width: calc(var(--module) * {{ label.barcode.modules }});" role="img" aria-label="{{ label.text }}">{% for left, width in label.barcode.bars %}<rect x="{{ left }}" y="0" width="{{ width }}" height="10"/>{% endfor %}</svg>
-            {% else %}<span class="problem">{{ label.problem }}</span>{% endif %}
-        </div>
-        <div class="text">{{ label.text }}<span class="made">MADE IN KOREA</span></div>
-    </div>
+    {% include "material/_customer_shipping_label.html" with slot=forloop.counter %}
     {% endfor %}
 </div></div>
 {% empty %}
@@ -195,7 +206,7 @@
         });
     }
     // 한 장의 라벨이 전부 미발행이면 그 장은 인쇄에서 뺀다 (빈 종이가 나오지 않게)
-    document.querySelectorAll('.sheet').forEach(function (sheet) {
+    document.querySelectorAll('.sheet:not(.test)').forEach(function (sheet) {
         if (!sheet.querySelector('.label:not(.draft)')) { sheet.classList.add('all-draft'); }
     });
     {% if print_now %}window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 300); });{% endif %}
@@ -220,6 +231,7 @@
         var x = clean(boxX.value), y = clean(boxY.value), kept = saved();
         document.documentElement.style.setProperty('--shift-x', x + 'mm');
         document.documentElement.style.setProperty('--shift-y', y + 'mm');
+        document.getElementById('labelTestShift').textContent = '오른쪽 ' + x + 'mm, 아래 ' + y + 'mm';
         state.textContent = (x === kept.x && y === kept.y) ? (x || y ? '저장된 위치입니다.' : '') : '아직 저장하지 않았습니다.';
     }
     var first = saved();
@@ -234,6 +246,12 @@
             apply();
         } catch (error) { state.textContent = '이 브라우저에서는 저장할 수 없습니다.'; }
     });
+    // 테스트 페이지: 견본 라벨 한 장만 보이게 바꿔 인쇄 창을 열고, 창이 닫히면 원래 화면으로 돌아온다. 서버에는 아무것도 보내지 않는다.
+    document.getElementById('labelTestPrint').addEventListener('click', function () {
+        document.body.classList.add('testing');
+        window.print();
+    });
+    window.addEventListener('afterprint', function () { document.body.classList.remove('testing'); });
     document.getElementById('labelShiftReset').addEventListener('click', function () {
         boxX.value = 0;
         boxY.value = 0;

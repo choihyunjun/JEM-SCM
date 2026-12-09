@@ -99,6 +99,15 @@ def line_labels(line):
     return labels
 
 
+def test_labels():
+    """위치 맞추기용 견본 라벨 4장. 발행내역과 무관하고, 실제 품번·번호와 헷갈리지 않는 값만 쓴다."""
+    text = label_text('TEST-LABEL', 0, '00000000', 0)
+    label = {'part_no': 'TEST-LABEL', 'part_name': '위치 확인용 (실제 라벨 아님)', 'quantity': 0,
+             'lot_text': '00000000', 'serial': '0000', 'text': text, 'number': 0, 'issued': True,
+             'part_filled': False, 'barcode': code128_bars(text), 'problem': ''}
+    return [label] * PER_SHEET
+
+
 def day_labels(ship_date, items, row_ids=None, pack=False):
     """그날 출하리스트의 라벨. row_ids를 주면 그 줄만 찍는다.
 
@@ -163,6 +172,7 @@ def customer_shipping_labels(request):
     return render(request, 'material/customer_shipping_labels.html', {
         'ship_date': ship_date, 'labels': labels, 'pack': pack, 'picked': bool(picked),
         'can_edit': has_permission(request.user, EDIT), 'history': history_counts(),
+        'test_labels': test_labels(),
         'print_now': request.GET.get('print') == '1' and labels['label_count'] and not labels['new_count'],
     })
 
