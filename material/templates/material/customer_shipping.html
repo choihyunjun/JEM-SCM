@@ -14,6 +14,10 @@
     .cs-table td { font-size: 0.88rem; vertical-align: middle; }
     .cs-table .cs-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .cs-table .cs-sub { font-size: 0.75rem; color: #9ca3af; }
+    .cs-table th.cs-sort { cursor: pointer; user-select: none; }
+    .cs-table th.cs-sort:hover, .cs-table th.cs-sort.is-sorted { color: var(--erp-ink, #111827); }
+    .cs-table th.cs-sort .bi { font-size: 0.7rem; margin-left: 0.2rem; opacity: 0.45; }
+    .cs-table th.cs-sort.is-sorted .bi { opacity: 1; }
     .cs-tile-note { font-size: 0.75rem; color: #9ca3af; margin-top: 0.25rem; }
     /* 한 줄에 놓인 입력 칸과 단추 높이 맞춤 (공용 테마가 단추 최소 높이를 강제하므로 min-height도 같이 지정) */
     .cs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
@@ -751,20 +755,20 @@
             </div>
         </div>
         <div class="table-responsive">
-            <table class="table table-hover mb-0 cs-table">
+            <table class="table table-hover mb-0 cs-table" id="csItemTable">
                 <thead class="table-light">
                     <tr>
-                        <th class="ps-3">진영 품번</th>
-                        <th>고객 품번</th>
-                        <th>품명</th>
-                        <th>구분</th>
-                        <th class="cs-num">박스 포장수량</th>
-                        <th class="cs-num">소포장 수량</th>
-                        <th class="cs-num">최대 적재 단수</th>
-                        <th>박스 종류</th>
-                        <th>양산 일정</th>
-                        <th>설변일</th>
-                        <th>기본 도착처</th>
+                        <th class="ps-3 cs-sort">진영 품번</th>
+                        <th class="cs-sort">고객 품번</th>
+                        <th class="cs-sort">품명</th>
+                        <th class="cs-sort">구분</th>
+                        <th class="cs-num cs-sort" data-sort="num">박스 포장수량</th>
+                        <th class="cs-num cs-sort" data-sort="num">소포장 수량</th>
+                        <th class="cs-num cs-sort" data-sort="num">최대 적재 단수</th>
+                        <th class="cs-sort">박스 종류</th>
+                        <th class="cs-sort">양산 일정</th>
+                        <th class="cs-sort">설변일</th>
+                        <th class="cs-sort">기본 도착처</th>
                         {% if can_edit %}<th class="pe-3"></th>{% endif %}
                     </tr>
                 </thead>
@@ -1288,6 +1292,56 @@
             }
             button.disabled = true;
             button.textContent = '올리는 중…';
+        });
+    }
+
+    // 기준정보: 제목 줄을 누르면 그 칸으로 정렬한다 (오름차순 → 내림차순 → 원래 순서). 빈 값은 늘 맨 아래.
+    var itemTable = document.getElementById('csItemTable');
+    if (itemTable && itemTable.querySelector('tbody td:not([colspan])')) {
+        var itemBody = itemTable.tBodies[0];
+        var itemRows = Array.prototype.slice.call(itemBody.rows);      // 처음 순서 (정렬 순서 값 기준)
+        var sortHeads = Array.prototype.slice.call(itemTable.querySelectorAll('th.cs-sort'));
+        var sortState = { index: -1, dir: 0 };
+        var cellValue = function (row, index, numeric) {
+            var text = row.cells[index].textContent.trim();
+            if (text === '-' || text === '미입력') { return null; }
+            if (!numeric) { return text; }
+            var number = parseFloat(text.replace(/,/g, ''));
+            return isNaN(number) ? null : number;
+        };
+        var applySort = function () {
+            var rows = itemRows.slice();
+            if (sortState.dir !== 0) {
+                var index = sortState.index;
+                var numeric = sortHeads[index].getAttribute('data-sort') === 'num';
+                rows.sort(function (a, b) {
+                    var x = cellValue(a, index, numeric), y = cellValue(b, index, numeric);
+                    if (x === null || y === null) { return x === y ? 0 : (x === null ? 1 : -1); }
+                    var diff = numeric ? x - y : x.localeCompare(y, 'ko', { numeric: true });
+                    return diff * sortState.dir;
+                });
+            }
+            rows.forEach(function (row) { itemBody.appendChild(row); });
+            sortHeads.forEach(function (head, i) {
+                var on = sortState.dir !== 0 && i === sortState.index;
+                head.classList.toggle('is-sorted', on);
+                head.setAttribute('aria-sort', on ? (sortState.dir === 1 ? 'ascending' : 'descending') : 'none');
+                head.querySelector('.bi').className = 'bi ' + (on ? (sortState.dir === 1 ? 'bi-caret-up-fill' : 'bi-caret-down-fill') : 'bi-arrow-down-up');
+            });
+        };
+        sortHeads.forEach(function (head, i) {
+            head.insertAdjacentHTML('beforeend', '<i class="bi bi-arrow-down-up" aria-hidden="true"></i>');
+            head.title = '누르면 정렬합니다';
+            head.tabIndex = 0;
+            var toggle = function () {
+                if (sortState.index !== i) { sortState = { index: i, dir: 1 }; }
+                else { sortState.dir = sortState.dir === 1 ? -1 : (sortState.dir === -1 ? 0 : 1); }
+                applySort();
+            };
+            head.addEventListener('click', toggle);
+            head.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
+            });
         });
     }
 
