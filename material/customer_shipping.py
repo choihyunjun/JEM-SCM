@@ -857,7 +857,10 @@ def customer_shipping(request):
         day_plan = plan_rows(ship_date)                          # 그리고 이 날 출하 계획 (박스 수·파렛트)
         for hint in ship['hints']:
             hint['left'], hint['left_boxes'] = backlog_left.get(hint['item'].part_no, (None, None))
-            hint['plan'] = day_plan.get(hint['item'].part_no)
+            part_plan = day_plan.get(hint['item'].part_no, [])
+            hint['plan_boxes'] = sum(row.boxes for row in part_plan) or ''
+            hint['plan_pallets'] = ', '.join(str(number) for number in sorted({row.pallet_no for row in part_plan
+                                                                               if row.pallet_no}))
         # 입력 칸에 남겨 둘 값: 방금 넣은 품번, 그리고 이 날 리스트에 마지막으로 넣은 줄의 도착처
         keep_part = request.GET.get('part')
         keep_dest = request.GET.get('dest')

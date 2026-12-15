@@ -2044,6 +2044,7 @@ class CustomerBacklogRow(models.Model):
 
 class CustomerShipPlanRow(models.Model):
     """출하 계획 한 줄: 그날 그 품목을 몇 박스, 어느 파렛트에 실어 어디로 보낼지. LOT은 아직 모른다.
+    한 품목을 여러 파렛트·도착처로 나눠 보낼 수 있어서, 같은 날 같은 품목의 줄이 여러 개일 수 있다.
     전개용 출하리스트(현장에 주는 표)를 여기서 만든다. 출하리스트(CustomerShipListRow)와는 따로다."""
     customer = models.CharField("고객사", max_length=30, default='경신')
     ship_date = models.DateField("출하일")
@@ -2057,8 +2058,8 @@ class CustomerShipPlanRow(models.Model):
     class Meta:
         verbose_name = "고객 출하 계획 줄"
         verbose_name_plural = "고객 출하 계획 줄"
-        ordering = ['ship_date', 'pallet_no', 'id']
-        constraints = [models.UniqueConstraint(fields=['customer', 'ship_date', 'part_no'], name='uniq_customer_ship_plan')]
+        ordering = ['ship_date', 'id']
+        indexes = [models.Index(fields=['customer', 'ship_date'], name='cship_plan_date_idx')]
 
     def __str__(self):
         return f"{self.ship_date} {self.part_no} {self.boxes}박스"

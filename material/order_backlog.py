@@ -122,10 +122,10 @@ def planned_since(upload, items):
         return {}
     since = timezone.localtime(upload.uploaded_at).date()
     box_qty = {item.part_no: item.box_qty for item in items}
-    by_day = {}
+    by_day = defaultdict(int)
     for ship_date, part_no, boxes in (CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date__gte=since)
                                       .values_list('ship_date', 'part_no', 'boxes')):
-        by_day[(ship_date, part_no)] = boxes * box_qty.get(part_no, 0)
+        by_day[(ship_date, part_no)] += boxes * box_qty.get(part_no, 0)
     for ship_date, part_no, total in (CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date__gte=since)
                                       .values_list('ship_date', 'part_no').annotate(total=Sum('quantity'))):
         by_day[(ship_date, part_no)] = total
@@ -141,8 +141,10 @@ def backlog_status(items, word='', show_all=False, plan_date=None):
     돌려주는 값: {'upload': 올린 기록(없으면 None), 'since': 올린 날, 'lines': [...], 'shown': 보이는 품목 수,
                  'open_qty'·'planned'·'left': 합계, 'unknown': 기준정보에 없는 품번들,
                  'parts': 검색 칸 목록에 쓸 품번들}
-    남은 수량이 없는 품목은 show_all일 때만 보인다 (그날 계획이 있는 품목은 늘 보인다). 순서는 납기가 빠른 품목부터.
-    줄의 'plan' = 그날 출하 계획 줄(없으면 None), 'plan_boxes'·'plan_pallets' = 보이는 줄의 계획 박스 합계·파렛트 수.
+    남은 수량이 없는 품목은 show_all일 때만 보인다 (그날 계획이 있는 품목은 늘 보인다).
+    순서는 기준정보에 놓인 순서 (쓰던 엑셀과 같다), 기준정보에 없는 품번은 맨 아래.
+    줄의 'plans' = 그날 출하 계획 줄들, 'plan_lines' = 입력 칸에 그릴 줄(계획이 없으면 빈 줄 하나),
+    'plan_boxes' = 그 품목의 계획 박스 합계. 결과의 'plan_boxes'·'plan_pallets' = 그날 계획 전체의 박스 합계·파렛트 수.
     """
     upload = latest_upload()
     result = {'upload': upload, 'since': None, 'lines': [], 'shown': 0, 'hidden': 0, 'open_qty': 0, 'planned': 0,
@@ -152,8 +154,11 @@ def backlog_status(items, word='', show_all=False, plan_date=None):
     result['since'] = timezone.localtime(upload.uploaded_at).date()
     by_part = {item.part_no: item for item in items}
     planned = planned_since(upload, items)
-    day_plan = ({row.part_no: row for row in CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=plan_date)}
-                if plan_date else {})
+    day_plan = defaultdict(list)
+    if plan_date:
+        for row in CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=plan_date).order_by('id'):
+            day_plan[row.part_no].append(row)
+    order = {item.part_no: index for index, item in enumerate(items)}
     groups = defaultdict(list)
     for row in upload.rows.all():
         groups[row.part_no].append(row)
@@ -186,18 +191,20 @@ def backlog_status(items, word='', show_all=False, plan_date=None):
             'dues': [{'date': day, 'quantity': entry['quantity'], 'boxes': _boxes(entry['quantity'], box_qty),
                       'overseas': entry['overseas']} for day, entry in sorted(dues.items())],
             'first_due': min(dues) if dues else None,
-            'plan': day_plan.get(part_no),
+            'plans': day_plan.get(part_no, []), 'plan_lines': day_plan.get(part_no) or [None],
+            'plan_boxes': sum(row.boxes for row in day_plan.get(part_no, [])),
         })
-    result['hidden'] = sum(1 for line in lines if line['left'] <= 0 and not line['plan'])
+    result['hidden'] = sum(1 for line in lines if line['left'] <= 0 and not line['plans'])
     if not show_all:
-        lines = [line for line in lines if line['left'] > 0 or line['plan']]
-    lines.sort(key=lambda line: (line['first_due'] is None, line['first_due'], line['part_no']))
+        lines = [line for line in lines if line['left'] > 0 or line['plans']]
+    lines.sort(key=lambda line: (order.get(line['part_no'], len(order)), line['part_no']))
     result['parts'].sort(key=lambda part: part['code'])
     result['unknown'].sort()
     result.update(lines=lines, shown=len(lines), open_qty=sum(line['open_qty'] for line in lines),
                   planned=sum(line['planned'] for line in lines), left=sum(line['left'] for line in lines),
-                  plan_count=len(day_plan), plan_boxes=sum(row.boxes for row in day_plan.values()),
-                  plan_pallets=len({row.pallet_no for row in day_plan.values() if row.pallet_no}))
+                  plan_count=len(day_plan),
+                  plan_boxes=sum(row.boxes for rows in day_plan.values() for row in rows),
+                  plan_pallets=len({row.pallet_no for rows in day_plan.values() for row in rows if row.pallet_no}))
     return result
 
 

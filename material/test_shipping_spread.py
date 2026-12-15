@@ -37,8 +37,10 @@ class ShippingPlanTests(TestCase):
         return self.client.post(self.url, data, follow=True)
 
     def plan(self, day=DAY):
-        return {row.part_no: (row.boxes, row.pallet_no, row.destination)
-                for row in CustomerShipPlanRow.objects.filter(ship_date=day)}
+        found = {}
+        for row in CustomerShipPlanRow.objects.filter(ship_date=day).order_by('id'):
+            found.setdefault(row.part_no, []).append((row.boxes, row.pallet_no, row.destination))
+        return {part_no: lines[0] if len(lines) == 1 else lines for part_no, lines in found.items()}
 
     def test_plan_is_saved_changed_and_removed_from_the_backlog_table(self):
         self.save(('5061-0239', '20', '1', 'out'), ('CKC1C-00200', '', '', 'out'), ('5161-0251', '3', '', 'vietnam'))
@@ -46,6 +48,20 @@ class ShippingPlanTests(TestCase):
         self.save(('5061-0239', '', '1', 'out'), ('5161-0251', '5', '3', 'songdo'))       # 박스 수를 비우면 계획에서 뺀다
         self.assertEqual(self.plan(), {'5161-0251': (5, 3, 'songdo')})
         self.assertFalse(CustomerShipListRow.objects.exists())          # 출하리스트는 건드리지 않는다
+
+    def test_one_part_can_be_split_over_pallets_and_destinations(self):
+        self.save(('5061-0239', '12', '1', 'out'), ('5061-0239', '8', '2', 'out'), ('5061-0239', '', '', 'out'),
+                  ('5161-0251', '3', '3', 'vietnam'), ('5161-0251', '2', '3', 'songdo'), ('5161-0251', '1', '3', 'songdo'))
+        self.assertEqual(self.plan(), {'5061-0239': [(12, 1, 'out'), (8, 2, 'out')],
+                                       '5161-0251': [(3, 3, 'vietnam'), (2, 3, 'songdo'), (1, 3, 'songdo')]})
+        sections = {section['key']: section['rows'] for section in spread_sections(DAY, _items())}
+        self.assertEqual([(row['pallet'], row['part_no'], row['boxes']) for row in sections['out']],
+                         [(1, '5061-0239', 12), (2, '5061-0239', 8)])
+        # 같은 파렛트·같은 도착처로 두 번 넣은 것은 전개용 표에서 한 줄로 더한다
+        self.assertEqual([(row['pallet'], row['boxes'], row['overseas']) for row in sections['songdo']],
+                         [(3, 3, False), (3, 3, True)])
+        self.save(('5061-0239', '20', '1', 'out'))                  # 한 줄로 다시 넣으면 나눴던 줄은 없어진다
+        self.assertEqual(self.plan()['5061-0239'], (20, 1, 'out'))
 
     def test_a_bad_number_saves_nothing(self):
         response = self.save(('5061-0239', '20', '1', 'out'), ('CKC1C-00200', '4', '0', 'out'))
@@ -100,11 +116,21 @@ class ShippingPlanTests(TestCase):
         def line():
             return backlog_status(_items(), plan_date=today)['lines'][0]
 
-        self.assertEqual((line()['planned'], line()['left'], line()['left_boxes'], line()['plan'].boxes),
-                         (240_000, 560_000, 70, 20))
+        CustomerShipPlanRow.objects.create(ship_date=today, part_no='5061-0239', boxes=5, pallet_no=2)   # 둘째 파렛트
+        self.assertEqual((line()['planned'], line()['left'], line()['left_boxes'], line()['plan_boxes']),
+                         (280_000, 520_000, 65, 25))
         # 오늘 출하리스트를 짜면 오늘 몫은 계획 대신 출하리스트 수량으로 센다 (두 번 빠지지 않는다)
         CustomerShipListRow.objects.create(ship_date=today, part_no='5061-0239', lot_date=date(2026, 12, 1), quantity=152_000)
         self.assertEqual((line()['planned'], line()['left']), (232_000, 568_000))
+
+    def test_backlog_lines_follow_the_master_order(self):
+        rows = [{'order_no': '4501', 'order_line': f'{number:05d}', 'customer_part_no': part_no, 'part_no': part_no,
+                 'part_name': '', 'order_qty': 9_000, 'open_qty': 9_000, 'due_date': due, 'order_remark': ''}
+                for number, (part_no, due) in enumerate((('ZZ-NEW', date(2026, 12, 1)), ('5161-0251', date(2026, 12, 9)),
+                                                         ('5061-0239', date(2026, 12, 31))))]
+        save_backlog(rows, 't.xlsx', self.editor)
+        self.assertEqual([line['part_no'] for line in backlog_status(_items())['lines']],
+                         ['5061-0239', '5161-0251', 'ZZ-NEW'])          # 기준정보 순서, 기준정보에 없는 품번은 맨 아래
 
     def test_backlog_tab_shows_the_plan_inputs_and_keeps_planned_parts_visible(self):
         today = timezone.localdate()

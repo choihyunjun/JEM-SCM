@@ -14,10 +14,31 @@
     .cs-table td { font-size: 0.88rem; vertical-align: middle; }
     .cs-table .cs-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .cs-table .cs-sub { font-size: 0.75rem; color: #9ca3af; }
-    .cs-table .cs-plan-input { height: 1.9rem; min-height: 0; padding: 0 0.35rem; text-align: center; font-size: 0.85rem; }
-    .cs-table input.cs-plan-input { width: 4.2rem; }
-    .cs-table select.cs-plan-input { width: 6.2rem; text-align: left; padding-right: 1.6rem; }
-    .cs-table td.cs-plan-cell, .cs-table th.cs-plan-cell { background: #f8f9fa; }
+    /* 발주 잔량 표: 칸 너비를 정해 두고 품번 칸이 남는 너비를 가져간다. 숫자는 박스 수를 크게, 수량을 작게. */
+    #csBacklogTable { table-layout: fixed; min-width: 1080px; }
+    #csBacklogTable th, #csBacklogTable td { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+    #csBacklogTable .cs-col-snp { width: 6.5rem; }
+    #csBacklogTable .cs-col-open { width: 8rem; }
+    #csBacklogTable .cs-col-due { width: 17rem; }
+    #csBacklogTable .cs-col-plan { width: 19.5rem; }
+    #csBacklogTable .cs-col-left { width: 8.5rem; }
+    #csBacklogTable .cs-big { font-size: 0.98rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    #csBacklogTable .cs-big small { font-size: 0.72rem; font-weight: 500; color: var(--erp-muted, #6b7280); margin-left: 0.1rem; }
+    #csBacklogTable .cs-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #csBacklogTable .cs-dues { display: flex; flex-wrap: wrap; gap: 0.25rem 0.35rem; }
+    #csBacklogTable .cs-due { display: inline-flex; align-items: baseline; gap: 0.3rem; padding: 0.1rem 0.45rem; border: 1px solid var(--erp-line, #e5e7eb); border-radius: 0.35rem; font-size: 0.78rem; white-space: nowrap; font-variant-numeric: tabular-nums; background: #fff; }
+    #csBacklogTable .cs-due b { font-weight: 700; }
+    #csBacklogTable .cs-due.is-overseas { border-color: #f6c6ad; background: #fdf1ea; }
+    #csBacklogTable .cs-plan-cell { background: #f8f9fa; border-left: 1px solid var(--erp-line, #e5e7eb); border-right: 1px solid var(--erp-line, #e5e7eb); }
+    #csBacklogTable .cs-plan-line { display: grid; grid-template-columns: 6.6rem 4.4rem 4.4rem 1.7rem; gap: 0.35rem; align-items: center; justify-content: center; }
+    #csBacklogTable .cs-plan-line + .cs-plan-line { margin-top: 0.3rem; }
+    #csBacklogTable th .cs-plan-line { font-weight: 600; text-align: center; }
+    #csBacklogTable .cs-plan-input { height: 1.9rem; min-height: 0; padding: 0 0.35rem; text-align: center; font-size: 0.88rem; width: 100%; font-variant-numeric: tabular-nums; }
+    #csBacklogTable select.cs-plan-input { text-align: left; padding-right: 1.5rem; background-position: right 0.35rem center; }
+    #csBacklogTable input.cs-plan-input.is-filled { font-weight: 700; border-color: var(--erp-ink, #1f2937); }
+    #csBacklogTable .cs-plan-more { width: 1.7rem; height: 1.9rem; min-height: 0; padding: 0; border: 1px solid var(--erp-line, #d1d5db); border-radius: 0.35rem; background: #fff; color: var(--erp-muted, #6b7280); line-height: 1; }
+    #csBacklogTable .cs-plan-more:hover { color: var(--erp-ink, #1f2937); border-color: var(--erp-ink, #1f2937); }
+    #csBacklogTable tr.is-planned > td:first-child { box-shadow: inset 3px 0 0 var(--erp-ink, #1f2937); }
     .cs-table th.cs-sort { cursor: pointer; user-select: none; }
     .cs-table th.cs-sort:hover, .cs-table th.cs-sort.is-sorted { color: var(--erp-ink, #111827); }
     .cs-table th.cs-sort .bi { font-size: 0.7rem; margin-left: 0.2rem; opacity: 0.45; }
@@ -253,7 +274,7 @@
                                 data-shipped-lot="{{ hint.shipped_lot|date:'Y-m-d' }}"
                                 data-destination="{{ hint.item.destination }}"
                                 data-left="{{ hint.left|default_if_none:'' }}" data-left-boxes="{{ hint.left_boxes|default_if_none:'' }}"
-                                data-plan-boxes="{{ hint.plan.boxes|default_if_none:'' }}" data-plan-pallet="{{ hint.plan.pallet_no|default_if_none:'' }}"></option>
+                                data-plan-boxes="{{ hint.plan_boxes }}" data-plan-pallet="{{ hint.plan_pallets }}"></option>
                         {% endfor %}
                     </datalist>
                 </div>
@@ -720,54 +741,65 @@
         {% endif %}
         <div class="table-responsive">
             <table class="table table-hover mb-0 cs-table" id="csBacklogTable">
+                <colgroup>
+                    <col><col class="cs-col-snp"><col class="cs-col-open"><col class="cs-col-due"><col class="cs-col-plan"><col class="cs-col-left">
+                </colgroup>
                 <thead class="table-light">
                     <tr>
-                        <th class="ps-3">품번</th>
-                        <th class="cs-num">박스 포장수량</th>
-                        <th class="cs-num">발주 잔량</th>
-                        <th>납기별 잔량</th>
-                        <th class="cs-plan-cell">도착처</th>
-                        <th class="cs-plan-cell">박스 수</th>
-                        <th class="cs-plan-cell">파렛트</th>
-                        <th class="cs-num">출하(계획) 수량</th>
-                        <th class="cs-num">남은 수량</th>
-                        <th class="cs-num pe-3">남은 박스</th>
+                        <th class="ps-3 cs-sort" data-col="0">품번</th>
+                        <th class="cs-num cs-sort" data-col="1" data-sort="num">박스 포장수량</th>
+                        <th class="cs-num cs-sort" data-col="2" data-sort="num">발주 잔량</th>
+                        <th class="cs-sort" data-col="3">납기별 잔량 (박스)</th>
+                        <th class="cs-plan-cell">
+                            <div class="cs-plan-line"><span>도착처</span><span>박스 수</span><span>파렛트</span><span></span></div>
+                        </th>
+                        <th class="cs-num pe-3 cs-sort" data-col="5" data-sort="num">계획 후 남은 수량</th>
                     </tr>
                 </thead>
                 <tbody>
                 {% for line in backlog.lines %}
-                    <tr>
-                        <td class="ps-3">
-                            <span class="fw-bold">{{ line.part_no }}</span>
-                            <div class="cs-sub">{% if line.customer_part_no != line.part_no %}고객 {{ line.customer_part_no }} · {% endif %}{{ line.part_name|truncatechars:40 }}</div>
+                    <tr{% if line.plans %} class="is-planned"{% endif %}>
+                        <td class="ps-3" data-sort="{{ line.part_no }}">
+                            <div class="fw-bold">{{ line.part_no }}</div>
+                            <div class="cs-sub cs-name" title="{{ line.part_name }}">{% if line.customer_part_no != line.part_no %}고객 {{ line.customer_part_no }} · {% endif %}{{ line.part_name }}</div>
                         </td>
-                        <td class="cs-num">{% if line.box_qty %}{{ line.box_qty|intcomma }}{% else %}<span class="text-muted">{% if line.item %}미입력{% else %}기준정보 없음{% endif %}</span>{% endif %}</td>
-                        <td class="cs-num">{{ line.open_qty|intcomma }}{% if line.open_boxes is not None %}<div class="cs-sub">{{ line.open_boxes|intcomma }}박스</div>{% endif %}</td>
-                        <td>
-                            {% for due in line.dues %}
-                            <div>{{ due.date|date:"m-d" }} <span class="cs-num">{{ due.quantity|intcomma }}</span>{% if due.boxes is not None %} <span class="cs-sub">{{ due.boxes|intcomma }}박스</span>{% endif %}{% if due.overseas %} <span class="dtl-pill amber">베트남</span>{% endif %}</div>
-                            {% empty %}<span class="text-muted">-</span>{% endfor %}
+                        <td class="cs-num" data-sort="{{ line.box_qty|default:'' }}">{% if line.box_qty %}{{ line.box_qty|intcomma }}{% else %}<span class="text-muted">{% if line.item %}미입력{% else %}기준정보 없음{% endif %}</span>{% endif %}</td>
+                        <td class="cs-num" data-sort="{{ line.open_qty }}">
+                            {% if line.open_boxes is not None %}<div class="cs-big">{{ line.open_boxes|intcomma }}<small>박스</small></div><div class="cs-sub">{{ line.open_qty|intcomma }}</div>
+                            {% else %}<div class="cs-big">{{ line.open_qty|intcomma }}</div>{% endif %}
                         </td>
-                        {% if can_edit and line.box_qty %}
+                        <td data-sort="{{ line.first_due|date:'Y-m-d' }}">
+                            <div class="cs-dues">
+                            {% for due in line.dues %}<span class="cs-due{% if due.overseas %} is-overseas{% endif %}" title="{{ due.date|date:'Y-m-d' }} 납기 {{ due.quantity|intcomma }}개{% if due.overseas %} (베트남){% endif %}">{{ due.date|date:"m/d" }} <b>{% if due.boxes is not None %}{{ due.boxes|intcomma }}{% else %}{{ due.quantity|intcomma }}{% endif %}</b>{% if due.overseas %} 베트남{% endif %}</span>{% empty %}<span class="text-muted">-</span>{% endfor %}
+                            </div>
+                        </td>
                         <td class="cs-plan-cell">
-                            <input type="hidden" name="part_no" value="{{ line.part_no }}" form="csPlanForm">
-                            <select class="form-select dtl-form-control cs-plan-input" name="destination" form="csPlanForm" aria-label="{{ line.part_no }} 도착처">
-                                {% for value, label in destinations %}<option value="{{ value }}"{% if line.plan and line.plan.destination == value %} selected{% elif not line.plan and line.item.destination == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                            </select>
+                            {% if can_edit and line.box_qty %}
+                            {% for plan in line.plan_lines %}
+                            <div class="cs-plan-line">
+                                <input type="hidden" name="part_no" value="{{ line.part_no }}" form="csPlanForm">
+                                <select class="form-select dtl-form-control cs-plan-input" name="destination" form="csPlanForm" aria-label="{{ line.part_no }} 도착처">
+                                    {% for value, label in destinations %}<option value="{{ value }}"{% if plan %}{% if plan.destination == value %} selected{% endif %}{% elif line.item.destination == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                </select>
+                                <input type="number" class="form-control dtl-form-control cs-plan-input{% if plan %} is-filled{% endif %}" name="boxes" form="csPlanForm" value="{{ plan.boxes|default_if_none:'' }}" min="1" max="9999" step="1" inputmode="numeric" aria-label="{{ line.part_no }} 박스 수">
+                                <input type="number" class="form-control dtl-form-control cs-plan-input{% if plan.pallet_no %} is-filled{% endif %}" name="pallet_no" form="csPlanForm" value="{{ plan.pallet_no|default_if_none:'' }}" min="1" max="99" step="1" inputmode="numeric" aria-label="{{ line.part_no }} 파렛트 번호">
+                                {% if forloop.first %}<button type="button" class="cs-plan-more" data-plan="add" title="파렛트를 나눠 실을 때 줄을 하나 더 넣습니다" aria-label="{{ line.part_no }} 줄 추가"><i class="bi bi-plus-lg"></i></button>
+                                {% else %}<button type="button" class="cs-plan-more" data-plan="remove" title="이 줄을 뺍니다" aria-label="{{ line.part_no }} 줄 빼기"><i class="bi bi-x-lg"></i></button>{% endif %}
+                            </div>
+                            {% endfor %}
+                            {% else %}
+                            {% for plan in line.plans %}
+                            <div class="cs-plan-line"><span>{{ plan.get_destination_display }}</span><span>{{ plan.boxes|intcomma }}</span><span>{{ plan.pallet_no|default_if_none:"-" }}</span><span></span></div>
+                            {% empty %}<div class="text-center text-muted">-</div>{% endfor %}
+                            {% endif %}
                         </td>
-                        <td class="cs-plan-cell"><input type="number" class="form-control dtl-form-control cs-plan-input cs-plan-boxes" name="boxes" form="csPlanForm" value="{{ line.plan.boxes|default_if_none:'' }}" min="1" max="9999" step="1" inputmode="numeric" aria-label="{{ line.part_no }} 박스 수"></td>
-                        <td class="cs-plan-cell"><input type="number" class="form-control dtl-form-control cs-plan-input" name="pallet_no" form="csPlanForm" value="{{ line.plan.pallet_no|default_if_none:'' }}" min="1" max="99" step="1" inputmode="numeric" aria-label="{{ line.part_no }} 파렛트 번호"></td>
-                        {% else %}
-                        <td class="cs-plan-cell">{% if line.plan %}<span class="cs-dest-dot {{ line.plan.destination }}"></span>{{ line.plan.get_destination_display }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
-                        <td class="cs-plan-cell">{{ line.plan.boxes|default_if_none:"-" }}</td>
-                        <td class="cs-plan-cell">{{ line.plan.pallet_no|default_if_none:"-" }}</td>
-                        {% endif %}
-                        <td class="cs-num">{% if line.planned %}{{ line.planned|intcomma }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
-                        <td class="cs-num fw-bold">{% if line.left < 0 %}<span class="text-danger">{{ line.left|intcomma }}</span>{% else %}{{ line.left|intcomma }}{% endif %}</td>
-                        <td class="cs-num fw-bold pe-3">{% if line.left_boxes is None %}<span class="text-muted fw-normal">-</span>{% else %}{{ line.left_boxes|intcomma }}{% endif %}</td>
+                        <td class="cs-num pe-3" data-sort="{{ line.left }}">
+                            {% if line.left_boxes is not None %}<div class="cs-big{% if line.left < 0 %} text-danger{% endif %}">{{ line.left_boxes|intcomma }}<small>박스</small></div><div class="cs-sub">{{ line.left|intcomma }}</div>
+                            {% else %}<div class="cs-big{% if line.left < 0 %} text-danger{% endif %}">{{ line.left|intcomma }}</div>{% endif %}
+                        </td>
                     </tr>
                 {% empty %}
-                    <tr><td colspan="10" class="text-center text-muted py-4">{% if not backlog.upload %}아직 올린 발주 미납 현황이 없습니다. [발주 미납 현황 올리기]로 {{ customer }} 포털의 발주 미납 현황을 올려 주세요.{% elif search_word %}'{{ search_word }}'(으)로 찾은 품목이 없습니다.{% else %}남은 발주가 없습니다.{% endif %}</td></tr>
+                    <tr><td colspan="6" class="text-center text-muted py-4">{% if not backlog.upload %}아직 올린 발주 미납 현황이 없습니다. [발주 미납 현황 올리기]로 {{ customer }} 포털의 발주 미납 현황을 올려 주세요.{% elif search_word %}'{{ search_word }}'(으)로 찾은 품목이 없습니다.{% else %}남은 발주가 없습니다.{% endif %}</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
@@ -775,9 +807,10 @@
     </div>
     <p class="text-muted small">
         순서: ① 발주 미납 현황을 올리고 ② 보낼 품목에 박스 수·파렛트 번호를 넣어 [계획 저장] ③ [전개용 받기]로 받은 표를 현장에 주고 ④ 현장이 LOT을 적어 주면 [출하리스트] 탭에서 출하리스트를 짭니다.
-        박스 수를 비우고 저장하면 그 품목은 계획에서 빠집니다. 파렛트 번호는 비워도 됩니다.
+        박스 수를 비우고 저장하면 그 줄은 계획에서 빠집니다. 파렛트 번호는 비워도 됩니다. 한 품목을 두 파렛트(또는 두 도착처)로 나눠 보낼 때는 [+]로 줄을 더 넣습니다.
+        숫자는 박스 수가 크게, 낱개 수량이 작게 나옵니다. 납기별 잔량은 "납기 박스 수"이고 색이 있는 것은 베트남 발주입니다. 제목을 누르면 그 칸으로 정렬합니다.
         발주 잔량은 올려 둔 발주 미납 현황에서 같은 품번의 미납량을 더한 값입니다. 남은 수량은 거기서 현황을 올린 날({{ backlog.since|date:"Y-m-d"|default:"-" }})부터의 출하 수량을 뺀 값입니다 (그날 그 품목의 출하리스트가 있으면 그 수량, 아직 없으면 계획한 박스 수 × 박스 포장수량).
-        납기는 포털의 입고요청일이며, 순서는 납기가 빠른 품목부터입니다.
+        납기는 포털의 입고요청일이며, 처음 순서는 기준정보에 놓인 순서입니다.
         {% if not backlog_all and backlog.hidden %}남은 수량이 없는 품목 {{ backlog.hidden }}개는 [전체]에서 볼 수 있습니다.{% endif %}
         {% if backlog.upload %}마지막으로 올린 때 {{ backlog.upload.uploaded_at|date:"Y-m-d H:i" }}{% if backlog.upload.uploaded_by %} ({{ backlog.upload.uploaded_by.username }}){% endif %}, {{ backlog.upload.row_count|intcomma }}줄.{% endif %}
     </p>
@@ -1475,18 +1508,43 @@
 
     // 발주 잔량: 박스 수·파렛트를 고치고 저장하지 않은 채 [전개용 받기]를 누르면 예전 계획이 나오므로 먼저 묻는다
     var planForm = document.getElementById('csPlanForm');
-    if (planForm) {
+    var planTable = document.getElementById('csBacklogTable');
+    if (planForm && planTable) {
         var planDirty = false;
-        document.querySelectorAll('[form="csPlanForm"]').forEach(function (input) {
-            input.addEventListener('input', function () { planDirty = true; });
-            input.addEventListener('change', function () { planDirty = true; });
-            input.addEventListener('keydown', function (event) {       // 숫자 칸에서 Enter → 아래 줄의 같은 칸으로 (엑셀처럼)
-                if (event.key !== 'Enter' || input.tagName !== 'INPUT') { return; }
-                event.preventDefault();
-                var same = Array.prototype.slice.call(document.querySelectorAll('input[form="csPlanForm"][name="' + input.name + '"]'));
-                var next = same[same.indexOf(input) + 1];
-                if (next) { next.focus(); next.select(); }
-            });
+        planTable.addEventListener('input', function (event) {
+            if (!event.target.matches('[form="csPlanForm"]')) { return; }
+            planDirty = true;
+            if (event.target.tagName === 'INPUT') { event.target.classList.toggle('is-filled', event.target.value !== ''); }
+        });
+        planTable.addEventListener('change', function (event) {
+            if (event.target.matches('[form="csPlanForm"]')) { planDirty = true; }
+        });
+        planTable.addEventListener('keydown', function (event) {       // 숫자 칸에서 Enter → 아래 줄의 같은 칸으로 (엑셀처럼)
+            var input = event.target;
+            if (event.key !== 'Enter' || input.tagName !== 'INPUT' || !input.matches('[form="csPlanForm"]')) { return; }
+            event.preventDefault();
+            var same = Array.prototype.slice.call(planTable.querySelectorAll('input[type="number"][name="' + input.name + '"]'));
+            var next = same[same.indexOf(input) + 1];
+            if (next) { next.focus(); next.select(); }
+        });
+        planTable.addEventListener('click', function (event) {         // [+] 같은 품목의 줄 하나 더, [×] 그 줄 빼기
+            var button = event.target.closest('.cs-plan-more');
+            if (!button) { return; }
+            var line = button.closest('.cs-plan-line');
+            if (button.dataset.plan === 'remove') {
+                line.remove();
+                planDirty = true;
+                return;
+            }
+            var copy = line.cloneNode(true);
+            copy.querySelectorAll('input[type="number"]').forEach(function (input) { input.value = ''; input.classList.remove('is-filled'); });
+            copy.querySelector('select').value = line.querySelector('select').value;
+            var more = copy.querySelector('.cs-plan-more');
+            more.dataset.plan = 'remove';
+            more.title = '이 줄을 뺍니다';
+            more.innerHTML = '<i class="bi bi-x-lg"></i>';
+            line.parentNode.appendChild(copy);
+            copy.querySelector('input[name="boxes"]').focus();
         });
         var planExcel = document.getElementById('csPlanExcel');
         if (planExcel) {
@@ -1498,55 +1556,61 @@
         }
     }
 
-    // 기준정보: 제목 줄을 누르면 그 칸으로 정렬한다 (오름차순 → 내림차순 → 원래 순서). 빈 값은 늘 맨 아래.
-    var itemTable = document.getElementById('csItemTable');
-    if (itemTable && itemTable.querySelector('tbody td:not([colspan])')) {
-        var itemBody = itemTable.tBodies[0];
-        var itemRows = Array.prototype.slice.call(itemBody.rows);      // 처음 순서 (정렬 순서 값 기준)
-        var sortHeads = Array.prototype.slice.call(itemTable.querySelectorAll('th.cs-sort'));
-        var sortState = { index: -1, dir: 0 };
+    // 기준정보·발주 잔량: 제목 줄을 누르면 그 칸으로 정렬한다 (오름차순 → 내림차순 → 원래 순서). 빈 값은 늘 맨 아래.
+    // 칸에 data-sort가 있으면 그 값으로, 없으면 보이는 글자로 비교한다. 제목의 data-col은 비교할 칸의 자리(없으면 제목 자리).
+    var attachSort = function (table) {
+        if (!table || !table.querySelector('tbody td:not([colspan])')) { return; }
+        var body = table.tBodies[0];
+        var firstRows = Array.prototype.slice.call(body.rows);         // 처음 순서
+        var heads = Array.prototype.slice.call(table.querySelectorAll('th.cs-sort'));
+        var state = { index: -1, dir: 0 };
+        var column = function (head) { return head.dataset.col !== undefined ? parseInt(head.dataset.col, 10) : head.cellIndex; };
         var cellValue = function (row, index, numeric) {
-            var text = row.cells[index].textContent.trim();
-            if (text === '-' || text === '미입력') { return null; }
-            if (!numeric) { return text; }
-            var number = parseFloat(text.replace(/,/g, ''));
+            var cell = row.cells[index];
+            var value = cell.dataset.sort !== undefined ? cell.dataset.sort : cell.textContent;
+            value = value.trim();
+            if (value === '' || value === '-' || value === '미입력') { return null; }
+            if (!numeric) { return value; }
+            var number = parseFloat(value.replace(/,/g, ''));
             return isNaN(number) ? null : number;
         };
-        var applySort = function () {
-            var rows = itemRows.slice();
-            if (sortState.dir !== 0) {
-                var index = sortState.index;
-                var numeric = sortHeads[index].getAttribute('data-sort') === 'num';
+        var apply = function () {
+            var rows = firstRows.slice();
+            if (state.dir !== 0) {
+                var index = column(heads[state.index]);
+                var numeric = heads[state.index].getAttribute('data-sort') === 'num';
                 rows.sort(function (a, b) {
                     var x = cellValue(a, index, numeric), y = cellValue(b, index, numeric);
                     if (x === null || y === null) { return x === y ? 0 : (x === null ? 1 : -1); }
                     var diff = numeric ? x - y : x.localeCompare(y, 'ko', { numeric: true });
-                    return diff * sortState.dir;
+                    return diff * state.dir;
                 });
             }
-            rows.forEach(function (row) { itemBody.appendChild(row); });
-            sortHeads.forEach(function (head, i) {
-                var on = sortState.dir !== 0 && i === sortState.index;
+            rows.forEach(function (row) { body.appendChild(row); });
+            heads.forEach(function (head, i) {
+                var on = state.dir !== 0 && i === state.index;
                 head.classList.toggle('is-sorted', on);
-                head.setAttribute('aria-sort', on ? (sortState.dir === 1 ? 'ascending' : 'descending') : 'none');
-                head.querySelector('.bi').className = 'bi ' + (on ? (sortState.dir === 1 ? 'bi-caret-up-fill' : 'bi-caret-down-fill') : 'bi-arrow-down-up');
+                head.setAttribute('aria-sort', on ? (state.dir === 1 ? 'ascending' : 'descending') : 'none');
+                head.querySelector('.bi').className = 'bi ' + (on ? (state.dir === 1 ? 'bi-caret-up-fill' : 'bi-caret-down-fill') : 'bi-arrow-down-up');
             });
         };
-        sortHeads.forEach(function (head, i) {
+        heads.forEach(function (head, i) {
             head.insertAdjacentHTML('beforeend', '<i class="bi bi-arrow-down-up" aria-hidden="true"></i>');
             head.title = '누르면 정렬합니다';
             head.tabIndex = 0;
             var toggle = function () {
-                if (sortState.index !== i) { sortState = { index: i, dir: 1 }; }
-                else { sortState.dir = sortState.dir === 1 ? -1 : (sortState.dir === -1 ? 0 : 1); }
-                applySort();
+                if (state.index !== i) { state = { index: i, dir: 1 }; }
+                else { state.dir = state.dir === 1 ? -1 : (state.dir === -1 ? 0 : 1); }
+                apply();
             };
             head.addEventListener('click', toggle);
             head.addEventListener('keydown', function (event) {
                 if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
             });
         });
-    }
+    };
+    attachSort(document.getElementById('csItemTable'));
+    attachSort(document.getElementById('csBacklogTable'));
 
     // 기준정보: 누른 단추의 자료를 입력 칸에 채운다 (추가 단추는 빈 칸)
     var fields = {

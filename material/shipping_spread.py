@@ -5,6 +5,7 @@
   2. 그것을 도착처·파렛트별 표로 뽑아 현장에 준다 → 전개용 출하리스트 (엑셀의 매크로 단추가 만들던 시트)
   3. 현장이 LOT 등을 적어 주면, 그것을 보고 출하리스트 탭에서 진짜 출하리스트를 짠다
 출하 계획은 출하리스트와 따로 저장한다 (시리얼·라벨·선입선출과 이어지지 않는다).
+한 품목을 여러 파렛트(또는 도착처)로 나눠 보낼 수 있어서, 품목마다 계획 줄을 여러 개 둘 수 있다.
 
 전개용 표의 모양:
   - ■ 사외창고 / ■ 송도공장 두 묶음. 베트남으로 가는 줄은 송도공장 묶음에 넣고 오른쪽에 '베트남'이라고 적는다
@@ -48,54 +49,60 @@ def _number(text, limit, label):
 
 
 def plan_rows(ship_date):
-    """그날 출하 계획 {진영 품번: 계획 줄}."""
-    return {row.part_no: row for row in CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=ship_date)}
+    """그날 출하 계획 {진영 품번: [계획 줄, ...]} (넣은 순서)."""
+    plan = {}
+    for row in CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).order_by('id'):
+        plan.setdefault(row.part_no, []).append(row)
+    return plan
 
 
 @transaction.atomic
 def save_plan(ship_date, entries, items, user):
     """그날 출하 계획을 화면에 넣은 대로 맞춘다. entries = [(품번, 박스 수 글자, 파렛트 글자, 도착처)]
 
-    박스 수를 비운 품목은 계획에서 뺀다. 화면에 없던 품목의 계획은 건드리지 않는다.
-    하나라도 잘못 넣었으면 아무것도 저장하지 않는다 (ValueError). 돌려주는 값: (넣거나 고친 수, 뺀 수)
+    같은 품번이 여러 번 나오면 그만큼 줄을 둔다 (파렛트를 나눠 싣는 경우). 박스 수를 비운 줄은 없는 줄로 본다.
+    화면에 있던 품목은 넣은 줄로 통째로 바꾸고, 화면에 없던 품목의 계획은 건드리지 않는다.
+    하나라도 잘못 넣었으면 아무것도 저장하지 않는다 (ValueError). 돌려주는 값: (바뀐 품목 수, 계획에서 빠진 품목 수)
     """
     by_part = {item.part_no: item for item in items}
     have = plan_rows(ship_date)
-    saved = removed = 0
+    wanted = {}
     for part_no, boxes_text, pallet_text, destination in entries:
         item = by_part.get(part_no)
         if item is None:
             continue
+        lines = wanted.setdefault(part_no, [])
         try:
             boxes = _number(boxes_text, MAX_BOXES, '박스 수')
             pallet = _number(pallet_text, MAX_PALLET, '파렛트 번호')
         except ValueError as error:
             raise ValueError(f'{part_no}: {error}')
-        row = have.get(part_no)
         if boxes is None:
-            if (pallet_text or '').strip() and row is None:
+            if pallet is not None and part_no not in have:          # 있던 계획의 박스 수만 지운 것은 빼 달라는 뜻으로 본다
                 raise ValueError(f'{part_no}: 파렛트 번호만 있고 박스 수가 없습니다. 박스 수를 넣어 주세요.')
-            if row is not None:
-                row.delete()
-                removed += 1
             continue
         if not item.box_qty:
             raise ValueError(f'{part_no}: 박스 포장수량이 없어 계획을 넣을 수 없습니다. 기준정보에서 먼저 넣어 주세요.')
-        if destination not in DESTINATIONS:
-            destination = row.destination if row else item.destination
-        if row is None:
-            CustomerShipPlanRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=part_no, boxes=boxes,
-                                               pallet_no=pallet, destination=destination, updated_by=user)
-            saved += 1
-        elif (row.boxes, row.pallet_no, row.destination) != (boxes, pallet, destination):
-            row.boxes, row.pallet_no, row.destination, row.updated_by = boxes, pallet, destination, user
-            row.save()
-            saved += 1
-    return saved, removed
+        lines.append((boxes, pallet, destination if destination in DESTINATIONS else item.destination))
+    changed = removed = 0
+    for part_no, lines in wanted.items():
+        rows = have.get(part_no, [])
+        if [(row.boxes, row.pallet_no, row.destination) for row in rows] == lines:
+            continue
+        for row in rows:
+            row.delete()
+        CustomerShipPlanRow.objects.bulk_create([
+            CustomerShipPlanRow(customer=CUSTOMER, ship_date=ship_date, part_no=part_no, boxes=boxes, pallet_no=pallet,
+                                destination=destination, updated_by=user) for boxes, pallet, destination in lines])
+        if lines:
+            changed += 1
+        else:
+            removed += 1
+    return changed, removed
 
 
 def spread_sections(ship_date, items):
-    """그날 출하 계획을 전개용 표의 묶음으로 바꾼다.
+    """그날 출하 계획을 전개용 표의 묶음으로 바꾼다. 같은 파렛트·같은 품번·같은 도착처의 줄은 박스 수를 더해 한 줄로 둔다.
 
     돌려주는 값: [{'key', 'name', 'boxes', 'rows': [{'pallet', 'box_type', 'part_no', 'part_name', 'box_qty', 'boxes',
                  'overseas'}]}]
@@ -105,16 +112,21 @@ def spread_sections(ship_date, items):
     plan = plan_rows(ship_date)
     sections = []
     for key, name, destinations in SECTIONS:
-        rows = []
-        for part_no, row in plan.items():
-            if row.destination not in destinations:
-                continue
+        found = {}
+        for part_no, part_rows in plan.items():
             item = by_part.get(part_no)
-            rows.append({'pallet': row.pallet_no, 'part_no': part_no, 'overseas': row.destination == 'vietnam',
-                         'box_type': item.box_type if item else '', 'part_name': item.part_name if item else '',
-                         'box_qty': item.box_qty if item else 0, 'boxes': row.boxes})
-        rows.sort(key=lambda entry: (entry['pallet'] is None, entry['pallet'] or 0,
-                                     order.get(entry['part_no'], len(order)), entry['part_no']))
+            for row in part_rows:
+                if row.destination not in destinations:
+                    continue
+                overseas = row.destination == 'vietnam'
+                entry = found.setdefault((row.pallet_no, part_no, overseas), {
+                    'pallet': row.pallet_no, 'part_no': part_no, 'overseas': overseas,
+                    'box_type': item.box_type if item else '', 'part_name': item.part_name if item else '',
+                    'box_qty': item.box_qty if item else 0, 'boxes': 0})
+                entry['boxes'] += row.boxes
+        rows = sorted(found.values(), key=lambda entry: (entry['pallet'] is None, entry['pallet'] or 0,
+                                                         order.get(entry['part_no'], len(order)), entry['part_no'],
+                                                         entry['overseas']))
         sections.append({'key': key, 'name': name, 'rows': rows, 'boxes': sum(entry['boxes'] for entry in rows)})
     return sections
 
@@ -196,7 +208,7 @@ def customer_shipping_plan_save(request):
         messages.error(request, f'{error} 저장하지 않았습니다.')
         return _back('backlog', **keep)
     if saved or removed:
-        total = CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).count()
+        total = len(plan_rows(ship_date))
         messages.success(request, f'{ship_date:%Y-%m-%d} 출하 계획을 저장했습니다 (넣거나 고친 품목 {saved}개, 뺀 품목 {removed}개, '
                                   f'지금 {total}개 품목). [전개용 받기]로 현장에 줄 표를 받을 수 있습니다.')
     else:
