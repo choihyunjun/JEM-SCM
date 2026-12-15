@@ -70,7 +70,7 @@
                 {% if user.profile.account_type == 'INTERNAL' or user.is_superuser %}
                 <li class="nav-item">
                     <a class="nav-link {% if request.resolver_match.url_name|in_list:'production_main,molding_utilization,molding_analytics,molding_master_list,resin_yield,market_price,customer_shipping,customer_shipping_labels,process_tag_form,stock_check,stock_check_result,mold_mt_dashboard,mold_repair_list' %}active-system{% endif %}" href="{% url 'material:production_main' %}">
-                       <i class="bi bi-building-gear me-1"></i>생산현장관리
+                       <i class="bi bi-building-gear me-1"></i>업무포털
                     </a>
                 </li>
                 {% endif %}
