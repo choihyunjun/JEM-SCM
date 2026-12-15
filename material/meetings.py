@@ -155,7 +155,8 @@ def staff_choices():
     """참석자로 고를 수 있는 내부 직원. (id, 이름, 부서·직급, 메일 있음)"""
     people = (User.objects.filter(is_active=True)
               .filter(Q(profile__account_type='INTERNAL') | Q(is_superuser=True)).select_related('profile').distinct())
-    rows = [{'id': u.pk, 'name': person_name(u), 'label': person_label(u), 'has_email': bool(u.email)} for u in people]
+    rows = [{'id': u.pk, 'name': person_name(u), 'label': person_label(u), 'has_email': bool(u.email),
+             'detail': person_label(u)[len(person_name(u)):].strip(' ()')} for u in people]
     return sorted(rows, key=lambda r: r['label'])
 
 
@@ -248,13 +249,14 @@ def meeting_edit(request, pk=None):
                 setattr(draft, name, value)
             return render(request, 'material/meeting_edit.html', {
                 'meeting': draft, 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
-                'meeting_at_value': when_text})
+                'meeting_at_value': when_text, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
         if meeting is None:
             meeting = Meeting(author=request.user)
         for name, value in values.items():
             setattr(meeting, name, value)
         meeting.save()
-        meeting.attendees.set([pk_ for pk_ in chosen if pk_ in allowed])
+        # 작성자는 고르지 않아도 늘 참석자다
+        meeting.attendees.set({pk_ for pk_ in chosen if pk_ in allowed} | ({meeting.author_id} if meeting.author_id else set()))
         MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True,
                                     uploaded_by=request.user).update(meeting=meeting)
         messages.success(request, '저장했습니다.')
@@ -263,7 +265,7 @@ def meeting_edit(request, pk=None):
     when_value = timezone.localtime(meeting.meeting_at).strftime('%Y-%m-%dT%H:%M') if meeting and meeting.meeting_at else ''
     return render(request, 'material/meeting_edit.html', {
         'meeting': meeting or Meeting(), 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
-        'meeting_at_value': when_value})
+        'meeting_at_value': when_value, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
 
 
 def _detail_context(request, meeting):

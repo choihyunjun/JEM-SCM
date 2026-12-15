@@ -43,7 +43,11 @@ class MeetingTests(TestCase):
         meeting = Meeting.objects.get()
         self.assertRedirects(response, reverse('material:meeting_detail', args=[meeting.pk]))
         self.assertEqual((meeting.author, meeting.status, meeting.place), (self.writer, 'PLANNED', '2층 회의실'))
-        self.assertEqual(set(meeting.attendees.all()), {self.kim, self.lee})
+        self.assertEqual(set(meeting.attendees.all()), {self.kim, self.lee, self.writer})   # 작성자는 자동으로 들어간다
+        form = self.client.get(reverse('material:meeting_edit', args=[meeting.pk]))
+        self.assertEqual(form.context['author_id'], self.writer.pk)
+        self.assertIn('ErpSearchPick.attach(peopleInput', form.content.decode())         # 검색해서 추가하는 칸
+        self.assertNotIn('type="checkbox"', form.content.decode())
 
         self.client.force_login(self.kim)                          # 참석자가 미리 의견을 단다
         self.client.post(reverse('material:meeting_comment', args=[meeting.pk]), {'text': '납기 자료 준비하겠습니다'})
@@ -90,7 +94,7 @@ class MeetingTests(TestCase):
         self.assertEqual(len(mail.outbox), 0)
         self.client.force_login(self.writer)
         response = self.client.post(reverse('material:meeting_invite', args=[meeting.pk]), follow=True)
-        self.assertEqual([m.to for m in mail.outbox], [['kim@example.com']])
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['kim@example.com', 'writer@example.com'])
         sent = mail.outbox[0]
         self.assertIn('주간 생산 회의', sent.subject)
         html = sent.alternatives[0][0]
@@ -101,8 +105,9 @@ class MeetingTests(TestCase):
         self.assertIn('메일 주소가 없어 보내지 못했습니다: 이참석', notes)
         meeting.refresh_from_db()
         self.assertIsNotNone(meeting.invited_at)
-        log = NotificationLog.objects.get()
+        log = NotificationLog.objects.get(recipient_email='kim@example.com')
         self.assertEqual((log.status, log.recipient_email, log.reference_id), ('SENT', 'kim@example.com', f'meeting:{meeting.pk}'))
+
 
     def test_typed_addresses_get_the_invite_too_and_bad_ones_are_refused(self):
         bad = self.save(extra_emails='hong@example.com, 주소아님')
@@ -114,9 +119,10 @@ class MeetingTests(TestCase):
         self.assertEqual(meeting.extra_emails, 'hong@example.com, KIM@example.com, park@example.com')
         self.client.post(reverse('material:meeting_invite', args=[meeting.pk]))
         # 참석자 김참석(kim@example.com)과 겹치는 주소는 한 번만 보낸다
-        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['hong@example.com', 'kim@example.com', 'park@example.com'])
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox),
+                         ['hong@example.com', 'kim@example.com', 'park@example.com', 'writer@example.com'])
         page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
-        self.assertIn('메일 주소가 있는 3명에게', page)
+        self.assertIn('메일 주소가 있는 4명에게', page)
         self.assertIn('hong@example.com', page)
 
     def test_body_keeps_formatting_but_drops_anything_that_could_run(self):
