@@ -47,6 +47,7 @@ class MeetingTests(TestCase):
         form = self.client.get(reverse('material:meeting_edit', args=[meeting.pk]))
         self.assertEqual(form.context['author_id'], self.writer.pk)
         self.assertIn('ErpSearchPick.attach(peopleInput', form.content.decode())         # 검색해서 추가하는 칸
+        self.assertIn('tabStays: true', form.content.decode())                           # Tab으로 추가해도 커서는 검색 칸에 남는다
         self.assertNotIn('type="checkbox"', form.content.decode())
 
         self.client.force_login(self.kim)                          # 참석자가 미리 의견을 단다

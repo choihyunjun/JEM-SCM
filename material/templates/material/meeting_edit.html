@@ -497,6 +497,7 @@
     ErpSearchPick.attach(peopleInput, {
         items: staff.map(p => ({ code: p.name, name: p.detail, id: p.id })),
         stay: true,
+        tabStays: true,
         emptyText: '찾는 직원이 없습니다',
         onPick: function (item) { addPerson(item.id); setTimeout(() => { peopleInput.value = ''; }, 0); },
     });

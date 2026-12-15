@@ -63,6 +63,7 @@
        설정.emptyText 찾은 것이 없을 때 보일 글
        설정.suggest   참이면 조회 조건 칸 방식: 처음에는 아무 줄도 고르지 않은 채로 뜨고, 고르지 않으면 Tab·Enter를 건드리지 않는다
        설정.stay      참이면 Enter·마우스로 고른 뒤에도 커서가 이 칸에 남는다 (여러 개를 이어서 고르는 칸)
+       설정.tabStays  참이면 Tab으로 골랐을 때도 커서가 이 칸에 남는다 (목록이 없을 때의 Tab은 평소대로 다음 칸으로 간다)
        설정.limit     화면 목록(items)에서 찾을 때 보여 줄 최대 줄 수 (없으면 전부)
        설정.onPick    한 줄을 골랐을 때 부를 함수 (고른 줄, 'tab' | 'enter' | 'mouse') */
     function attach(input, options) {
@@ -209,8 +210,8 @@
                         if (how === 'enter') { event.preventDefault(); }
                         pick(shown[active], how);
                     }
-                } else if (ready) {                             // 맨 위(또는 화살표로 고른) 줄을 넣는다. Tab이면 커서는 그대로 다음 칸으로 간다
-                    if (how === 'enter') { event.preventDefault(); }
+                } else if (ready) {                             // 맨 위(또는 화살표로 고른) 줄을 넣는다. Tab이면 커서는 그대로 다음 칸으로 간다 (tabStays면 Tab도 이 칸에 남는다)
+                    if (how === 'enter' || options.tabStays) { event.preventDefault(); }
                     pick(shown[active], how);
                     if (how === 'enter' && !options.stay) { moveOn(); }
                 } else if (remote && typed && text.length >= minLength && !(visible && shownFor === text)) {
