@@ -49,7 +49,7 @@
 <div class="md-page mx-auto">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div>
-            <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none"><i class="bi bi-arrow-left me-1"></i>회의 관리</a>
+            <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none"><i class="bi bi-arrow-left me-1"></i>회의실</a>
             <div class="md-title mt-1">{{ meeting.title }}
                 {% if meeting.status == 'DONE' %}<span class="dtl-pill green align-middle ms-1">회의록 완료</span>{% else %}<span class="dtl-pill amber align-middle ms-1">소집</span>{% endif %}
             </div>
