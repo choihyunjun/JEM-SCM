@@ -1,15 +1,18 @@
 """[업무포털] 회의: 소집 → 의견 → 회의록 → 인쇄, 소집 메일, 글 서식 걸러내기, 내부 직원 전용."""
+import json
 import tempfile
+from datetime import timedelta
 
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from orders.models import UserProfile
 from .meetings import clean_html
-from .models import Meeting, MeetingComment, MeetingImage
+from .models import Meeting, MeetingComment, MeetingImage, MeetingTask
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 40
 
@@ -48,8 +51,9 @@ class MeetingTests(TestCase):
         self.assertEqual(form.context['author_id'], self.writer.pk)
         self.assertIn('ErpSearchPick.attach(peopleInput', form.content.decode())         # 검색해서 추가하는 칸
         self.assertIn('tabStays: true', form.content.decode())                           # Tab으로 추가해도 커서는 검색 칸에 남는다
-        for tool in ('data-act="form"', 'data-act="todo"', 'mtDraftBar'):                       # 회의록 양식·할 일 표 단추, 임시 저장 알림 줄
-            self.assertIn(tool, form.content.decode())
+        for part in ('id="mtTopics"', 'id="mtDecisions"', 'id="mtTasks"', 'mtDraftBar', 'id="mtMailInput"'):   # 회의록 칸, 임시 저장 알림 줄, 메일 주소 칸
+            self.assertIn(part, form.content.decode())
+        self.assertEqual([t['title'] for t in form.context['rows']['topics']], ['1. 납기', '2. 불량'])   # 예전에 적은 안건 글은 안건 칸으로 옮겨 보여 준다
         self.assertNotIn('type="checkbox"', form.content.decode())
 
         self.client.force_login(self.kim)                          # 참석자가 미리 의견을 단다
@@ -74,7 +78,7 @@ class MeetingTests(TestCase):
         response = self.save(title=' ', agenda='남아야 하는 안건')
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Meeting.objects.exists())
-        self.assertIn('남아야 하는 안건', response.content.decode())
+        self.assertEqual(response.context['rows']['topics'], [{'title': '남아야 하는 안건', 'notes': ''}])
 
     def test_only_internal_staff_can_open_anything(self):
         self.save()
@@ -196,3 +200,91 @@ class MeetingTests(TestCase):
         self.assertIn('>회의 관리</a>', page)
         self.assertNotIn('현장 지원', page)
         self.assertIn(reverse('material:meeting_new'), page)
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class MeetingRowTests(TestCase):
+    """회의록 칸: 안건별 논의·결정 사항·할 일, 완료 표시, 내 할 일."""
+
+    def setUp(self):
+        self.writer = person('writer', name='김작성')
+        self.kim = person('kim', name='김담당')
+        self.lee = person('lee', name='이참석')
+        self.client.force_login(self.writer)
+        self.today = timezone.localdate()
+
+    def save(self, rows, pk=None):
+        url = reverse('material:meeting_edit', args=[pk]) if pk else reverse('material:meeting_new')
+        return self.client.post(url, {'title': '주간 회의', 'meeting_at': '2026-12-20T10:00', 'status': 'PLANNED', 'body': '',
+                                      'attendees': [self.kim.pk], 'rows': json.dumps(rows)})
+
+    def rows(self, **over):
+        rows = {'topics': [{'title': '납기 점검', 'notes': '12월 물량 확인'}, {'title': '', 'notes': ''}, {'title': '불량 대책', 'notes': ''}],
+                'decisions': ['납기는 12/24로 한다', '  '],
+                'tasks': [{'id': None, 'text': '납기표 보내기', 'assignee_id': self.kim.pk, 'assignee_name': '아무 이름',
+                           'due': (self.today - timedelta(days=1)).isoformat(), 'done': False},
+                          {'id': None, 'text': '협력사 연락', 'assignee_id': None, 'assignee_name': '홍길동(협력사)', 'due': '날짜 아님', 'done': True},
+                          {'id': None, 'text': '', 'assignee_id': self.kim.pk, 'assignee_name': '', 'due': '', 'done': False}]}
+        rows.update(over)
+        return rows
+
+    def test_rows_are_saved_and_shown(self):
+        self.save(self.rows())
+        meeting = Meeting.objects.get()
+        self.assertEqual(meeting.agenda, '납기 점검\n불량 대책')                # 소집 메일에 들어갈 안건 글은 안건 제목으로 만든다
+        self.assertEqual([(t.title, t.notes) for t in meeting.topics.all()], [('납기 점검', '12월 물량 확인'), ('불량 대책', '')])
+        self.assertEqual([d.text for d in meeting.decisions.all()], ['납기는 12/24로 한다'])
+        first, second = meeting.tasks.all()                                    # 빈 줄은 버린다
+        self.assertEqual((first.assignee, first.assignee_name, first.done), (self.kim, '김담당', False))   # 이름은 직원 이름으로 맞춘다
+        self.assertEqual((second.assignee, second.assignee_name, second.due_date, second.done), (None, '홍길동(협력사)', None, True))
+        self.assertEqual(second.done_by, self.writer)
+        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        for text in ('납기 점검', '12월 물량 확인', '납기는 12/24로 한다', '납기표 보내기', '김담당', '기한 지남', '1 / 2 완료'):
+            self.assertIn(text, page)
+        printed = self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode()
+        for text in ('안건 및 논의 내용', '결정 사항', '납기표 보내기', '홍길동(협력사)'):
+            self.assertIn(text, printed)
+        self.assertIn('1/2', self.client.get(reverse('material:meeting_list')).content.decode())
+        self.assertIn('주간 회의', self.client.get(reverse('material:meeting_list') + '?q=물량').content.decode())
+
+    def test_saving_again_keeps_who_finished_a_task_and_removes_deleted_rows(self):
+        self.save(self.rows())
+        meeting = Meeting.objects.get()
+        done = meeting.tasks.get(text='협력사 연락')
+        stamp = done.done_at
+        kept = {'id': done.pk, 'text': '협력사 연락 (수정)', 'assignee_id': None, 'assignee_name': '', 'due': '', 'done': True}
+        self.client.force_login(person('boss', is_superuser=True))
+        self.save(self.rows(tasks=[kept], decisions=[]), pk=meeting.pk)
+        task = MeetingTask.objects.get()
+        self.assertEqual((task.pk, task.text, task.done_at, task.done_by), (done.pk, '협력사 연락 (수정)', stamp, self.writer))
+        self.assertFalse(meeting.decisions.exists())
+
+    def test_assignee_or_writer_marks_done_and_others_cannot(self):
+        self.save(self.rows())
+        task = MeetingTask.objects.get(text='납기표 보내기')
+        toggle = reverse('material:meeting_task_toggle', args=[task.pk])
+        self.client.force_login(self.lee)                                      # 담당자도 작성자도 아니다
+        self.client.post(toggle)
+        task.refresh_from_db()
+        self.assertFalse(task.done)
+        self.client.force_login(self.kim)
+        mine = self.client.get(reverse('material:meeting_my_tasks')).content.decode()
+        self.assertIn('납기표 보내기', mine)
+        self.assertIn('기한 지남', mine)
+        self.assertNotIn('협력사 연락', mine)                                    # 내게 맡겨진 것만 나온다
+        response = self.client.post(toggle, {'next': reverse('material:meeting_my_tasks')})
+        self.assertRedirects(response, reverse('material:meeting_my_tasks'))
+        task.refresh_from_db()
+        self.assertEqual((task.done, task.done_by), (True, self.kim))
+        self.assertNotIn('납기표 보내기', self.client.get(reverse('material:meeting_my_tasks')).content.decode())
+        self.assertIn('납기표 보내기', self.client.get(reverse('material:meeting_my_tasks') + '?show=done').content.decode())
+        self.client.post(toggle, {'next': 'https://evil.example/'})            # 바깥 주소로는 보내지 않는다
+        task.refresh_from_db()
+        self.assertFalse(task.done)
+
+    def test_broken_rows_do_not_break_saving(self):
+        for raw in ('아무 글', '[1, 2]', json.dumps({'topics': 'x', 'decisions': [{'a': 1}], 'tasks': [3, {'text': 5}]})):
+            url = reverse('material:meeting_new')
+            self.assertEqual(self.client.post(url, {'title': '깨진 값', 'status': 'PLANNED', 'rows': raw}).status_code, 302)
+        self.assertEqual(Meeting.objects.count(), 3)
+        self.assertEqual(MeetingTask.objects.count(), 1)                       # {'text': 5}는 글 '5'로 받아 준다

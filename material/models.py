@@ -2152,3 +2152,46 @@ class MeetingImage(models.Model):
     class Meta:
         verbose_name = "회의 그림"
         verbose_name_plural = "회의 그림"
+
+
+class MeetingTopic(models.Model):
+    """회의 안건 한 건과 그 안건에서 논의한 내용."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='topics')
+    order = models.PositiveIntegerField("순서", default=0)
+    title = models.CharField("안건", max_length=200)
+    notes = models.TextField("논의 내용", blank=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = "회의 안건"
+        verbose_name_plural = "회의 안건"
+
+
+class MeetingDecision(models.Model):
+    """회의에서 정한 것 한 줄."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='decisions')
+    order = models.PositiveIntegerField("순서", default=0)
+    text = models.CharField("결정 사항", max_length=300)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = "회의 결정 사항"
+        verbose_name_plural = "회의 결정 사항"
+
+
+class MeetingTask(models.Model):
+    """회의에서 나온 할 일. 담당자가 직원이면 「내 할 일」에 모인다."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='tasks')
+    order = models.PositiveIntegerField("순서", default=0)
+    text = models.CharField("할 일", max_length=300)
+    assignee = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='meeting_tasks', verbose_name="담당자")
+    assignee_name = models.CharField("담당자 이름", max_length=60, blank=True)   # 직원이 아니면 이름만 적는다
+    due_date = models.DateField("기한", null=True, blank=True)
+    done = models.BooleanField("완료", default=False)
+    done_at = models.DateTimeField("완료 시각", null=True, blank=True)
+    done_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = "회의 할 일"
+        verbose_name_plural = "회의 할 일"

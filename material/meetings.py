@@ -17,6 +17,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import FileResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -24,7 +25,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .models import Meeting, MeetingComment, MeetingImage
+from . import meeting_items
+from .models import Meeting, MeetingComment, MeetingDecision, MeetingImage, MeetingTask, MeetingTopic
 
 logger = logging.getLogger(__name__)
 
@@ -195,9 +197,14 @@ def meeting_list(request):
     word = request.GET.get('q', '').strip()
     scope = request.GET.get('scope', '')
     rows = Meeting.objects.select_related('author', 'author__profile').annotate(
-        comment_count=Count('comments', distinct=True), attendee_count=Count('attendees', distinct=True))
+        comment_count=Count('comments', distinct=True), attendee_count=Count('attendees', distinct=True),
+        task_count=Count('tasks', distinct=True), task_done=Count('tasks', filter=Q(tasks__done=True), distinct=True))
     if word:
-        rows = rows.filter(Q(title__icontains=word) | Q(agenda__icontains=word) | Q(body__icontains=word))
+        rows = rows.filter(
+            Q(title__icontains=word) | Q(agenda__icontains=word) | Q(body__icontains=word)
+            | Q(pk__in=MeetingTopic.objects.filter(notes__icontains=word).values('meeting_id'))
+            | Q(pk__in=MeetingDecision.objects.filter(text__icontains=word).values('meeting_id'))
+            | Q(pk__in=MeetingTask.objects.filter(text__icontains=word).values('meeting_id')))
     if scope == 'mine':
         rows = rows.filter(Q(author=request.user) | Q(attendees=request.user)).distinct()
     page = Paginator(rows.order_by('-meeting_at', '-id'), 20).get_page(request.GET.get('page'))
@@ -233,11 +240,14 @@ def meeting_edit(request, pk=None):
         if wrong:
             error = '메일 주소를 확인해 주세요: ' + ', '.join(wrong)
         chosen = [int(v) for v in request.POST.getlist('attendees') if v.isdigit()]
-        allowed = {row['id'] for row in staff_choices()}
+        staff_names = {row['id']: row['name'] for row in staff_choices()}
+        allowed = set(staff_names)
         body = clean_html(request.POST.get('body', ''))
+        # 칸(안건별 논의·결정 사항·할 일)은 한 덩어리로 온다. 안건 글은 안건 제목을 모아 만든다
+        rows = meeting_items.posted_rows(request.POST.get('rows')) if 'rows' in request.POST else None
         values = {
             'title': title[:120], 'meeting_at': when, 'place': request.POST.get('place', '').strip()[:80],
-            'agenda': request.POST.get('agenda', '').strip(), 'body': body,
+            'agenda': meeting_items.agenda_text(rows) if rows is not None else request.POST.get('agenda', '').strip(), 'body': body,
             'status': 'DONE' if request.POST.get('status') == 'DONE' else 'PLANNED',
             'other_attendees': request.POST.get('other_attendees', '').strip()[:200],
             'extra_emails': ', '.join(emails) if not wrong else request.POST.get('extra_emails', '').strip(),
@@ -249,22 +259,27 @@ def meeting_edit(request, pk=None):
                 setattr(draft, name, value)
             return render(request, 'material/meeting_edit.html', {
                 'meeting': draft, 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
+                'rows': rows if rows is not None else meeting_items.form_rows(draft),
                 'meeting_at_value': when_text, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
-        if meeting is None:
-            meeting = Meeting(author=request.user)
-        for name, value in values.items():
-            setattr(meeting, name, value)
-        meeting.save()
-        # 작성자는 고르지 않아도 늘 참석자다
-        meeting.attendees.set({pk_ for pk_ in chosen if pk_ in allowed} | ({meeting.author_id} if meeting.author_id else set()))
-        MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True,
-                                    uploaded_by=request.user).update(meeting=meeting)
+        with transaction.atomic():
+            if meeting is None:
+                meeting = Meeting(author=request.user)
+            for name, value in values.items():
+                setattr(meeting, name, value)
+            meeting.save()
+            # 작성자는 고르지 않아도 늘 참석자다
+            meeting.attendees.set({pk_ for pk_ in chosen if pk_ in allowed} | ({meeting.author_id} if meeting.author_id else set()))
+            MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True,
+                                        uploaded_by=request.user).update(meeting=meeting)
+            if rows is not None:
+                meeting_items.save_rows(meeting, rows, request.user, staff_names)
         messages.success(request, '저장했습니다.')
         return redirect('material:meeting_detail', pk=meeting.pk)
     chosen = list(meeting.attendees.values_list('pk', flat=True)) if meeting else []
     when_value = timezone.localtime(meeting.meeting_at).strftime('%Y-%m-%dT%H:%M') if meeting and meeting.meeting_at else ''
     return render(request, 'material/meeting_edit.html', {
         'meeting': meeting or Meeting(), 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
+        'rows': meeting_items.form_rows(meeting),
         'meeting_at_value': when_value, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
 
 
@@ -274,7 +289,9 @@ def _detail_context(request, meeting):
         comment.author_name = person_name(comment.author)
         comment.can_delete = request.user.is_superuser or comment.author_id == request.user.pk
     attendees = list(meeting.attendees.select_related('profile'))
+    rows = meeting_items.view_rows(meeting, request.user)
     return {
+        **rows, 'structured': bool(rows['topics'] or rows['decisions'] or rows['tasks']),
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),
         'author_name': person_name(meeting.author),
         'attendees': [{'label': person_label(u), 'has_email': bool(u.email)} for u in attendees],

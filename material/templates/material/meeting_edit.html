@@ -52,12 +52,43 @@
     .mt-ctx.is-open { display: flex; }
     .mt-ctx button { height: 28px; min-height: 0; padding: 0 8px; border: 1px solid #cfd6de; border-radius: 6px; background: #fff; font-size: 0.8rem; color: #374151; }
     .mt-ctx button:hover { background: #eef1f4; }
-    .mt-area { min-height: 420px; padding: 22px 28px; outline: none; }
+    .mt-area { min-height: 240px; padding: 22px 28px; outline: none; }
     .mt-area:empty::before { content: attr(data-placeholder); color: #9ca3af; }
     .mt-area img.is-picked { outline: 2px solid #2563eb; outline-offset: 2px; }
     .mt-area td.is-cell, .mt-area th.is-cell { background: #eef4ff; }
     .mt-foot { display: flex; justify-content: space-between; padding: 6px 14px; border-top: 1px solid var(--erp-line, #dbe1e8); font-size: 0.76rem; color: var(--erp-muted, #8a94a3); }
     .mt-actions { position: sticky; bottom: 0; background: rgba(255,255,255,.94); border-top: 1px solid var(--erp-line, #e5e7eb); padding: 10px 0; margin-top: 16px; z-index: 6; }
+    /* 메일 주소: 확정된 주소는 이름표로, 형식이 틀리면 붉은 테두리와 안내 */
+    .mt-people.is-wrong { border-color: var(--erp-danger, #b91c1c); }
+    .mt-mail-error { margin-top: 4px; font-size: 0.8rem; color: var(--erp-danger, #b91c1c); }
+
+    /* 회의록 칸: 안건별 논의·결정 사항·할 일 */
+    .mr-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .mr-head .name { font-size: 0.95rem; font-weight: 700; color: var(--erp-ink, #111827); }
+    #mtForm button.mr-add { height: 30px; min-height: 0; padding: 0 11px; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background: #fff; font-size: 0.82rem; color: #374151; }
+    #mtForm button.mr-add:hover { background: #f3f4f6; }
+    .mr-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+    .mr-no { flex: none; width: 24px; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 0.84rem; font-weight: 700; color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; }
+    #mtForm .mr-row .form-control, #mtForm .mr-task .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
+    #mtForm .mr-row textarea.form-control { height: auto; min-height: 62px; line-height: 1.6; resize: none; overflow: hidden; }
+    .mr-topic { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    #mtForm .mr-topic input.form-control { font-weight: 600; }
+    .mr-row > input.form-control { flex: 1; min-width: 0; }
+    #mtForm button.mr-x { flex: none; width: 30px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9ca3af; font-size: 1.15rem; line-height: 1; }
+    #mtForm button.mr-x:hover { background: #f3f4f6; color: var(--erp-danger, #b91c1c); }
+    .mr-task-head, .mr-task { display: grid; grid-template-columns: minmax(0, 1fr) 180px 150px 48px 30px; gap: 8px; align-items: center; }
+    .mr-task-head { padding-bottom: 5px; font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); }
+    .mr-task-head span:nth-child(4) { text-align: center; }
+    .mr-task { margin-bottom: 8px; }
+    .mr-done { display: flex; justify-content: center; }
+    .mr-done input { width: 18px; height: 18px; cursor: pointer; }
+    #mtForm .mr-task.is-done .mr-text { color: #9ca3af; text-decoration: line-through; }
+    @media (max-width: 760px) {
+        .mr-task-head { display: none; }
+        .mr-task { grid-template-columns: minmax(0, 1fr) 48px 30px; }
+        .mr-task .mr-text { grid-column: 1 / -1; }
+    }
+
     .mt-draft { display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--erp-line, #e5e7eb); border-left: 3px solid var(--erp-brand, #8b0000); border-radius: 8px; background: #fff; font-size: 14px; }
     .mt-draft .btn { height: 30px; min-height: 0; padding: 0 12px; }
 </style>
@@ -114,18 +145,41 @@
                     <input type="text" name="other_attendees" id="mtOther" class="form-control" maxlength="200" value="{{ meeting.other_attendees }}">
                 </div>
                 <div class="col-12 mt-field">
-                    <label for="mtEmails">추가 메일 주소</label>
-                    <input type="text" name="extra_emails" id="mtEmails" class="form-control" placeholder="쉼표로 구분" value="{{ meeting.extra_emails }}" autocomplete="off">
-                </div>
-                <div class="col-12 mt-field">
-                    <label for="mtAgenda">안건</label>
-                    <textarea name="agenda" id="mtAgenda" class="form-control" rows="4">{{ meeting.agenda }}</textarea>
+                    <label for="mtMailInput">추가 메일 주소</label>
+                    <div class="mt-people" id="mtMailBox">
+                        <span class="mt-chips" id="mtMailChips"></span>
+                        <input type="text" class="form-control mt-people-search" id="mtMailInput" placeholder="쉼표로 구분" autocomplete="off">
+                    </div>
+                    <div class="mt-mail-error d-none" id="mtMailError"></div>
+                    <input type="hidden" name="extra_emails" id="mtEmails" value="{{ meeting.extra_emails }}">
                 </div>
             </div>
         </div>
     </div>
 
-    <div class="mt-field mb-1"><label class="mb-2">회의 내용</label></div>
+    <div class="dtl-card mb-3 mr-card">
+        <div class="p-3 p-md-4">
+            <div class="mr-head"><span class="name">안건·논의</span><button type="button" class="mr-add" id="mtTopicAdd"><i class="bi bi-plus-lg"></i> 안건 추가</button></div>
+            <div id="mtTopics"></div>
+        </div>
+    </div>
+    <div class="dtl-card mb-3 mr-card">
+        <div class="p-3 p-md-4">
+            <div class="mr-head"><span class="name">결정 사항</span><button type="button" class="mr-add" id="mtDecisionAdd"><i class="bi bi-plus-lg"></i> 결정 사항 추가</button></div>
+            <div id="mtDecisions"></div>
+        </div>
+    </div>
+    <div class="dtl-card mb-3 mr-card">
+        <div class="p-3 p-md-4">
+            <div class="mr-head"><span class="name">할 일</span><button type="button" class="mr-add" id="mtTaskAdd"><i class="bi bi-plus-lg"></i> 할 일 추가</button></div>
+            <div class="mr-task-head"><span>할 일</span><span>담당자</span><span>기한</span><span>완료</span><span></span></div>
+            <div id="mtTasks"></div>
+        </div>
+    </div>
+    {{ rows|json_script:"mtRowsData" }}
+    <input type="hidden" name="rows" id="mtRows">
+
+    <div class="mt-field mb-1"><label class="mb-2">기타 내용</label></div>
     <div class="mt-editor" id="mtEditor">
         <div class="mt-tools" id="mtTools">
             <div class="mt-tool-row">
@@ -185,9 +239,6 @@
                 <button type="button" class="mt-b" data-act="image" title="그림 파일 넣기 (캡처한 그림은 Ctrl+V로 바로 붙여 넣을 수 있습니다)"><i class="bi bi-image"></i> 이미지 추가</button>
                 <span class="mt-sep"></span>
                 <button type="button" class="mt-b" data-act="break" title="인쇄할 때 여기서 다음 쪽으로 넘깁니다"><i class="bi bi-file-break"></i> 쪽 나누기</button>
-                <span class="mt-sep"></span>
-                <button type="button" class="mt-b" data-act="form" title="논의 내용·결정 사항·할 일 틀을 넣습니다 (안건이 적혀 있으면 논의 내용에 옮겨 넣습니다)"><i class="bi bi-layout-text-sidebar-reverse"></i> 회의록 양식</button>
-                <button type="button" class="mt-b" data-act="todo" title="할 일·담당자·기한 표를 넣습니다"><i class="bi bi-list-task"></i> 할 일 표</button>
                 <input type="file" id="mtImageFile" accept="image/png,image/jpeg,image/gif,image/webp" class="d-none">
                 <div class="mt-pop d-none" id="mtTablePop" style="top:38px; left:46px;">
                     <div class="mt-grid" id="mtTableGrid"></div>
@@ -214,7 +265,7 @@
             <button type="button" data-w="25%">25%</button><button type="button" data-w="50%">50%</button><button type="button" data-w="75%">75%</button>
             <button type="button" data-w="100%">100%</button><button type="button" data-w="">원래 크기</button><button type="button" data-w="del">그림 지우기</button>
         </div>
-        <div class="mt-area mt-body" id="mtArea" contenteditable="true" spellcheck="false" data-placeholder="회의 내용">{{ meeting.body|safe }}</div>
+        <div class="mt-area mt-body" id="mtArea" contenteditable="true" spellcheck="false" data-placeholder="표·그림·긴 글은 여기에">{{ meeting.body|safe }}</div>
         <div class="mt-foot"><span id="mtNote">Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.</span><span id="mtCount"></span></div>
     </div>
     <textarea name="body" id="mtBody" class="d-none"></textarea>
@@ -337,32 +388,7 @@
         },
         image() { document.getElementById('mtImageFile').click(); },
         break() { const line = document.createElement('hr'); line.className = 'mt-page-break'; insertBlock(line); },
-        todo() { insertBlock(todoTable()); },
-        form() {
-            const agenda = document.getElementById('mtAgenda').value.split('\n').map(line => line.trim()).filter(Boolean);
-            const first = make('h2', '논의 내용');
-            const talk = agenda.length ? make('ol', agenda.map(line => '<li>' + esc(line) + '</li>').join('')) : make('p', '<br>');
-            const blocks = [talk, make('h2', '결정 사항'), make('ul', '<li><br></li>'), make('h2', '할 일'), todoTable()];
-            insertBlock(first);
-            let prev = first;
-            blocks.forEach(el => { prev.after(el); prev = el; });
-            if (!prev.nextElementSibling) prev.after(make('p', '<br>'));
-            const range = document.createRange();
-            range.selectNodeContents(agenda.length ? talk.lastElementChild : talk);
-            range.collapse(false);
-            const sel = window.getSelection();
-            sel.removeAllRanges(); sel.addRange(range);
-            changed();
-        },
     };
-    function esc(text) { const box = document.createElement('div'); box.textContent = text; return box.innerHTML; }
-    function make(tag, html) { const el = document.createElement(tag); el.innerHTML = html; return el; }
-    function todoTable() {
-        const table = make('table', '<tbody><tr><th>할 일</th><th>담당자</th><th>기한</th></tr>'
-            + '<tr><td><br></td><td><br></td><td><br></td></tr>'.repeat(3) + '</tbody>');
-        table.className = 'mt-todo';
-        return table;
-    }
     document.querySelectorAll('#mtTools button[data-act]').forEach(btn => btn.addEventListener('click', () => ACTS[btn.dataset.act]()));
 
     // ── 표 ──
@@ -541,9 +567,144 @@
     });
     peopleInput.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
 
+    // ── 추가 메일 주소: 쉼표·Enter·빈칸으로 끊으면 주소를 확인해 이름표로 확정한다. 형식이 틀린 것은 칸에 남기고 알린다 ──
+    const mailBox = document.getElementById('mtMailBox'), mailChips = document.getElementById('mtMailChips');
+    const mailInput = document.getElementById('mtMailInput'), mailHidden = document.getElementById('mtEmails'), mailError = document.getElementById('mtMailError');
+    const MAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/;
+    let mails = [];
+    function mailPaint() {
+        mailChips.textContent = '';
+        mails.forEach(address => {
+            const chip = document.createElement('span');
+            chip.className = 'mt-chip';
+            chip.appendChild(document.createTextNode(address));
+            const off = document.createElement('button');
+            off.type = 'button'; off.setAttribute('aria-label', address + ' 빼기'); off.innerHTML = '&times;';
+            off.addEventListener('click', () => { mails = mails.filter(m => m !== address); mailPaint(); dirty = true; draftSoon(); });
+            chip.appendChild(off);
+            mailChips.appendChild(chip);
+        });
+        mailHidden.value = mails.join(', ');
+    }
+    function mailWrong(words) {
+        mailBox.classList.toggle('is-wrong', words.length > 0);
+        mailError.classList.toggle('d-none', !words.length);
+        mailError.textContent = words.length ? '메일 주소 형식이 아닙니다: ' + words.join(', ') + ' — 고쳐서 다시 쉼표나 Enter를 눌러 주세요.' : '';
+    }
+    // 칸에 적힌 글에서 끝난 주소를 꺼내 확정한다. whole = 마지막 조각도 끝난 것으로 본다. 틀린 것이 없으면 참
+    function mailTake(whole) {
+        const parts = mailInput.value.split(/[,;\s]+/);
+        const rest = whole ? '' : parts.pop();
+        const wrong = [];
+        parts.forEach(word => {
+            word = word.replace(/^<|>$/g, '');
+            if (!word) return;
+            if (!MAIL.test(word)) { wrong.push(word); return; }
+            if (!mails.some(m => m.toLowerCase() === word.toLowerCase())) mails.push(word);
+        });
+        mailInput.value = wrong.concat(rest ? [rest] : []).join(', ');
+        mailPaint();
+        mailWrong(wrong);
+        return !wrong.length;
+    }
+    function mailLoad(text) { mails = []; mailInput.value = text || ''; mailTake(true); }
+    mailInput.addEventListener('input', () => {
+        if (/[,;\s]/.test(mailInput.value)) mailTake(false);
+        else if (!mailInput.value) mailWrong([]);
+    });
+    mailInput.addEventListener('keydown', e => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') { e.preventDefault(); mailTake(true); }
+        else if (e.key === 'Backspace' && !mailInput.value && mails.length) { e.preventDefault(); mailInput.value = mails.pop(); mailPaint(); }
+    });
+    mailInput.addEventListener('blur', () => mailTake(true));
+    mailLoad(mailHidden.value);
+
+    // ── 회의록 칸: 안건·논의, 결정 사항, 할 일 ──
+    const topicBox = document.getElementById('mtTopics'), decisionBox = document.getElementById('mtDecisions'), taskBox = document.getElementById('mtTasks');
+    const staffItems = staff.map(p => ({ code: p.name, name: p.detail, id: p.id }));
+    function node(tag, cls) { const el = document.createElement(tag); if (cls) el.className = cls; return el; }
+    function grow(box) { box.style.height = 'auto'; box.style.height = Math.max(62, box.scrollHeight + 2) + 'px'; }
+    function renumber() { [topicBox, decisionBox].forEach(box => box.querySelectorAll('.mr-no').forEach((no, i) => { no.textContent = i + 1; })); }
+    function rowsChanged() { dirty = true; draftSoon(); renumber(); }
+    function place(box, row, after) { if (after) after.after(row); else box.appendChild(row); }
+    function removeButton(row) {
+        const off = node('button', 'mr-x');
+        off.type = 'button'; off.title = '이 줄 지우기'; off.innerHTML = '&times;';
+        off.addEventListener('click', () => { row.remove(); rowsChanged(); });
+        return off;
+    }
+    function topicRow(data, focus) {
+        const row = node('div', 'mr-row mr-topic-row'), main = node('div', 'mr-topic');
+        const title = node('input', 'form-control mr-title'), notes = node('textarea', 'form-control mr-notes');
+        title.type = 'text'; title.maxLength = 200; title.placeholder = '안건'; title.value = data.title || '';
+        notes.rows = 2; notes.placeholder = '논의 내용'; notes.value = data.notes || '';
+        title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); notes.focus(); } });
+        notes.addEventListener('input', () => grow(notes));
+        main.appendChild(title); main.appendChild(notes);
+        row.appendChild(node('span', 'mr-no')); row.appendChild(main); row.appendChild(removeButton(row));
+        topicBox.appendChild(row);
+        grow(notes);
+        if (focus) title.focus();
+    }
+    function decisionRow(text, focus, after) {
+        const row = node('div', 'mr-row'), input = node('input', 'form-control mr-text');
+        input.type = 'text'; input.maxLength = 300; input.value = text || '';
+        input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); decisionRow('', true, row); renumber(); } });
+        row.appendChild(node('span', 'mr-no')); row.appendChild(input); row.appendChild(removeButton(row));
+        place(decisionBox, row, after);
+        if (focus) input.focus();
+    }
+    function taskRow(data, focus, after) {
+        const row = node('div', 'mr-task');
+        const text = node('input', 'form-control mr-text'), who = node('input', 'form-control mr-who'), due = node('input', 'form-control mr-due');
+        const doneBox = node('label', 'mr-done'), done = node('input');
+        row.dataset.id = data.id || ''; row.dataset.assignee = data.assignee_id || '';
+        text.type = 'text'; text.maxLength = 300; text.value = data.text || ''; text.setAttribute('aria-label', '할 일');
+        who.type = 'text'; who.maxLength = 60; who.value = data.assignee_name || ''; who.setAttribute('aria-label', '담당자');
+        due.type = 'date'; due.value = data.due || ''; due.setAttribute('aria-label', '기한');
+        done.type = 'checkbox'; done.checked = !!data.done; done.setAttribute('aria-label', '완료');
+        row.classList.toggle('is-done', done.checked);
+        text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); taskRow({}, true, row); } });
+        who.addEventListener('input', () => { row.dataset.assignee = ''; });          // 고친 이름은 다시 고르기 전까지 직원과 잇지 않는다
+        done.addEventListener('change', () => { row.classList.toggle('is-done', done.checked); rowsChanged(); });
+        doneBox.appendChild(done);
+        [text, who, due, doneBox, removeButton(row)].forEach(part => row.appendChild(part));
+        place(taskBox, row, after);
+        ErpSearchPick.attach(who, { items: staffItems, emptyText: '직원 목록에 없는 이름입니다 (적은 그대로 저장됩니다)',
+            onPick: function (item) { row.dataset.assignee = item.id; rowsChanged(); } });
+        if (focus) text.focus();
+    }
+    function renderRows(data) {
+        [topicBox, decisionBox, taskBox].forEach(box => { box.textContent = ''; });
+        (data.topics || []).forEach(topic => topicRow(topic));
+        (data.decisions || []).forEach(text => decisionRow(text));
+        (data.tasks || []).forEach(task => taskRow(task));
+        if (!topicBox.children.length) topicRow({});                               // 비어 있으면 적을 칸을 하나씩 깔아 둔다
+        if (!decisionBox.children.length) decisionRow('');
+        if (!taskBox.children.length) taskRow({});
+        renumber();
+    }
+    function collectRows() {
+        return {
+            topics: Array.from(topicBox.children).map(row => ({ title: row.querySelector('.mr-title').value.trim(), notes: row.querySelector('.mr-notes').value.trim() }))
+                .filter(topic => topic.title || topic.notes),
+            decisions: Array.from(decisionBox.querySelectorAll('.mr-text')).map(input => input.value.trim()).filter(Boolean),
+            tasks: Array.from(taskBox.children).map(row => ({
+                id: parseInt(row.dataset.id, 10) || null, text: row.querySelector('.mr-text').value.trim(),
+                assignee_id: parseInt(row.dataset.assignee, 10) || null, assignee_name: row.querySelector('.mr-who').value.trim(),
+                due: row.querySelector('.mr-due').value, done: row.querySelector('.mr-done input').checked })).filter(task => task.text),
+        };
+    }
+    document.getElementById('mtTopicAdd').addEventListener('click', () => { topicRow({}, true); renumber(); });
+    document.getElementById('mtDecisionAdd').addEventListener('click', () => { decisionRow('', true); renumber(); });
+    document.getElementById('mtTaskAdd').addEventListener('click', () => taskRow({}, true));
+    form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('.mr-card input')) e.preventDefault(); });   // 칸 안의 Enter가 저장으로 넘어가지 않게
+    renderRows(JSON.parse(document.getElementById('mtRowsData').textContent));
+
     // ── 자동 임시 저장: 쓰는 내용을 이 브라우저에 잠깐씩 적어 두었다가, 저장하지 못하고 닫혔으면 다음에 되살릴 수 있게 한다 ──
     const draftKey = 'mtDraft:{{ request.user.pk }}:{% if is_new %}new{% else %}{{ meeting.pk }}{% endif %}';
-    const FIELDS = { title: 'mtTitle', when: 'mtWhen', place: 'mtPlace', status: 'mtStatus', other: 'mtOther', emails: 'mtEmails', agenda: 'mtAgenda' };
+    const FIELDS = { title: 'mtTitle', when: 'mtWhen', place: 'mtPlace', status: 'mtStatus', other: 'mtOther', emails: 'mtEmails' };
     let draftTimer = null, draftHold = false;
     function clock(ms) { const d = new Date(ms), two = n => String(n).padStart(2, '0'); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
     function bodyHtml() {
@@ -554,7 +715,7 @@
     }
     function draftWrite(sent) {
         clearTimeout(draftTimer); draftTimer = null;
-        const data = { at: Date.now(), sent: !!sent, people: Array.from(picked), body: bodyHtml() };
+        const data = { at: Date.now(), sent: !!sent, people: Array.from(picked), body: bodyHtml(), rows: collectRows() };
         Object.keys(FIELDS).forEach(name => { data[name] = document.getElementById(FIELDS[name]).value; });
         try {
             localStorage.setItem(draftKey, JSON.stringify(data));
@@ -576,6 +737,8 @@
             chips.querySelectorAll('.mt-chip:not(.is-author)').forEach(chip => chip.remove());
             picked.forEach(id => { if (id !== authorId) picked.delete(id); });
             (data.people || []).forEach(id => addPerson(id, true));
+            mailLoad(typeof data.emails === 'string' ? data.emails : '');
+            renderRows(data.rows || {});
             area.innerHTML = data.body || '';
             saved = null; dirty = true; draftHold = false;
             bar.classList.add('d-none');
@@ -592,7 +755,9 @@
 
     // ── 저장 ──
     form.addEventListener('input', () => { dirty = true; draftSoon(); });
-    form.addEventListener('submit', () => {
+    form.addEventListener('submit', e => {
+        if (!mailTake(true)) { e.preventDefault(); mailInput.scrollIntoView({ block: 'center' }); mailInput.focus(); return; }   // 틀린 메일 주소가 남아 있으면 저장하지 않는다
+        document.getElementById('mtRows').value = JSON.stringify(collectRows());
         area.querySelectorAll('.is-picked, .is-cell').forEach(el => { el.classList.remove('is-picked'); el.classList.remove('is-cell'); });
         area.querySelectorAll('[class=""]').forEach(el => el.removeAttribute('class'));
         const empty = !area.innerText.trim() && !area.querySelector('img,table,hr');

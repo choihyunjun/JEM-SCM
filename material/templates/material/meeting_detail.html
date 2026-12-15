@@ -21,6 +21,24 @@
     .md-comment .del { border: 0; background: none; padding: 0; margin-left: 8px; font-size: 0.76rem; color: var(--erp-muted, #9ca3af); min-height: 0; height: auto; }
     .md-comment .del:hover { color: var(--erp-danger, #b91c1c); }
     .md-empty { color: var(--erp-muted, #9ca3af); font-size: 0.9rem; }
+    .md-topic { padding: 10px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); }
+    .md-topic:first-of-type { padding-top: 0; }
+    .md-topic:last-child { border-bottom: 0; padding-bottom: 0; }
+    .md-topic .head { font-weight: 600; color: var(--erp-ink, #111827); }
+    .md-topic .no { display: inline-block; width: 24px; color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; }
+    .md-topic .notes { margin: 4px 0 0 24px; white-space: pre-wrap; line-height: 1.7; font-size: 0.92rem; color: var(--erp-ink, #1f2937); }
+    .md-decisions { padding-left: 1.4em; line-height: 1.9; }
+    .md-task { display: grid; grid-template-columns: 26px minmax(0, 1fr) 150px 170px; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); font-size: 0.92rem; }
+    .md-task:last-child { border-bottom: 0; }
+    .md-task form { display: contents; }
+    .md-task .md-check { width: 22px; height: 22px; min-height: 0; padding: 0; border: 1.5px solid #9ca3af; border-radius: 5px; background: #fff; color: #fff; font-size: 0.85rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+    .md-task button.md-check:hover { border-color: var(--erp-ink, #111827); }
+    .md-task.is-done .md-check { background: #374151; border-color: #374151; }
+    .md-task .md-check.is-fixed { opacity: .55; }
+    .md-task.is-done .text { color: var(--erp-muted, #9ca3af); text-decoration: line-through; }
+    .md-task .who, .md-task .due { font-size: 0.84rem; color: var(--erp-muted, #6b7280); }
+    .md-task .due.is-late { color: var(--erp-danger, #b91c1c); font-weight: 600; }
+    @media (max-width: 760px) { .md-task { grid-template-columns: 26px minmax(0, 1fr); } .md-task .who, .md-task .due { grid-column: 2; } }
 </style>
 
 <div class="container-fluid px-4 py-3">
@@ -71,17 +89,57 @@
 
     <div class="dtl-card mb-3">
         <div class="p-3 p-md-4">
-            <div class="md-section">안건</div>
+            <div class="md-section">안건·논의</div>
+            {% for topic in topics %}
+            <div class="md-topic">
+                <div class="head"><span class="no">{{ forloop.counter }}</span>{{ topic.title }}</div>
+                {% if topic.notes %}<div class="notes">{{ topic.notes }}</div>{% endif %}
+            </div>
+            {% empty %}
             {% if meeting.agenda %}<div class="md-agenda">{{ meeting.agenda }}</div>{% else %}<div class="md-empty">안건이 아직 없습니다.</div>{% endif %}
+            {% endfor %}
         </div>
     </div>
 
+    {% if decisions %}
     <div class="dtl-card mb-3">
         <div class="p-3 p-md-4">
-            <div class="md-section">회의 내용</div>
+            <div class="md-section">결정 사항</div>
+            <ol class="md-decisions mb-0">{% for decision in decisions %}<li>{{ decision.text }}</li>{% endfor %}</ol>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if tasks %}
+    <div class="dtl-card mb-3" id="tasks">
+        <div class="p-3 p-md-4">
+            <div class="md-section">할 일 <span class="fw-normal">{{ tasks_done }} / {{ tasks|length }} 완료</span></div>
+            {% for task in tasks %}
+            <div class="md-task {% if task.done %}is-done{% endif %}">
+                {% if task.can_toggle %}
+                <form method="post" action="{% url 'material:meeting_task_toggle' task.pk %}">{% csrf_token %}
+                    <button type="submit" class="md-check" title="{% if task.done %}완료 표시 풀기{% else %}완료로 표시{% endif %}" aria-label="{% if task.done %}완료 표시 풀기{% else %}완료로 표시{% endif %}">{% if task.done %}<i class="bi bi-check-lg"></i>{% endif %}</button>
+                </form>
+                {% else %}
+                <span class="md-check is-fixed">{% if task.done %}<i class="bi bi-check-lg"></i>{% endif %}</span>
+                {% endif %}
+                <span class="text">{{ task.text }}</span>
+                <span class="who">{{ task.assignee_name|default:"담당자 미정" }}</span>
+                <span class="due {% if task.overdue %}is-late{% endif %}">{% if task.due_date %}{{ task.due_date|date:"n월 j일 (D)" }}{% if task.overdue %} · 기한 지남{% endif %}{% else %}기한 없음{% endif %}</span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if meeting.body or not structured %}
+    <div class="dtl-card mb-3">
+        <div class="p-3 p-md-4">
+            <div class="md-section">{% if structured %}기타 내용{% else %}회의 내용{% endif %}</div>
             {% if meeting.body %}<div class="mt-body">{{ meeting.body|safe }}</div>{% else %}<div class="md-empty">회의 내용은 회의가 끝난 뒤 작성자가 채웁니다.</div>{% endif %}
         </div>
     </div>
+    {% endif %}
 
     <div class="dtl-card" id="comments">
         <div class="p-3 p-md-4">

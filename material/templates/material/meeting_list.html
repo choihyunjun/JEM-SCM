@@ -74,6 +74,7 @@
         </div>
         <div class="ml-side">
             {% if meeting.mine %}<span class="ml-mine">내 회의</span>{% endif %}
+            {% if meeting.task_count %}<span title="할 일 (완료 / 전체)"><i class="bi bi-check2-square me-1"></i>{{ meeting.task_done }}/{{ meeting.task_count }}</span>{% endif %}
             {% if meeting.comment_count %}<span title="의견"><i class="bi bi-chat-left-text me-1"></i>{{ meeting.comment_count }}</span>{% endif %}
             {% if meeting.status == 'DONE' %}<span class="dtl-pill green">회의록 완료</span>{% else %}<span class="dtl-pill amber">소집</span>{% endif %}
         </div>

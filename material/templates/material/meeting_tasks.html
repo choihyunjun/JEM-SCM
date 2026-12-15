@@ -1,0 +1,61 @@
+{% extends "material/production_base.html" %}
+{% block title %}내 할 일{% endblock %}
+
+{% block production_content %}
+<style>
+    .tk-page { max-width: 1040px; }
+    .tk-seg { display: inline-flex; padding: 3px; border-radius: 9px; background: #eceff3; margin-bottom: 14px; }
+    .tk-page .tk-seg a, .tk-page .tk-seg a:hover { padding: 6px 16px; border-radius: 7px; font-size: 0.88rem; font-weight: 600; color: var(--erp-muted, #6b7280); text-decoration: none; }
+    .tk-page .tk-seg a.is-on { background: #fff; color: var(--erp-ink, #111827); box-shadow: 0 1px 2px rgba(15, 23, 42, .12); }
+    .tk-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 150px; gap: 14px; align-items: center; padding: 13px 18px; margin-bottom: 8px; background: #fff; border: 1px solid var(--erp-line, #e5e7eb); border-radius: 12px; }
+    .tk-row form { display: contents; }
+    .tk-row .tk-check { width: 22px; height: 22px; min-height: 0; padding: 0; border: 1.5px solid #9ca3af; border-radius: 5px; background: #fff; color: #fff; font-size: 0.85rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+    .tk-row .tk-check:hover { border-color: var(--erp-ink, #111827); }
+    .tk-row.is-done .tk-check { background: #374151; border-color: #374151; }
+    .tk-text { font-size: 0.98rem; font-weight: 600; color: var(--erp-ink, #111827); }
+    .tk-row.is-done .tk-text { color: var(--erp-muted, #9ca3af); text-decoration: line-through; font-weight: 400; }
+    .tk-from { margin-top: 2px; font-size: 0.82rem; color: var(--erp-muted, #6b7280); }
+    .tk-page .tk-from a { color: inherit; text-decoration: none; }
+    .tk-page .tk-from a:hover { text-decoration: underline; }
+    .tk-due { text-align: right; font-size: 0.86rem; color: var(--erp-muted, #6b7280); }
+    .tk-due.is-late { color: var(--erp-danger, #b91c1c); font-weight: 600; }
+    .tk-due.is-today { color: var(--erp-ink, #111827); font-weight: 600; }
+    .tk-empty { padding: 56px 20px; text-align: center; color: var(--erp-muted, #6b7280); background: #fff; border: 1px dashed #cfd6de; border-radius: 12px; }
+    .tk-empty i { display: block; font-size: 1.8rem; margin-bottom: 8px; opacity: .5; }
+</style>
+
+<div class="container-fluid px-4 py-3">
+<div class="tk-page mx-auto">
+    <div class="mb-4">
+        <span class="dtl-title d-block">내 할 일</span>
+        <span class="text-muted small">회의에서 나에게 맡겨진 할 일입니다.</span>
+    </div>
+
+    <div class="tk-seg">
+        <a class="{% if show == 'open' %}is-on{% endif %}" href="?show=open">진행 중 {{ counts.open }}</a>
+        <a class="{% if show == 'done' %}is-on{% endif %}" href="?show=done">완료 {{ counts.done }}</a>
+        <a class="{% if show == 'all' %}is-on{% endif %}" href="?show=all">전체</a>
+    </div>
+
+    {% for task in tasks %}
+    <div class="tk-row {% if task.done %}is-done{% endif %}">
+        <form method="post" action="{% url 'material:meeting_task_toggle' task.pk %}">{% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="tk-check" title="{% if task.done %}완료 표시 풀기{% else %}완료로 표시{% endif %}" aria-label="{% if task.done %}완료 표시 풀기{% else %}완료로 표시{% endif %}">{% if task.done %}<i class="bi bi-check-lg"></i>{% endif %}</button>
+        </form>
+        <div>
+            <div class="tk-text">{{ task.text }}</div>
+            <div class="tk-from"><a href="{% url 'material:meeting_detail' task.meeting_id %}#tasks"><i class="bi bi-calendar2-week me-1"></i>{{ task.meeting.title }}{% if task.meeting.meeting_at %} · {{ task.meeting.meeting_at|date:"n월 j일" }}{% endif %}</a></div>
+        </div>
+        <div class="tk-due {% if task.overdue %}is-late{% elif task.due_today %}is-today{% endif %}">
+            {% if task.done %}{{ task.done_at|date:"n월 j일" }} 완료
+            {% elif task.due_date %}{{ task.due_date|date:"n월 j일 (D)" }}{% if task.overdue %}<br>기한 지남{% elif task.due_today %}<br>오늘까지{% endif %}
+            {% else %}기한 없음{% endif %}
+        </div>
+    </div>
+    {% empty %}
+    <div class="tk-empty"><i class="bi bi-check2-square"></i>{% if show == 'done' %}완료한 할 일이 없습니다.{% elif show == 'all' %}맡은 할 일이 없습니다.{% else %}진행 중인 할 일이 없습니다.{% endif %}</div>
+    {% endfor %}
+</div>
+</div>
+{% endblock %}

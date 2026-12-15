@@ -28,6 +28,15 @@
     .agenda { white-space: pre-wrap; line-height: 1.7; }
     .box .mt-body { font-size: 13px; line-height: 1.75; }
     .content { min-height: 60mm; }
+    .topic { padding: 5px 0; line-height: 1.6; break-inside: avoid; }
+    .topic + .topic { border-top: 1px dotted #9ca3af; }
+    .topic .notes { white-space: pre-wrap; padding: 2px 0 0 14px; line-height: 1.7; }
+    .decisions { margin: 0; padding-left: 20px; line-height: 1.8; }
+    .tasks { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .tasks th, .tasks td { border: 1px solid #111827; padding: 6px 9px; font-size: 13px; line-height: 1.5; vertical-align: middle; }
+    .tasks th { background: #f3f4f6; font-weight: 600; text-align: center; }
+    .tasks td.mid { text-align: center; }
+    .tasks tr { break-inside: avoid; }
     .comment { padding: 5px 0; border-bottom: 1px dotted #9ca3af; line-height: 1.6; }
     .comment:last-child { border-bottom: 0; }
     .comment b { margin-right: 6px; }
@@ -71,11 +80,37 @@
         <tr><th>참석자</th><td colspan="3">{{ attendee_text|default:"-" }}</td></tr>
     </table>
 
+    {% if topics %}
+    <div class="label">안건 및 논의 내용</div>
+    <div class="box">
+        {% for topic in topics %}
+        <div class="topic"><b>{{ forloop.counter }}. {{ topic.title }}</b>{% if topic.notes %}<div class="notes">{{ topic.notes }}</div>{% endif %}</div>
+        {% endfor %}
+    </div>
+    {% else %}
     <div class="label">안건</div>
     <div class="box agenda">{{ meeting.agenda|default:"-" }}</div>
+    {% endif %}
 
-    <div class="label">회의 내용</div>
-    <div class="box content"><div class="mt-body">{{ meeting.body|safe }}</div></div>
+    {% if decisions %}
+    <div class="label">결정 사항</div>
+    <div class="box"><ol class="decisions">{% for decision in decisions %}<li>{{ decision.text }}</li>{% endfor %}</ol></div>
+    {% endif %}
+
+    {% if tasks %}
+    <div class="label">할 일</div>
+    <table class="tasks">
+        <tr><th>할 일</th><th style="width:36mm;">담당자</th><th style="width:24mm;">기한</th><th style="width:14mm;">완료</th></tr>
+        {% for task in tasks %}
+        <tr><td>{{ task.text }}</td><td class="mid">{{ task.assignee_name|default:"-" }}</td><td class="mid">{% if task.due_date %}{{ task.due_date|date:"Y-m-d" }}{% else %}-{% endif %}</td><td class="mid">{% if task.done %}○{% endif %}</td></tr>
+        {% endfor %}
+    </table>
+    {% endif %}
+
+    {% if meeting.body or not structured %}
+    <div class="label">{% if structured %}기타 내용{% else %}회의 내용{% endif %}</div>
+    <div class="box {% if not structured %}content{% endif %}"><div class="mt-body">{{ meeting.body|safe }}</div></div>
+    {% endif %}
 
     {% if with_comments and comments %}
     <div class="label">의견</div>

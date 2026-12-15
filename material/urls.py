@@ -9,6 +9,7 @@ from . import order_backlog
 from . import shipping_spread
 from . import overseas_orders
 from . import meetings
+from . import meeting_items
 from . import shipping_close
 from . import shipping_labels
 
@@ -245,6 +246,8 @@ urlpatterns = [
     # 업무포털: 회의
     path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
     path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
+    path('portal/meetings/tasks/', meeting_items.meeting_my_tasks, name='meeting_my_tasks'),
+    path('portal/meetings/tasks/<int:pk>/toggle/', meeting_items.meeting_task_toggle, name='meeting_task_toggle'),
     path('portal/meetings/image/', meetings.meeting_image_upload, name='meeting_image_upload'),
     path('portal/meetings/image/<int:pk>/', meetings.meeting_image, name='meeting_image'),
     path('portal/meetings/<int:pk>/', meetings.meeting_detail, name='meeting_detail'),
