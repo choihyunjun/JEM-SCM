@@ -225,6 +225,24 @@
     #pricePreviewModal td, #pricePreviewModal th { font-variant-numeric: tabular-nums; }
     #pricePreviewModal tr.skip td { color: #94a3b8; }
     .price-pair { display: flex; gap: 24px; } .price-pair .small { color: #64748b; }
+    .price-panel { border: 1px solid var(--erp-line, #dbe1e8); border-radius: 10px; padding: 14px; background: #f8f9fa; }
+    .price-panel-title { font-weight: 700; font-size: .95rem; color: var(--erp-ink, #1f2933); margin-bottom: 10px; }
+    .price-choice { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 8px; padding: 12px 14px; cursor: pointer;
+        background: #fff; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 8px; }
+    .price-choice .form-check-input { margin: 0; flex: none; width: 1.15em; height: 1.15em; }
+    .price-choice-text { display: flex; flex-direction: column; min-width: 0; }
+    .price-choice-name { font-weight: 600; font-size: .95rem; color: var(--erp-ink, #1f2933); }
+    .price-choice-note { font-size: .8rem; color: var(--erp-muted, #64748b); }
+    .price-choice-note:empty { display: none; }
+    .price-choice-value { margin-left: auto; display: flex; align-items: center; gap: 6px; white-space: nowrap;
+        font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--erp-ink, #1f2933); }
+    .price-choice-value .form-control { width: 140px; height: 36px; font-size: 1rem; font-weight: 600; }
+    .price-choice-unit { font-size: .9rem; font-weight: 600; }
+    .price-choice:has(input:checked) { border-color: var(--erp-brand, #1f5c45); box-shadow: 0 0 0 1px var(--erp-brand, #1f5c45); }
+    .price-choice:has(input[type=radio]:disabled) { cursor: not-allowed; background: #f1f3f5; }
+    .price-choice:has(input[type=radio]:disabled) .price-choice-name { color: var(--erp-muted, #64748b); }
+    .price-apply { width: 100%; height: 40px; min-height: 0; margin-top: 4px; font-weight: 600; }
+    .price-panel-foot { margin-top: 8px; font-size: .78rem; color: var(--erp-muted, #64748b); }
 </style>
 
 <!-- 단가 재반영 미리 보기 -->
@@ -347,30 +365,38 @@
                                 <div><div class="small">통합단가</div><div class="fw-bold" id="detailPriceNew">-</div></div>
                             </div>
                             <div class="form-text" id="detailPriceNote"></div>
-                            <div id="detailPricePanel" class="d-none mt-2">
-                                <div class="small fw-semibold mb-1">어떤 단가로 재반영할까요?</div>
-                                <div class="form-check">
+                        </td>
+                    </tr>
+                    <tr id="detailPricePanel" class="d-none">
+                        <td colspan="2" class="pt-0">
+                            <div class="price-panel">
+                                <div class="price-panel-title">어떤 단가로 재반영할까요?</div>
+                                <label class="price-choice" for="priceSrcUnified">
                                     <input class="form-check-input" type="radio" name="detailPriceSource" id="priceSrcUnified" value="unified">
-                                    <label class="form-check-label" for="priceSrcUnified">통합단가 <span class="fw-bold ms-1" id="priceSrcUnifiedValue"></span>
-                                        <span class="small text-muted ms-1" id="priceSrcUnifiedNote"></span></label>
-                                </div>
-                                <div class="form-check">
+                                    <span class="price-choice-text"><span class="price-choice-name">통합단가</span>
+                                        <span class="price-choice-note" id="priceSrcUnifiedNote"></span></span>
+                                    <span class="price-choice-value" id="priceSrcUnifiedValue"></span>
+                                </label>
+                                <label class="price-choice" for="priceSrcRecent">
                                     <input class="form-check-input" type="radio" name="detailPriceSource" id="priceSrcRecent" value="recent">
-                                    <label class="form-check-label" for="priceSrcRecent">최근 입고단가 <span class="fw-bold ms-1" id="priceSrcRecentValue"></span>
-                                        <span class="small text-muted ms-1" id="priceSrcRecentNote"></span></label>
-                                </div>
-                                <div class="form-check d-flex align-items-center gap-2">
-                                    <input class="form-check-input mt-0" type="radio" name="detailPriceSource" id="priceSrcManual" value="manual">
-                                    <label class="form-check-label" for="priceSrcManual">직접 입력</label>
-                                    <input type="number" id="detailManualPrice" class="form-control form-control-sm text-end" style="width:150px;" min="0" step="any"
-                                           placeholder="단가" aria-label="직접 넣을 단가" onfocus="document.getElementById('priceSrcManual').checked = true">
-                                </div>
-                                <div class="mt-2">
-                                    <button class="btn btn-outline-warning btn-sm" type="button" id="btnPriceApply" onclick="applyPriceFromModal()">
-                                        <i class="fas fa-sync-alt me-1"></i>선택한 단가로 재반영
-                                    </button>
-                                </div>
-                                <div class="form-text">ERP 입고를 지우고 선택한 단가로 다시 등록합니다. 최근 입고단가는 같은 품번·같은 공급처의 가장 최근 입고 기준입니다.</div>
+                                    <span class="price-choice-text"><span class="price-choice-name">최근 입고단가</span>
+                                        <span class="price-choice-note" id="priceSrcRecentNote"></span></span>
+                                    <span class="price-choice-value" id="priceSrcRecentValue"></span>
+                                </label>
+                                <label class="price-choice" for="priceSrcManual">
+                                    <input class="form-check-input" type="radio" name="detailPriceSource" id="priceSrcManual" value="manual">
+                                    <span class="price-choice-text"><span class="price-choice-name">직접 입력</span>
+                                        <span class="price-choice-note">입력한 값 그대로 ERP에 등록됩니다</span></span>
+                                    <span class="price-choice-value">
+                                        <input type="number" id="detailManualPrice" class="form-control text-end" min="0" step="any"
+                                               placeholder="단가" aria-label="직접 넣을 단가" onfocus="document.getElementById('priceSrcManual').checked = true">
+                                        <span class="price-choice-unit">원</span>
+                                    </span>
+                                </label>
+                                <button class="dtl-btn-dark price-apply" type="button" id="btnPriceApply" onclick="applyPriceFromModal()">
+                                    <i class="fas fa-sync-alt me-1"></i>선택한 단가로 재반영
+                                </button>
+                                <div class="price-panel-foot">ERP 입고를 지우고 선택한 단가로 다시 등록합니다. 최근 입고단가는 같은 품번·같은 공급처의 가장 최근 입고 기준입니다.</div>
                             </div>
                         </td>
                     </tr>
