@@ -48,6 +48,8 @@ class MeetingTests(TestCase):
         self.assertEqual(form.context['author_id'], self.writer.pk)
         self.assertIn('ErpSearchPick.attach(peopleInput', form.content.decode())         # 검색해서 추가하는 칸
         self.assertIn('tabStays: true', form.content.decode())                           # Tab으로 추가해도 커서는 검색 칸에 남는다
+        for tool in ('data-act="form"', 'data-act="todo"', 'mtDraftBar'):                       # 회의록 양식·할 일 표 단추, 임시 저장 알림 줄
+            self.assertIn(tool, form.content.decode())
         self.assertNotIn('type="checkbox"', form.content.decode())
 
         self.client.force_login(self.kim)                          # 참석자가 미리 의견을 단다
@@ -140,6 +142,7 @@ class MeetingTests(TestCase):
                      '<ul class="mt-check"><li class="is-done">끝</li></ul>', '<td colspan="2">칸</td>', '<hr class="mt-page-break">',
                      '<b>열린 채</b>'):
             self.assertIn(good, clean)
+        self.assertIn('<table class="mt-todo">', clean_html('<table class="mt-todo x"><tr><th>할 일</th></tr></table>'))   # 할 일 표의 칸 너비 표시는 남는다
         self.save(body=dirty)
         self.assertEqual(Meeting.objects.get().body, clean)         # 저장할 때 걸러진다
 

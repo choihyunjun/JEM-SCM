@@ -106,4 +106,16 @@
     </div>
 </div>
 </div>
+<script>
+(function () {
+    // 작성 화면이 저장 단추를 누르며 남긴 임시 저장을 지운다 (저장이 끝나야 이 화면이 뜬다)
+    ['new', '{{ meeting.pk }}'].forEach(function (which) {
+        var key = 'mtDraft:{{ request.user.pk }}:' + which;
+        try {
+            var data = JSON.parse(localStorage.getItem(key) || 'null');
+            if (data && data.sent) { localStorage.removeItem(key); }
+        } catch (e) {}
+    });
+})();
+</script>
 {% endblock %}

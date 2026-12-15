@@ -40,7 +40,7 @@ DROP_WITH_CONTENT = {'script', 'style', 'iframe', 'object', 'embed', 'form', 'sv
                      'textarea', 'select', 'button', 'title', 'head'}
 ALLOWED_STYLES = {'color', 'background-color', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-decoration',
                   'text-decoration-line', 'text-align', 'line-height', 'margin-left', 'width'}
-ALLOWED_CLASSES = {'mt-check', 'is-done', 'mt-page-break'}
+ALLOWED_CLASSES = {'mt-check', 'is-done', 'mt-page-break', 'mt-todo'}
 STYLE_VALUE = re.compile(r'^[#\w\s.,%()\-\'"가-힣]{1,120}$')
 
 
