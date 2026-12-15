@@ -449,6 +449,84 @@ class PricePreviewTests(PriceReregistrationTests):
         self.assertNotIn('통합단가만 적용', html)                             # 항상 통합단가라 스위치가 없다
         self.assertNotIn('useIntegratedOnly', html)
 
+    # ── 최근 입고단가: 같은 품번·공급처의 가장 최근 입고 단가로 재반영 ──
+    def earlier_receipt(self, no, days_ago, erp_no, kind='IN_MANUAL', vendor=None):
+        from datetime import timedelta
+        from django.utils import timezone
+        return MaterialTransaction.objects.create(
+            transaction_no=no, transaction_type=kind, part=self.part, quantity=500, warehouse_to=self.store,
+            vendor=vendor or self.vendor, date=timezone.now() - timedelta(days=days_ago), erp_incoming_no=erp_no)
+
+    def erp_lines(self, table):
+        """입고번호별 ERP 전표 줄을 돌려주는 가짜 조회."""
+        return patch('material.erp_api.fetch_erp_incoming_detail',
+                     side_effect=lambda number: (True, table.get(number, []), None))
+
+    def preview_recent(self, pk):
+        import json
+        self.client.force_login(self.admin)
+        return self.client.post(reverse('material:receipt_price_preview'), json.dumps({'ids': [pk], 'recent': True}),
+                                content_type='application/json').json()['rows'][0]
+
+    def test_recent_price_comes_from_the_latest_receipt_of_the_same_part_and_vendor(self):
+        from orders.models import Vendor
+        _, ok_move = self.accepted_receipt()
+        other_vendor = Vendor.objects.create(name='다른 공급처', code='V-OTHER', erp_code='TR-B')
+        self.earlier_receipt('OLD', 30, 'RV-OLD')
+        self.earlier_receipt('NEW', 3, 'RV2612000009-2', kind='IN_ERP')          # ERP에서 온 입고: 번호-순번
+        self.earlier_receipt('OTHER', 1, 'RV-OTHER', vendor=other_vendor)       # 공급처가 다르면 보지 않는다
+        self.price.return_value = (0, 0)                                         # 통합단가는 없다
+        table = {'RV-OLD': [{'itemCd': self.part.part_no, 'rcvSq': 1, 'rcvUm': 90, 'vatUm': 99}],
+                 'RV2612000009': [{'itemCd': 'ELSE', 'rcvSq': 1, 'rcvUm': 5, 'vatUm': 5.5},
+                                  {'itemCd': self.part.part_no, 'rcvSq': 2, 'rcvUm': 130, 'vatUm': 143}],
+                 'RV-OTHER': [{'itemCd': self.part.part_no, 'rcvSq': 1, 'rcvUm': 777, 'vatUm': 855}]}
+        with self.erp_lines(table):
+            row = self.preview_recent(ok_move.pk)
+            self.assertEqual(row['status'], 'no_price')
+            self.assertEqual((row['recent']['price'], row['recent']['erp_no'], row['recent']['source']),
+                             (130.0, 'RV2612000009', 'ERP'))
+            self.assertNotIn('recent', self.preview(ok_move.pk)[0])              # 여러 건 미리 보기는 찾지 않는다
+            self.price.reset_mock()
+            result = self.reprice(ok_move, price_source='recent', expected_price=130)
+        self.assertTrue(result['success'], result)
+        detail = self.jobs(ok_move).last().payload['detail'][0]
+        self.assertEqual((detail['rcvUm'], detail['vatUm']), (130, 143.0))
+        self.price.assert_not_called()                                           # 통합단가는 조회하지 않는다
+        from material.models import ERPIncomingEvent
+        self.assertIn('최근입고단가', ERPIncomingEvent.objects.filter(action='PRICE').latest('pk').message)
+
+    def test_recent_price_refuses_when_there_is_none_or_it_changed_since_shown(self):
+        _, ok_move = self.accepted_receipt()
+        jobs_before = self.jobs(ok_move).count()
+        with self.erp_lines({}):
+            self.assertIsNone(self.preview_recent(ok_move.pk)['recent'])
+            none = self.reprice(ok_move, price_source='recent')
+        self.assertFalse(none['success'])
+        self.assertIn('최근 입고 단가를 찾지 못했습니다', none['error'])
+        self.earlier_receipt('OLD', 30, 'RV-OLD')
+        with self.erp_lines({'RV-OLD': [{'itemCd': self.part.part_no, 'rcvSq': 1, 'rcvUm': 90, 'vatUm': 99}]}):
+            moved = self.reprice(ok_move, price_source='recent', expected_price=80)
+        self.assertFalse(moved['success'])
+        self.assertIn('화면에 보인 값과 다릅니다', moved['error'])
+        self.assertEqual(self.jobs(ok_move).count(), jobs_before)                # 아무 요청도 생기지 않는다
+
+    def test_recent_price_falls_back_to_what_scm_sent_when_erp_cannot_be_read(self):
+        _, first = self.registered(100)                                          # SCM이 단가 100으로 등록한 입고
+        _, second = self.accepted_receipt()
+        with patch('material.erp_api.fetch_erp_incoming_detail', return_value=(False, None, 'timeout')):
+            recent = self.preview_recent(second.pk)['recent']
+        self.assertEqual((recent['price'], recent['erp_no'], recent['source']), (100.0, 'RV-1', 'SCM 기록'))
+
+    def test_detail_window_has_one_price_button_with_three_choices(self):
+        self.accepted_receipt()
+        self.client.force_login(self.admin)
+        html = self.client.get(reverse('material:incoming_history')).content.decode()
+        self.assertIn('id="btnPriceEdit"', html)
+        for choice in ('priceSrcUnified', 'priceSrcRecent', 'priceSrcManual'):
+            self.assertIn(f'id="{choice}"', html)
+        self.assertNotIn('id="btnReregister"', html)
+        self.assertNotIn('id="btnManualToggle"', html)
+
 
 class UnregisteredFirstTests(LateDefectBase):
     """입고 내역 조회: ERP 미등록(느낌표) 건은 오래된 것이라도 맨 위에 나온다."""

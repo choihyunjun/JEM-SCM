@@ -347,12 +347,30 @@
                                 <div><div class="small">통합단가</div><div class="fw-bold" id="detailPriceNew">-</div></div>
                             </div>
                             <div class="form-text" id="detailPriceNote"></div>
-                            <div id="detailManualPriceBox" class="d-none mt-2">
-                                <div class="input-group input-group-sm" style="max-width:320px;">
-                                    <input type="number" id="detailManualPrice" class="form-control text-end" min="0" step="any" placeholder="직접 넣을 단가" aria-label="직접 넣을 단가">
-                                    <button class="btn btn-outline-secondary" type="button" id="btnManualApply" onclick="reregisterFromModal(true)">이 단가로 재반영</button>
+                            <div id="detailPricePanel" class="d-none mt-2">
+                                <div class="small fw-semibold mb-1">어떤 단가로 재반영할까요?</div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="detailPriceSource" id="priceSrcUnified" value="unified">
+                                    <label class="form-check-label" for="priceSrcUnified">통합단가 <span class="fw-bold ms-1" id="priceSrcUnifiedValue"></span>
+                                        <span class="small text-muted ms-1" id="priceSrcUnifiedNote"></span></label>
                                 </div>
-                                <div class="form-text">통합단가가 아직 없을 때만 쓰세요. 입력한 값 그대로 ERP에 등록됩니다.</div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="detailPriceSource" id="priceSrcRecent" value="recent">
+                                    <label class="form-check-label" for="priceSrcRecent">최근 입고단가 <span class="fw-bold ms-1" id="priceSrcRecentValue"></span>
+                                        <span class="small text-muted ms-1" id="priceSrcRecentNote"></span></label>
+                                </div>
+                                <div class="form-check d-flex align-items-center gap-2">
+                                    <input class="form-check-input mt-0" type="radio" name="detailPriceSource" id="priceSrcManual" value="manual">
+                                    <label class="form-check-label" for="priceSrcManual">직접 입력</label>
+                                    <input type="number" id="detailManualPrice" class="form-control form-control-sm text-end" style="width:150px;" min="0" step="any"
+                                           placeholder="단가" aria-label="직접 넣을 단가" onfocus="document.getElementById('priceSrcManual').checked = true">
+                                </div>
+                                <div class="mt-2">
+                                    <button class="btn btn-outline-warning btn-sm" type="button" id="btnPriceApply" onclick="applyPriceFromModal()">
+                                        <i class="fas fa-sync-alt me-1"></i>선택한 단가로 재반영
+                                    </button>
+                                </div>
+                                <div class="form-text">ERP 입고를 지우고 선택한 단가로 다시 등록합니다. 최근 입고단가는 같은 품번·같은 공급처의 가장 최근 입고 기준입니다.</div>
                             </div>
                         </td>
                     </tr>
@@ -361,11 +379,9 @@
             <div class="modal-footer border-top" id="detailFooter">
                 <!-- 보기 모드 -->
                 <div id="viewActions">
-                    <button class="btn btn-outline-warning btn-sm" id="btnReregister" onclick="reregisterFromModal(false)">
-                        <i class="fas fa-sync-alt me-1"></i>통합단가로 재반영
-                    </button>
-                    <button class="btn btn-outline-secondary btn-sm" id="btnManualToggle" onclick="toggleManualPrice()">
-                        <i class="fas fa-pen me-1"></i>단가 직접 입력
+                    <button class="btn btn-outline-warning btn-sm" id="btnPriceEdit" onclick="togglePricePanel()"
+                            title="통합단가·최근 입고단가·직접 입력 중에서 골라 ERP에 재반영합니다">
+                        <i class="fas fa-pen me-1"></i>단가 수정
                     </button>
                     <button class="btn btn-outline-primary btn-sm" id="btnEdit" onclick="toggleEditMode(true)">
                         <i class="fas fa-edit me-1"></i>수정
@@ -525,11 +541,11 @@ async function postReregister(id, body) {
 }
 
 // ─── 단가 미리 보기: 지금 ERP 단가와 통합단가를 조회만 한다 ───
-function fetchPricePreview(ids) {
+function fetchPricePreview(ids, withRecent) {
     return fetch("{% url 'material:receipt_price_preview' %}", {
         method: 'POST',
         headers: { 'X-CSRFToken': '{{ csrf_token }}', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: ids }),
+        body: JSON.stringify({ ids: ids, recent: !!withRecent }),
     }).then(r => r.json());
 }
 const won = v => (v === null || v === undefined) ? '-' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
@@ -751,28 +767,45 @@ function closeManualPriceModal() {
 }
 
 // ─── 상세 창: 통합단가로 재반영 / 직접 입력한 단가로 재반영 ───
-function toggleManualPrice() {
-    const box = document.getElementById('detailManualPriceBox');
+let detailRecent = null;      // 상세 창에 보여 준 최근 입고단가 (없으면 null)
+
+function togglePricePanel() {
+    const box = document.getElementById('detailPricePanel');
     box.classList.toggle('d-none');
-    if (!box.classList.contains('d-none')) document.getElementById('detailManualPrice').focus();
+    if (!box.classList.contains('d-none')) box.scrollIntoView({ block: 'nearest' });
 }
 
-function reregisterFromModal(manual) {
+// 고를 수 있는 단가만 켜고, 맨 위의 쓸 수 있는 것을 미리 골라 둔다
+function setPriceChoice(id, enabled, value, note) {
+    const radio = document.getElementById(id);
+    radio.disabled = !enabled;
+    if (!enabled) radio.checked = false;
+    document.getElementById(id + 'Value').textContent = value;
+    document.getElementById(id + 'Note').textContent = note;
+}
+
+function applyPriceFromModal() {
     const id = document.getElementById('detailId').value;
     const trxNo = document.getElementById('detailTrxNo').textContent;
+    const picked = document.querySelector('input[name="detailPriceSource"]:checked');
+    if (!picked) { alert('재반영할 단가를 고르세요.'); return; }
     const manualPrice = document.getElementById('detailManualPrice').value.trim();
     const body = {};
     let confirmMsg;
-    if (manual) {
+    if (picked.value === 'manual') {
         if (!(Number(manualPrice) > 0)) { alert('단가를 0보다 큰 숫자로 입력하세요.'); return; }
         body.unit_price = manualPrice;
         confirmMsg = `[${trxNo}] 직접 입력한 단가(${Number(manualPrice).toLocaleString()}원)로 재반영하시겠습니까?\n(ERP 입고 삭제 후 재등록됩니다)`;
+    } else if (picked.value === 'recent') {
+        body.price_source = 'recent';
+        body.expected_price = detailRecent.price;
+        confirmMsg = `[${trxNo}] 최근 입고단가(${won(detailRecent.price)}원, ${detailRecent.date} 입고)로 재반영하시겠습니까?\n(ERP 입고 삭제 후 재등록됩니다)`;
     } else {
         confirmMsg = `[${trxNo}] 현재 통합단가(${document.getElementById('detailPriceNew').textContent}원)로 재반영하시겠습니까?\n(ERP 입고 삭제 후 재등록됩니다)`;
     }
     if (!confirm(confirmMsg)) return;
 
-    const btn = document.getElementById(manual ? 'btnManualApply' : 'btnReregister');
+    const btn = document.getElementById('btnPriceApply');
     const label = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>처리 중...';
@@ -788,18 +821,38 @@ function reregisterFromModal(manual) {
 // 상세 창을 열 때 그 건의 현재 ERP 단가와 통합단가를 조회해 보여 준다
 function loadDetailPrice(id) {
     const current = document.getElementById('detailPriceCurrent'), fresh = document.getElementById('detailPriceNew');
-    const note = document.getElementById('detailPriceNote'), btn = document.getElementById('btnReregister');
-    current.textContent = '조회 중…'; fresh.textContent = '조회 중…'; note.textContent = ''; btn.disabled = true;
-    fetchPricePreview([Number(id)]).then(data => {
+    const note = document.getElementById('detailPriceNote');
+    current.textContent = '조회 중…'; fresh.textContent = '조회 중…'; note.textContent = '';
+    detailRecent = null;
+    setPriceChoice('priceSrcUnified', false, '', '조회 중…');
+    setPriceChoice('priceSrcRecent', false, '', '조회 중…');
+    document.getElementById('priceSrcManual').checked = false;
+    const failed = () => {
+        current.textContent = '-'; fresh.textContent = '-'; note.textContent = '단가를 조회하지 못했습니다.';
+        setPriceChoice('priceSrcUnified', false, '', '조회하지 못함');
+        setPriceChoice('priceSrcRecent', false, '', '조회하지 못함');
+    };
+    fetchPricePreview([Number(id)], true).then(data => {
         if (document.getElementById('detailId').value !== String(id)) return;   // 그 사이 다른 건을 열었다
         const row = data.success && data.rows[0];
-        if (!row) { current.textContent = '-'; fresh.textContent = '-'; note.textContent = '단가를 조회하지 못했습니다.'; return; }
+        if (!row) { failed(); return; }
         current.textContent = row.current === null ? '기록 없음' : won(row.current);
         fresh.textContent = row.new === null ? '없음' : won(row.new);
-        note.textContent = row.status === 'change' ? `재반영하면 금액이 ${(row.diff > 0 ? '+' : '') + won(row.diff)}원 달라집니다.`
+        note.textContent = row.status === 'change' ? `통합단가로 재반영하면 금액이 ${(row.diff > 0 ? '+' : '') + won(row.diff)}원 달라집니다.`
             : row.status === 'blocked' ? row.note : (PRICE_STATUS[row.status] || '');
-        btn.disabled = !['change', 'new', 'unknown'].includes(row.status);
-    }).catch(() => { current.textContent = '-'; fresh.textContent = '-'; note.textContent = '단가를 조회하지 못했습니다.'; });
+        const open = row.status !== 'blocked';
+        const unifiedOk = ['change', 'new', 'unknown'].includes(row.status);
+        setPriceChoice('priceSrcUnified', unifiedOk, row.new === null ? '' : won(row.new) + '원',
+            unifiedOk ? '' : row.new === null ? '등록된 통합단가 없음' : row.status === 'same' ? '지금 ERP 단가와 같음' : '');
+        const recent = open ? (row.recent || null) : null;
+        const recentSame = !!recent && row.registered && row.current !== null && Number(row.current) === Number(recent.price);
+        detailRecent = recent;
+        setPriceChoice('priceSrcRecent', !!recent && !recentSame, recent ? won(recent.price) + '원' : '',
+            !recent ? (open ? '같은 품번·공급처의 이전 입고 없음' : '')
+                : `${recent.date} 입고 (${recent.erp_no})` + (recentSame ? ' · 지금 ERP 단가와 같음' : '') + (recent.source === 'ERP' ? '' : ' · SCM 기록 기준'));
+        const first = ['priceSrcUnified', 'priceSrcRecent'].map(i => document.getElementById(i)).find(r => !r.disabled);
+        if (first) first.checked = true;
+    }).catch(failed);
 }
 
 // ─── 상세 모달 ───
@@ -810,7 +863,7 @@ function openDetail(row) {
     document.getElementById('detailCanDelete').value = d.canDelete;
     document.getElementById('detailCanReregister').value = d.canReregister;
     document.getElementById('detailManualPrice').value = '';
-    document.getElementById('detailManualPriceBox').classList.add('d-none');
+    document.getElementById('detailPricePanel').classList.add('d-none');
 
     const typeEl = document.getElementById('detailType');
     typeEl.textContent = d.type;
@@ -851,8 +904,7 @@ function openDetail(row) {
     // 버튼 표시/숨김
     document.getElementById('btnEdit').classList.toggle('d-none', d.canEdit !== '1');
     document.getElementById('btnDelete').classList.toggle('d-none', d.canDelete !== '1' || d.hasLabel === '1');
-    document.getElementById('btnReregister').classList.toggle('d-none', d.canReregister !== '1');
-    document.getElementById('btnManualToggle').classList.toggle('d-none', d.canReregister !== '1');
+    document.getElementById('btnPriceEdit').classList.toggle('d-none', d.canReregister !== '1');
     document.getElementById('detailPriceRow').classList.toggle('d-none', d.canReregister !== '1');
     if (d.canReregister === '1') loadDetailPrice(d.id);
 

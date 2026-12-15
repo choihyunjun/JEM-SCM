@@ -1487,7 +1487,19 @@ def reregister_erp_price(request, trx_id):
         previous_price = _last_erp_unit_price(trx)
 
         vat_price = None
-        if manual_unit_price is None:
+        if manual_unit_price is None and body_data.get('price_source') == 'recent':
+            # 같은 품번·공급처의 가장 최근 입고 단가. 화면이 보낸 값은 믿지 않고 서버가 다시 찾는다.
+            from material.receipt_price import recent_receipt_price
+            recent = recent_receipt_price(trx)
+            if not recent:
+                raise ValueError('최근 입고 단가를 찾지 못했습니다: 기존 ERP 전표를 유지했습니다.')
+            unit_price = int(recent['price']) if float(recent['price']).is_integer() else recent['price']
+            vat_price = recent['vat']
+            shown = body_data.get('expected_price')
+            if shown not in (None, '') and Decimal(str(shown)) != Decimal(str(unit_price)):
+                raise ValueError(f'최근 입고 단가가 화면에 보인 값과 다릅니다(지금 {unit_price:,}원). 창을 다시 열어 확인해 주세요.')
+            price_mode = f'최근입고단가 {recent["date"]} {recent["erp_no"]}'
+        elif manual_unit_price is None:
             # ERP 조회는 여러 번의 외부 호출이라 트랜잭션 밖에서 한 번만 하고, 그 값을 그대로 등록에 쓴다.
             unit_price, vat_price = fetch_erp_item_price(trx.part.part_no, vendor.erp_code)
             if unit_price <= 0:

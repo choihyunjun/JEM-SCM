@@ -17,8 +17,53 @@ from .models import MaterialTransaction
 MAX_ROWS = 200
 
 
-def preview_row(trx, prices):
-    """입고 1건의 미리 보기. prices는 (품번, 거래처코드)별 통합단가를 한 번만 조회하려는 묶음이다."""
+RECENT_TRIES = 3
+
+
+def recent_receipt_price(trx):
+    """같은 품번·같은 공급처로 ERP에 등록된 가장 최근 입고의 단가. 없으면 None.
+
+    단가는 그 입고의 ERP 전표에서 지금 값을 읽는다(ERP에서 고친 단가도 그대로 따라온다). ERP 조회가 안 되면
+    SCM이 그 입고를 등록할 때 보낸 단가를 쓴다. 조회만 하고 아무것도 바꾸지 않는다.
+    Returns: {'price', 'vat', 'date', 'erp_no', 'source'} 또는 None
+    """
+    from .erp_api import fetch_erp_incoming_detail
+    from .views import _last_erp_unit_price
+
+    if not trx.vendor_id:
+        return None
+    earlier = (MaterialTransaction.objects
+               .filter(part=trx.part, vendor_id=trx.vendor_id, erp_incoming_no__startswith='RV',
+                       transaction_type__in=('IN_MANUAL', 'IN_SCM', 'IN_ERP', 'TRANSFER'))
+               .exclude(pk=trx.pk).order_by('-date', '-pk')[:RECENT_TRIES])
+    for other in earlier:
+        number, sequence = other.erp_incoming_no, None
+        if other.transaction_type == 'IN_ERP' and '-' in number:      # ERP에서 온 입고는 '입고번호-순번'으로 적혀 있다
+            number, sequence = number.rsplit('-', 1)
+        found = {'date': f'{other.date:%Y-%m-%d}', 'erp_no': number}
+        try:
+            ok, lines, _error = fetch_erp_incoming_detail(number)
+        except Exception:
+            ok, lines = False, None
+        for line in (lines or []) if ok else []:
+            if line.get('itemCd') != trx.part.part_no or (sequence and str(line.get('rcvSq')) != sequence):
+                continue
+            try:
+                price, vat = float(line.get('rcvUm') or 0), float(line.get('vatUm') or 0)
+            except (TypeError, ValueError):
+                continue
+            if price > 0:
+                return dict(found, price=price, vat=vat or None, source='ERP')
+        recorded = _last_erp_unit_price(other)
+        if recorded:
+            return dict(found, price=recorded, vat=None, source='SCM 기록')
+    return None
+
+
+def preview_row(trx, prices, recents=None):
+    """입고 1건의 미리 보기. prices는 (품번, 거래처코드)별 통합단가를 한 번만 조회하려는 묶음이다.
+
+    recents(묶음)를 주면 최근 입고단가도 같이 찾아 넣는다."""
     from .erp_api import fetch_erp_item_price
     from .late_defect import erp_receipt_quantity
     from .views import _last_erp_unit_price, _price_target
@@ -50,6 +95,10 @@ def preview_row(trx, prices):
         prices[key] = fetch_erp_item_price(*key)[0]
     new, current = prices[key], _last_erp_unit_price(target)
     row.update(quantity=float(quantity), current=current, new=new or None, registered=bool(target.erp_incoming_no))
+    if recents is not None:
+        if target.pk not in recents:
+            recents[target.pk] = recent_receipt_price(target)
+        row['recent'] = recents[target.pk]
     if not new or new <= 0:
         row.update(status='no_price', note='통합단가 미등록')
     elif not target.erp_incoming_no:
@@ -69,7 +118,9 @@ def preview_row(trx, prices):
 @require_POST
 def price_preview(request):
     try:
-        ids = [int(value) for value in json.loads(request.body).get('ids', [])][:MAX_ROWS]
+        body = json.loads(request.body)
+        ids = [int(value) for value in body.get('ids', [])][:MAX_ROWS]
+        recents = {} if body.get('recent') else None      # 상세 창에서만 최근 입고단가를 같이 찾는다
     except (ValueError, TypeError, AttributeError):
         return JsonResponse({'success': False, 'error': '요청을 확인할 수 없습니다.'}, status=400)
     found = {trx.pk: trx for trx in MaterialTransaction.objects.filter(pk__in=ids)
@@ -78,7 +129,7 @@ def price_preview(request):
     for pk in ids:
         if pk in found:
             try:
-                rows.append(preview_row(found[pk], prices))
+                rows.append(preview_row(found[pk], prices, recents))
             except Exception as exc:  # ERP 조회 장애 등: 그 건만 제외로 표시하고 나머지는 계속 보여 준다
                 rows.append({'id': pk, 'part_no': found[pk].part.part_no, 'date': f'{found[pk].date:%Y-%m-%d}',
                              'quantity': None, 'current': None, 'new': None, 'diff': None,
