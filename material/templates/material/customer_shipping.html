@@ -6,8 +6,6 @@
 {% block content %}
 <style>
     /* 고객 출하 관리 전용. 카드·알약·단추·지표 타일은 공용 dtl-* 서식을 그대로 쓰고, 여기에는 이 화면에만 필요한 것만 둔다. */
-    .cs-tabs.nav-tabs .nav-link { font-weight: 600; color: #64748b; }
-    .cs-tabs.nav-tabs .nav-link.active { color: #1e293b; border-bottom: 3px solid #1e293b; }
     .cs-head-meta { font-size: 0.85rem; color: var(--erp-muted, #6b7280); }
     .cs-head-meta strong { color: var(--erp-ink, #1f2937); font-variant-numeric: tabular-nums; }
     .cs-table th { font-size: 0.78rem; color: #6b7280; font-weight: 600; white-space: nowrap; }
@@ -116,14 +114,14 @@
         </div>
     </div>
 
-    <ul class="nav nav-tabs cs-tabs mb-4">
-        <li class="nav-item"><a class="nav-link {% if tab == 'list' %}active{% endif %}" href="?tab=list">출하리스트</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'backlog' %}active{% endif %}" href="?tab=backlog">발주 잔량</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'info' %}active{% endif %}" href="?tab=info">출하 정보</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'status' %}active{% endif %}" href="?tab=status">출하 현황</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'overseas' %}active{% endif %}" href="?tab=overseas">해외출하 현황</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'items' %}active{% endif %}" href="?tab=items">기준정보</a></li>
-        <li class="nav-item"><a class="nav-link {% if tab == 'uploads' %}active{% endif %}" href="?tab=uploads">업로드 내역</a></li>
+    <ul class="nav nav-tabs cs-tabs mb-3">
+        <li class="nav-item"><a class="nav-link {% if tab == 'list' %}active{% endif %}" href="?tab=list"><i class="bi bi-list-check me-1"></i>출하리스트</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'backlog' %}active{% endif %}" href="?tab=backlog"><i class="bi bi-hourglass-split me-1"></i>발주 잔량</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'info' %}active{% endif %}" href="?tab=info"><i class="bi bi-truck me-1"></i>출하 정보</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'status' %}active{% endif %}" href="?tab=status"><i class="bi bi-calendar3 me-1"></i>출하 현황</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'overseas' %}active{% endif %}" href="?tab=overseas"><i class="bi bi-globe2 me-1"></i>해외출하 현황</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'items' %}active{% endif %}" href="?tab=items"><i class="bi bi-sliders me-1"></i>기준정보</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'uploads' %}active{% endif %}" href="?tab=uploads"><i class="bi bi-upload me-1"></i>업로드 내역</a></li>
     </ul>
 
     {% if pending %}
