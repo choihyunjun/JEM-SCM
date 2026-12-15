@@ -852,9 +852,12 @@ def customer_shipping(request):
                   .distinct().order_by('-ship_date')[:6])
         ship = shipping_list(ship_date, items)
         from .order_backlog import left_by_part                  # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
+        from .shipping_spread import plan_rows
         backlog_left = left_by_part(items)                       # 입력 칸 안내에 보여 줄 발주 잔량
+        day_plan = plan_rows(ship_date)                          # 그리고 이 날 출하 계획 (박스 수·파렛트)
         for hint in ship['hints']:
             hint['left'], hint['left_boxes'] = backlog_left.get(hint['item'].part_no, (None, None))
+            hint['plan'] = day_plan.get(hint['item'].part_no)
         # 입력 칸에 남겨 둘 값: 방금 넣은 품번, 그리고 이 날 리스트에 마지막으로 넣은 줄의 도착처
         keep_part = request.GET.get('part')
         keep_dest = request.GET.get('dest')
@@ -864,7 +867,6 @@ def customer_shipping(request):
             'ship': ship, 'ship_date': ship_date, 'today': today,
             'list_part': keep_part if any(item.part_no == keep_part for item in items) else '',
             'list_dest': keep_dest,
-            'list_pallet': request.GET.get('pallet') if (request.GET.get('pallet') or '').isdigit() else '',
             'prev_day': ship_date - timedelta(days=1), 'next_day': ship_date + timedelta(days=1),
             'recent_dates': list(recent),
             'pending_here': bool(pending) and ship_date in context['pending']['days'],
@@ -874,9 +876,11 @@ def customer_shipping(request):
         from .order_backlog import backlog_status                # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
         word = _search_word(request)
         show_all = request.GET.get('all') == '1'
-        backlog = backlog_status(items, word, show_all)
+        plan_date = _day(request.GET.get('date')) or today
+        backlog = backlog_status(items, word, show_all, plan_date)
         context.update({'backlog': backlog, 'backlog_all': show_all, 'search_word': word,
-                        'search_parts': backlog['parts'], 'today': today})
+                        'search_parts': backlog['parts'], 'today': today, 'plan_date': plan_date,
+                        'plan_prev': plan_date - timedelta(days=1), 'plan_next': plan_date + timedelta(days=1)})
     elif tab == 'info':
         rows, unknown = shipping_summary(items)
         month_start = _month_start(today)
@@ -954,13 +958,6 @@ def customer_shipping_list_add(request):
     if not item.box_qty:
         return back(f'{item.part_no}은(는) 박스 포장수량이 없어 박스 수와 시리얼을 계산할 수 없습니다. '
                     '기준정보에서 먼저 넣어 주세요.')
-    from .shipping_spread import parse_pallet           # 그 모듈이 이 파일을 쓰므로 여기서 불러온다
-    try:
-        pallet_no = parse_pallet(request.POST.get('pallet_no'))
-    except ValueError as error:
-        return back(str(error))
-    if pallet_no:
-        keep['pallet'] = pallet_no                      # 같은 파렛트에 이어서 싣는 일이 많다
     lot_date = _day(request.POST.get('lot_date'))
     if lot_date is None:
         return back('LOT(제조일)을 날짜로 넣어 주세요.')
@@ -990,7 +987,7 @@ def customer_shipping_list_add(request):
     with transaction.atomic():
         row = CustomerShipListRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=item.part_no,
                                                  lot_date=lot_date, quantity=quantity, destination=destination,
-                                                 pallet_no=pallet_no, created_by=request.user)
+                                                 created_by=request.user)
         place_list_row(row, after_id)
     if after_id is not None:
         request.session[LIST_GAPS] = gaps
@@ -1470,10 +1467,6 @@ def customer_shipping_excel(request):
     if request.GET.get('tab') == 'list':
         ship_date = _day(request.GET.get('date')) or timezone.localdate()
         ship = shipping_list(ship_date, items)
-        if request.GET.get('form') == 'spread':         # 전개용: 도착처·파렛트별 공유용 표
-            from .shipping_spread import write_spread_sheet
-            write_spread_sheet(sheet, ship_date, ship)
-            return _sheet_response(workbook, f'{CUSTOMER}_출하리스트_전개용_{ship_date:%Y%m%d}.xlsx')
         if request.GET.get('form') == 'check':          # 검증 양식: 리스트 + 대조 칸 + '검증' 시트
             last_row = _write_list_form(sheet, ship_date, ship, more_notes=[CHECK_NOTE])
             _add_check_block(sheet, last_row)
@@ -1483,6 +1476,11 @@ def customer_shipping_excel(request):
         last_row = _write_list_form(sheet, ship_date, ship)
         return _sheet_response(workbook, f'{CUSTOMER}_출하리스트_{ship_date:%Y%m%d}.xlsx',
                                text_number_cells=f'I3:I{last_row}')
+    if request.GET.get('tab') == 'backlog':             # 전개용: 그날 출하 계획을 도착처·파렛트별로 묶은 현장용 표
+        from .shipping_spread import spread_sections, write_spread_sheet
+        ship_date = _day(request.GET.get('date')) or timezone.localdate()
+        write_spread_sheet(sheet, ship_date, spread_sections(ship_date, items))
+        return _sheet_response(workbook, f'{CUSTOMER}_출하리스트_전개용_{ship_date:%Y%m%d}.xlsx')
     if request.GET.get('tab') == 'status':
         month, view, _only, matrix = _matrix_from_request(request, items, last_invoice)
         sheet.title = '출하현황'

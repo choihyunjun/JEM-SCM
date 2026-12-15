@@ -105,7 +105,7 @@ class OrderBacklogTests(TestCase):
         self.upload(ROWS)
         response = self.client.get(reverse('material:customer_shipping'), {'tab': 'backlog'})
         self.assertContains(response, '2,104,000')
-        self.assertContains(response, '?tab=list&part=5061-0239')
+        self.assertContains(response, 'name="boxes" form="csPlanForm"')
         response = self.client.get(reverse('material:customer_shipping'), {'tab': 'list'})
         hints = {hint['item'].part_no: hint for hint in response.context['ship']['hints']}
         self.assertEqual((hints['5061-0239']['left'], hints['5061-0239']['left_boxes']), (2_104_000, 263))

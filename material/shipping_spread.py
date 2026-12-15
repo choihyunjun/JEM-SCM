@@ -1,24 +1,29 @@
-"""경신출하관리의 전개용 출하리스트: 그날 출하리스트를 도착처별·파렛트별로 정리한 공유용 표.
+"""경신출하관리의 출하 계획과 전개용 출하리스트.
 
-엑셀 '경신 납품리스트 (데일리)' 파일의 '출하리스트(전개용)' 시트와 그 시트를 만들어 주던 매크로 단추를 대신한다
-(2026-12-15 사용자 파일의 모양 확인):
+엑셀 '경신 납품리스트 (데일리)' 파일의 흐름을 대신한다 (2026-12-15 사용자 파일·설명 확인):
+  1. 발주 잔량을 보고 품목마다 그날 보낼 박스 수와 파렛트 번호를 넣는다 (LOT은 아직 모른다) → 출하 계획
+  2. 그것을 도착처·파렛트별 표로 뽑아 현장에 준다 → 전개용 출하리스트 (엑셀의 매크로 단추가 만들던 시트)
+  3. 현장이 LOT 등을 적어 주면, 그것을 보고 출하리스트 탭에서 진짜 출하리스트를 짠다
+출하 계획은 출하리스트와 따로 저장한다 (시리얼·라벨·선입선출과 이어지지 않는다).
+
+전개용 표의 모양:
   - ■ 사외창고 / ■ 송도공장 두 묶음. 베트남으로 가는 줄은 송도공장 묶음에 넣고 오른쪽에 '베트남'이라고 적는다
   - 칸: 파렛트, 포장사양(기준정보의 박스 종류), 품번, 품명, SNP(박스 포장수량), 출하 박스수량
-  - 출하리스트는 LOT마다 줄이 나뉘지만, 여기서는 같은 파렛트·같은 품번이면 박스 수를 더해 한 줄로 보여 준다
-파렛트 번호는 출하리스트 줄마다 넣는 값이다 (비워 둘 수 있고, 비운 줄은 묶음의 맨 아래에 나온다).
+  - 파렛트 번호 순 (번호 없는 줄은 묶음의 맨 아래), 같은 파렛트 안에서는 기준정보에 놓인 순서
 """
 from django.contrib import messages
-from django.shortcuts import get_object_or_404
+from django.db import transaction
 from django.views.decorators.http import require_POST
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from orders.decorators import wms_permission_required
-from .customer_shipping import CUSTOMER, EDIT, _back, _whole
-from .models import CustomerShipListRow
+from .customer_shipping import CUSTOMER, DESTINATIONS, EDIT, _back, _day, _items, _whole
+from .models import CustomerShipPlanRow
 
 MAX_PALLET = 99
+MAX_BOXES = 9999
 SECTIONS = (('out', '사외창고', ('out',)), ('songdo', '송도공장', ('songdo', 'vietnam')))
 HEADERS = ('파렛트', '포장사양', '품번', '품명', 'SNP', '출하 박스수량')
 WIDTHS = {'A': 2.6, 'B': 8.6, 'C': 16.6, 'D': 15.6, 'E': 36.6, 'F': 10.6, 'G': 12.6, 'H': 10.6}
@@ -31,44 +36,90 @@ CENTER = Alignment(horizontal='center', vertical='center')
 LEFT = Alignment(horizontal='left', vertical='center')
 
 
-def parse_pallet(text):
-    """입력 칸의 파렛트 번호. 비우면 None, 1~99가 아니면 ValueError."""
+def _number(text, limit, label):
+    """입력 칸의 숫자. 비우면 None, 1~limit가 아니면 ValueError."""
     text = (text or '').strip()
     if not text:
         return None
     number = _whole(text)
-    if not number or number > MAX_PALLET:
-        raise ValueError(f'파렛트 번호는 1~{MAX_PALLET} 사이의 숫자로 넣어 주세요.')
+    if not number or number > limit:
+        raise ValueError(f'{label}은(는) 1~{limit:,} 사이의 숫자로 넣어 주세요.')
     return number
 
 
-def spread_sections(ship):
-    """출하리스트(shipping_list의 결과)를 전개용 표의 묶음으로 바꾼다.
+def plan_rows(ship_date):
+    """그날 출하 계획 {진영 품번: 계획 줄}."""
+    return {row.part_no: row for row in CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=ship_date)}
 
-    돌려주는 값: [{'key', 'name', 'rows': [{'pallet', 'box_type', 'part_no', 'part_name', 'box_qty', 'boxes', 'overseas'}]}]
-    한 묶음 안에서는 파렛트 번호 순(번호 없는 줄은 맨 아래), 같은 파렛트 안에서는 출하리스트에 놓인 순서.
+
+@transaction.atomic
+def save_plan(ship_date, entries, items, user):
+    """그날 출하 계획을 화면에 넣은 대로 맞춘다. entries = [(품번, 박스 수 글자, 파렛트 글자, 도착처)]
+
+    박스 수를 비운 품목은 계획에서 뺀다. 화면에 없던 품목의 계획은 건드리지 않는다.
+    하나라도 잘못 넣었으면 아무것도 저장하지 않는다 (ValueError). 돌려주는 값: (넣거나 고친 수, 뺀 수)
     """
+    by_part = {item.part_no: item for item in items}
+    have = plan_rows(ship_date)
+    saved = removed = 0
+    for part_no, boxes_text, pallet_text, destination in entries:
+        item = by_part.get(part_no)
+        if item is None:
+            continue
+        try:
+            boxes = _number(boxes_text, MAX_BOXES, '박스 수')
+            pallet = _number(pallet_text, MAX_PALLET, '파렛트 번호')
+        except ValueError as error:
+            raise ValueError(f'{part_no}: {error}')
+        row = have.get(part_no)
+        if boxes is None:
+            if (pallet_text or '').strip() and row is None:
+                raise ValueError(f'{part_no}: 파렛트 번호만 있고 박스 수가 없습니다. 박스 수를 넣어 주세요.')
+            if row is not None:
+                row.delete()
+                removed += 1
+            continue
+        if not item.box_qty:
+            raise ValueError(f'{part_no}: 박스 포장수량이 없어 계획을 넣을 수 없습니다. 기준정보에서 먼저 넣어 주세요.')
+        if destination not in DESTINATIONS:
+            destination = row.destination if row else item.destination
+        if row is None:
+            CustomerShipPlanRow.objects.create(customer=CUSTOMER, ship_date=ship_date, part_no=part_no, boxes=boxes,
+                                               pallet_no=pallet, destination=destination, updated_by=user)
+            saved += 1
+        elif (row.boxes, row.pallet_no, row.destination) != (boxes, pallet, destination):
+            row.boxes, row.pallet_no, row.destination, row.updated_by = boxes, pallet, destination, user
+            row.save()
+            saved += 1
+    return saved, removed
+
+
+def spread_sections(ship_date, items):
+    """그날 출하 계획을 전개용 표의 묶음으로 바꾼다.
+
+    돌려주는 값: [{'key', 'name', 'boxes', 'rows': [{'pallet', 'box_type', 'part_no', 'part_name', 'box_qty', 'boxes',
+                 'overseas'}]}]
+    """
+    order = {item.part_no: index for index, item in enumerate(items)}
+    by_part = {item.part_no: item for item in items}
+    plan = plan_rows(ship_date)
     sections = []
     for key, name, destinations in SECTIONS:
-        found = {}
-        for order, line in enumerate(ship['lines']):
-            row, item = line['row'], line['item']
+        rows = []
+        for part_no, row in plan.items():
             if row.destination not in destinations:
                 continue
-            overseas = row.destination == 'vietnam'
-            entry = found.setdefault((row.pallet_no, row.part_no, overseas), {
-                'pallet': row.pallet_no, 'part_no': row.part_no, 'overseas': overseas, 'order': order,
-                'box_type': item.box_type if item else '', 'part_name': item.part_name if item else '',
-                'box_qty': item.box_qty if item else 0, 'boxes': 0,
-            })
-            entry['boxes'] += line['boxes'] or 0
-        rows = sorted(found.values(), key=lambda entry: (entry['pallet'] is None, entry['pallet'] or 0, entry['order']))
-        sections.append({'key': key, 'name': name, 'rows': rows,
-                         'boxes': sum(entry['boxes'] for entry in rows)})
+            item = by_part.get(part_no)
+            rows.append({'pallet': row.pallet_no, 'part_no': part_no, 'overseas': row.destination == 'vietnam',
+                         'box_type': item.box_type if item else '', 'part_name': item.part_name if item else '',
+                         'box_qty': item.box_qty if item else 0, 'boxes': row.boxes})
+        rows.sort(key=lambda entry: (entry['pallet'] is None, entry['pallet'] or 0,
+                                     order.get(entry['part_no'], len(order)), entry['part_no']))
+        sections.append({'key': key, 'name': name, 'rows': rows, 'boxes': sum(entry['boxes'] for entry in rows)})
     return sections
 
 
-def write_spread_sheet(sheet, ship_date, ship):
+def write_spread_sheet(sheet, ship_date, sections):
     """전개용 출하리스트를 시트에 쓴다 (엑셀 '출하리스트(전개용)' 시트와 같은 모양)."""
     sheet.title = '출하리스트(전개용)'
     for column, width in WIDTHS.items():
@@ -86,7 +137,7 @@ def write_spread_sheet(sheet, ship_date, ship):
     day.font = Font(name=FONT_NAME, size=10)
     day.alignment = Alignment(horizontal='right', vertical='center')
     row_no = 4
-    for section in spread_sections(ship):
+    for section in sections:
         if not section['rows']:
             continue
         head = sheet.cell(row=row_no, column=2, value=f"■ {section['name']}")
@@ -108,8 +159,8 @@ def write_spread_sheet(sheet, ship_date, ship):
                 cell.font = Font(name=FONT_NAME, size=10)
                 cell.alignment = LEFT if column == 5 else CENTER
                 cell.border = BOX
-                if column in (3, 4, 5):
-                    cell.data_type = 's' if value is not None else cell.data_type     # '='로 시작해도 글자로 둔다
+                if column in (3, 4, 5) and value is not None:
+                    cell.data_type = 's'                              # '='로 시작해도 글자로 둔다
                 if column in (6, 7):
                     cell.number_format = '#,##0'
             if entry['overseas']:
@@ -126,26 +177,28 @@ def write_spread_sheet(sheet, ship_date, ship):
 
 @require_POST
 @wms_permission_required(EDIT)
-def customer_shipping_list_pallet(request, row_id):
-    """출하리스트 한 줄의 파렛트 번호를 고친다. 수량·LOT·시리얼과 무관해서 라벨을 발행한 줄도 고칠 수 있다."""
-    row = get_object_or_404(CustomerShipListRow, pk=row_id, customer=CUSTOMER)
-
-    def back():
-        return _back('list', date=row.ship_date.isoformat())
-
-    from .shipping_close import closed_state
-    if closed_state(row.ship_date):
-        messages.error(request, f'{row.ship_date:%Y-%m-%d} 출하리스트는 마감되어 고칠 수 없습니다. '
-                                '고치려면 먼저 [마감 해제]를 눌러 주세요.')
-        return back()
+def customer_shipping_plan_save(request):
+    """출하 계획 저장: 발주 잔량 표에 넣은 박스 수·파렛트 번호·도착처를 그날 계획으로 저장한다."""
+    ship_date = _day(request.POST.get('ship_date'))
+    if ship_date is None:
+        messages.error(request, '출하일을 확인해 주세요.')
+        return _back('backlog')
+    keep = {'date': ship_date.isoformat()}
+    if request.POST.get('all') == '1':
+        keep['all'] = '1'
+    if (request.POST.get('q') or '').strip():
+        keep['q'] = request.POST.get('q').strip()[:50]
+    entries = list(zip(request.POST.getlist('part_no'), request.POST.getlist('boxes'),
+                       request.POST.getlist('pallet_no'), request.POST.getlist('destination')))
     try:
-        pallet = parse_pallet(request.POST.get('pallet_no'))
+        saved, removed = save_plan(ship_date, entries, _items(), request.user)
     except ValueError as error:
-        messages.error(request, str(error))
-        return back()
-    if pallet != row.pallet_no:
-        row.pallet_no = pallet
-        row.save(update_fields=['pallet_no'])
-        messages.success(request, f'{row.part_no} · LOT {row.lot_date:%Y-%m-%d} 줄의 파렛트 번호를 '
-                                  f'{pallet if pallet else "비움"}(으)로 바꿨습니다.')
-    return back()
+        messages.error(request, f'{error} 저장하지 않았습니다.')
+        return _back('backlog', **keep)
+    if saved or removed:
+        total = CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=ship_date).count()
+        messages.success(request, f'{ship_date:%Y-%m-%d} 출하 계획을 저장했습니다 (넣거나 고친 품목 {saved}개, 뺀 품목 {removed}개, '
+                                  f'지금 {total}개 품목). [전개용 받기]로 현장에 줄 표를 받을 수 있습니다.')
+    else:
+        messages.info(request, '바뀐 내용이 없습니다.')
+    return _back('backlog', **keep)

@@ -3,8 +3,9 @@
 엑셀 '경신 납품리스트 (데일리)' 파일을 대신한다 (2026-12-15 사용자 파일 확인):
   - 발주 잔량 = 발주미납현황에서 업체품번(진영 품번)이 같은 줄의 미납량 합계
   - 박스 수 = 잔량 ÷ 기준정보의 박스 포장수량
-  - 남은 수량 = 발주 잔량 - 올린 날부터 출하리스트에 넣은 수량
-엑셀의 주차별 나누기·파렛트 번호·전개용 표는 옮기지 않았다. 출하할 품목은 출하리스트 탭에서 바로 넣는다.
+  - 남은 수량 = 발주 잔량 - 올린 날부터 출하하는 수량 (날짜·품목마다 출하리스트가 있으면 그 수량, 없으면 출하 계획의 수량)
+이 표에서 품목마다 그날 보낼 박스 수·파렛트 번호를 넣어 출하 계획을 세우고, 전개용 표로 뽑아 현장에 준다 (shipping_spread).
+엑셀의 주차별 나누기는 옮기지 않았다.
 올릴 때마다 앞서 올린 내용을 통째로 바꾼다 (포털의 그날 현황이 기준). 조회·계산 전용이라 재고는 바꾸지 않는다.
 포털 파일의 단가는 읽지 않는다.
 """
@@ -20,7 +21,7 @@ from django.views.decorators.http import require_POST
 from orders.decorators import wms_permission_required
 from .customer_shipping import (CUSTOMER, EDIT, MAX_PASTE_CHARS, MAX_UPLOAD_BYTES, PASTE_NAME, _back, _day, _int,
                                 _norm, _padded, _text, read_pasted_table)
-from .models import CustomerBacklogRow, CustomerBacklogUpload, CustomerShipListRow
+from .models import CustomerBacklogRow, CustomerBacklogUpload, CustomerShipListRow, CustomerShipPlanRow
 
 SOURCE_SHEETS = ('발주미납현황2', '발주미납현황')      # 데일리 엑셀 파일을 올리면 이 시트를 먼저 본다
 OVERSEAS_WORD = '베트남'                              # 전체비고에 이 글자가 있으면 해외(베트남)로 나갈 발주
@@ -111,31 +112,48 @@ def latest_upload():
     return CustomerBacklogUpload.objects.filter(customer=CUSTOMER).select_related('uploaded_by').first()
 
 
-def planned_since(upload):
-    """발주 미납 현황을 올린 날부터 출하리스트에 넣은 수량 {진영 품번: 수량}."""
+def planned_since(upload, items):
+    """발주 미납 현황을 올린 날부터 출하하는 수량 {진영 품번: 수량}.
+
+    날짜·품목마다 출하리스트가 있으면 그 수량을, 아직 없으면 출하 계획(박스 수 × 박스 포장수량)을 센다.
+    계획을 세운 뒤 같은 날 출하리스트를 짜도 두 번 빠지지 않는다.
+    """
     if upload is None:
         return {}
     since = timezone.localtime(upload.uploaded_at).date()
-    return dict(CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date__gte=since)
-                .values_list('part_no').annotate(total=Sum('quantity')))
+    box_qty = {item.part_no: item.box_qty for item in items}
+    by_day = {}
+    for ship_date, part_no, boxes in (CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date__gte=since)
+                                      .values_list('ship_date', 'part_no', 'boxes')):
+        by_day[(ship_date, part_no)] = boxes * box_qty.get(part_no, 0)
+    for ship_date, part_no, total in (CustomerShipListRow.objects.filter(customer=CUSTOMER, ship_date__gte=since)
+                                      .values_list('ship_date', 'part_no').annotate(total=Sum('quantity'))):
+        by_day[(ship_date, part_no)] = total
+    planned = defaultdict(int)
+    for (_ship_date, part_no), quantity in by_day.items():
+        planned[part_no] += quantity
+    return dict(planned)
 
 
-def backlog_status(items, word='', show_all=False):
-    """품목마다 발주 잔량·박스 수·납기별 내역·출하리스트에 넣은 수량·남은 수량을 붙인 표.
+def backlog_status(items, word='', show_all=False, plan_date=None):
+    """품목마다 발주 잔량·박스 수·납기별 내역·출하(계획) 수량·남은 수량, 그리고 plan_date의 출하 계획을 붙인 표.
 
     돌려주는 값: {'upload': 올린 기록(없으면 None), 'since': 올린 날, 'lines': [...], 'shown': 보이는 품목 수,
                  'open_qty'·'planned'·'left': 합계, 'unknown': 기준정보에 없는 품번들,
                  'parts': 검색 칸 목록에 쓸 품번들}
-    남은 수량이 없는 품목은 show_all일 때만 보인다. 순서는 납기가 빠른 품목부터.
+    남은 수량이 없는 품목은 show_all일 때만 보인다 (그날 계획이 있는 품목은 늘 보인다). 순서는 납기가 빠른 품목부터.
+    줄의 'plan' = 그날 출하 계획 줄(없으면 None), 'plan_boxes'·'plan_pallets' = 보이는 줄의 계획 박스 합계·파렛트 수.
     """
     upload = latest_upload()
     result = {'upload': upload, 'since': None, 'lines': [], 'shown': 0, 'hidden': 0, 'open_qty': 0, 'planned': 0,
-              'left': 0, 'unknown': [], 'parts': []}
+              'left': 0, 'unknown': [], 'parts': [], 'plan_count': 0, 'plan_boxes': 0, 'plan_pallets': 0}
     if upload is None:
         return result
     result['since'] = timezone.localtime(upload.uploaded_at).date()
     by_part = {item.part_no: item for item in items}
-    planned = planned_since(upload)
+    planned = planned_since(upload, items)
+    day_plan = ({row.part_no: row for row in CustomerShipPlanRow.objects.filter(customer=CUSTOMER, ship_date=plan_date)}
+                if plan_date else {})
     groups = defaultdict(list)
     for row in upload.rows.all():
         groups[row.part_no].append(row)
@@ -168,15 +186,18 @@ def backlog_status(items, word='', show_all=False):
             'dues': [{'date': day, 'quantity': entry['quantity'], 'boxes': _boxes(entry['quantity'], box_qty),
                       'overseas': entry['overseas']} for day, entry in sorted(dues.items())],
             'first_due': min(dues) if dues else None,
+            'plan': day_plan.get(part_no),
         })
-    result['hidden'] = sum(1 for line in lines if line['left'] <= 0)
+    result['hidden'] = sum(1 for line in lines if line['left'] <= 0 and not line['plan'])
     if not show_all:
-        lines = [line for line in lines if line['left'] > 0]
+        lines = [line for line in lines if line['left'] > 0 or line['plan']]
     lines.sort(key=lambda line: (line['first_due'] is None, line['first_due'], line['part_no']))
     result['parts'].sort(key=lambda part: part['code'])
     result['unknown'].sort()
     result.update(lines=lines, shown=len(lines), open_qty=sum(line['open_qty'] for line in lines),
-                  planned=sum(line['planned'] for line in lines), left=sum(line['left'] for line in lines))
+                  planned=sum(line['planned'] for line in lines), left=sum(line['left'] for line in lines),
+                  plan_count=len(day_plan), plan_boxes=sum(row.boxes for row in day_plan.values()),
+                  plan_pallets=len({row.pallet_no for row in day_plan.values() if row.pallet_no}))
     return result
 
 
@@ -186,7 +207,7 @@ def left_by_part(items):
     if upload is None:
         return {}
     by_part = {item.part_no: item for item in items}
-    planned = planned_since(upload)
+    planned = planned_since(upload, items)
     left = {}
     for part_no, total in upload.rows.values_list('part_no').annotate(total=Sum('open_qty')):
         remaining = total - planned.get(part_no, 0)

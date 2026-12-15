@@ -14,7 +14,10 @@
     .cs-table td { font-size: 0.88rem; vertical-align: middle; }
     .cs-table .cs-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .cs-table .cs-sub { font-size: 0.75rem; color: #9ca3af; }
-    .cs-table .cs-pallet { width: 3.6rem; height: 1.9rem; min-height: 0; padding: 0 0.35rem; text-align: center; font-size: 0.85rem; }
+    .cs-table .cs-plan-input { height: 1.9rem; min-height: 0; padding: 0 0.35rem; text-align: center; font-size: 0.85rem; }
+    .cs-table input.cs-plan-input { width: 4.2rem; }
+    .cs-table select.cs-plan-input { width: 6.2rem; text-align: left; padding-right: 1.6rem; }
+    .cs-table td.cs-plan-cell, .cs-table th.cs-plan-cell { background: #f8f9fa; }
     .cs-table th.cs-sort { cursor: pointer; user-select: none; }
     .cs-table th.cs-sort:hover, .cs-table th.cs-sort.is-sorted { color: var(--erp-ink, #111827); }
     .cs-table th.cs-sort .bi { font-size: 0.7rem; margin-left: 0.2rem; opacity: 0.45; }
@@ -201,7 +204,6 @@
                 <div class="dropdown-menu dropdown-menu-end shadow-sm cs-excel-menu" aria-labelledby="csListExcel">
                     <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}&form=check"><span class="fw-bold">검증 양식 받기</span><span class="cs-excel-note">출하리스트 + 전산 등록 내용 대조 칸</span></a>
                     <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}"><span class="fw-bold">일반 출하리스트 받기</span><span class="cs-excel-note">지금까지 받던 양식</span></a>
-                    <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}&form=spread"><span class="fw-bold">전개용 받기</span><span class="cs-excel-note">사외창고·송도공장별, 파렛트·박스 수</span></a>
                 </div>
             </div>
         </form>
@@ -250,7 +252,8 @@
                                 data-last-lot="{{ hint.last_lot|date:'Y-m-d' }}" data-last-serial="{{ hint.last_serial|default_if_none:'' }}"
                                 data-shipped-lot="{{ hint.shipped_lot|date:'Y-m-d' }}"
                                 data-destination="{{ hint.item.destination }}"
-                                data-left="{{ hint.left|default_if_none:'' }}" data-left-boxes="{{ hint.left_boxes|default_if_none:'' }}"></option>
+                                data-left="{{ hint.left|default_if_none:'' }}" data-left-boxes="{{ hint.left_boxes|default_if_none:'' }}"
+                                data-plan-boxes="{{ hint.plan.boxes|default_if_none:'' }}" data-plan-pallet="{{ hint.plan.pallet_no|default_if_none:'' }}"></option>
                         {% endfor %}
                     </datalist>
                 </div>
@@ -271,10 +274,6 @@
                     <select class="form-select dtl-form-control" name="destination" id="csListDest" data-keep="{% if list_dest %}1{% endif %}">
                         {% for value, label in destinations %}<option value="{{ value }}"{% if value == list_dest %} selected{% endif %}>{{ label }}</option>{% endfor %}
                     </select>
-                </div>
-                <div class="col-6 col-md-2 col-xl-1">
-                    <label class="dtl-form-label" for="csListPallet">파렛트</label>
-                    <input type="number" class="form-control dtl-form-control" name="pallet_no" id="csListPallet" value="{{ list_pallet }}" min="1" max="99" step="1" inputmode="numeric" placeholder="번호">
                 </div>
                 <div class="col-auto">
                     <button type="submit" class="dtl-btn-dark"><i class="bi bi-plus-lg me-1"></i>추가</button>
@@ -324,7 +323,6 @@
                         <th>LOT</th>
                         <th>검증</th>
                         <th>도착처</th>
-                        <th>파렛트</th>
                         <th class="cs-num">수량</th>
                         <th class="cs-num">라벨 발행 (박스 수)</th>
                         <th class="cs-num">시리얼 (시작)</th>
@@ -348,15 +346,6 @@
                             {% if line.fifo_lot %}<span class="dtl-pill red ms-1" title="더 늦은 LOT {{ line.fifo_lot|date:'Y-m-d' }}이 이미 출하됐습니다">선입선출 경고</span>{% endif %}
                         </td>
                         <td><span class="cs-dest-dot {{ line.row.destination }}"></span>{{ line.row.get_destination_display }}</td>
-                        <td>
-                            {% if can_edit and not list_close %}
-                            <form method="post" action="{% url 'material:customer_shipping_list_pallet' line.row.pk %}" class="d-inline">
-                                {% csrf_token %}
-                                <input type="number" class="form-control dtl-form-control cs-pallet" name="pallet_no" value="{{ line.row.pallet_no|default_if_none:'' }}" min="1" max="99" step="1" inputmode="numeric"
-                                       aria-label="{{ line.row.part_no }} 파렛트 번호" title="번호를 고치고 Enter를 누르거나 다른 곳을 누르면 저장됩니다" onchange="this.form.submit()">
-                            </form>
-                            {% else %}{{ line.row.pallet_no|default_if_none:"-" }}{% endif %}
-                        </td>
                         <td class="cs-num cs-dest-{{ line.row.destination }}">{{ line.row.quantity|intcomma }}</td>
                         <td class="cs-num">{% if line.boxes %}{{ line.boxes|intcomma }}{% if line.loose %}<div class="cs-sub">끝 박스 {{ line.loose|intcomma }}개</div>{% endif %}{% else %}<span class="text-muted">포장수량 미입력</span>{% endif %}</td>
                         <td class="cs-num cs-serial">{{ line.serial_start|default_if_none:"-" }}</td>
@@ -389,13 +378,13 @@
                         {% endif %}
                     </tr>
                 {% empty %}
-                    <tr><td colspan="13" class="text-center text-muted py-5">{{ ship_date|date:"Y-m-d" }} 출하리스트가 비어 있습니다.{% if can_edit %} 위에서 품번·LOT·박스 수를 넣고 [추가]를 누르면 검증과 시리얼이 계산돼 여기에 들어옵니다.{% endif %}</td></tr>
+                    <tr><td colspan="12" class="text-center text-muted py-5">{{ ship_date|date:"Y-m-d" }} 출하리스트가 비어 있습니다.{% if can_edit %} 위에서 품번·LOT·박스 수를 넣고 [추가]를 누르면 검증과 시리얼이 계산돼 여기에 들어옵니다.{% endif %}</td></tr>
                 {% endfor %}
                 </tbody>
                 {% if ship.lines %}
                 <tfoot>
                     <tr>
-                        <td class="ps-3" colspan="5">합계 {{ ship.lines|length }}줄</td>
+                        <td class="ps-3" colspan="4">합계 {{ ship.lines|length }}줄</td>
                         <td class="cs-num">{{ ship.total_quantity|intcomma }}</td>
                         <td class="cs-num">{{ ship.total_boxes|intcomma }}</td>
                         <td colspan="{% if can_edit %}6{% else %}5{% endif %}"></td>
@@ -411,7 +400,6 @@
         줄은 넣은 순서대로 놓이되 같은 품번은 붙여서 LOT 순으로 놓입니다. 더 늦은 LOT이 이미 출하된 품번에는 그보다 이른 LOT을 넣을 수 없습니다(선입선출).
         이 날짜의 송장(납품 내역)을 올리면 품번·LOT·수량을 먼저 대조해서, 같으면 바로 넣고 다르면 넣기 전에 물어봅니다.
         수량 칸 색은 도착처입니다: <span class="cs-dest-dot songdo"></span>송도공장 <span class="cs-dest-dot vietnam ms-2"></span>베트남 <span class="cs-dest-dot ms-2"></span>사외창고. 엑셀은 쓰던 출하리스트 양식 그대로, 또는 전산 등록 내용을 붙여넣어 대조하는 검증 양식으로 내려받습니다.
-        파렛트 번호는 비워도 되며, [엑셀] → [전개용 받기]에서 도착처·파렛트별로 묶어 보여 줄 때 씁니다 (같은 파렛트·같은 품번은 박스 수를 더해 한 줄).
     </p>
 
     {% elif tab == 'info' %}
@@ -668,16 +656,17 @@
     {# ============================== 발주 잔량 ============================== #}
     <div class="dtl-toolbar">
         <div class="cs-bar">
-            <a class="btn btn-sm {% if not backlog_all %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=backlog{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">남은 품목</a>
-            <a class="btn btn-sm {% if backlog_all %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=backlog&all=1{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">전체</a>
+            <a class="btn btn-sm {% if not backlog_all %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=backlog&date={{ plan_date|date:'Y-m-d' }}{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">남은 품목</a>
+            <a class="btn btn-sm {% if backlog_all %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=backlog&date={{ plan_date|date:'Y-m-d' }}&all=1{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">전체</a>
             <form method="get" class="cs-bar ms-2" id="csBacklogSearchForm">
                 <input type="hidden" name="tab" value="backlog">
+                <input type="hidden" name="date" value="{{ plan_date|date:'Y-m-d' }}">
                 {% if backlog_all %}<input type="hidden" name="all" value="1">{% endif %}
                 <input type="text" name="q" id="csTabSearch" class="form-control dtl-form-control" value="{{ search_word }}" placeholder="품번·품명" maxlength="50" autocomplete="off" style="width: 13rem;" aria-label="품번·품명">
                 <button type="submit" class="dtl-btn-outline"><i class="bi bi-search me-1"></i>조회</button>
-                {% if search_word %}<a class="dtl-btn-outline" href="?tab=backlog{% if backlog_all %}&all=1{% endif %}">지우기</a>{% endif %}
+                {% if search_word %}<a class="dtl-btn-outline" href="?tab=backlog&date={{ plan_date|date:'Y-m-d' }}{% if backlog_all %}&all=1{% endif %}">지우기</a>{% endif %}
             </form>
-            <span class="cs-head-meta cs-spacer">{% if backlog.upload %}발주 잔량 <strong>{{ backlog.open_qty|intcomma }}</strong> · 출하리스트 <strong>{{ backlog.planned|intcomma }}</strong> · 남은 수량 <strong>{{ backlog.left|intcomma }}</strong>{% endif %}</span>
+            <span class="cs-head-meta cs-spacer">{% if backlog.upload %}발주 잔량 <strong>{{ backlog.open_qty|intcomma }}</strong> · 출하(계획) <strong>{{ backlog.planned|intcomma }}</strong> · 남은 수량 <strong>{{ backlog.left|intcomma }}</strong>{% endif %}</span>
             {% if can_edit %}
             <button type="button" class="dtl-btn-dark" data-bs-toggle="modal" data-bs-target="#csBacklogModal">
                 <i class="bi bi-upload me-1"></i>발주 미납 현황 올리기
@@ -696,11 +685,39 @@
     <div class="dtl-alert-warn mb-3">
         <i class="bi bi-exclamation-triangle"></i>
         <div>발주는 있는데 기준정보에 없는 품번이 {{ backlog.unknown|length }}개 있습니다: {{ backlog.unknown|join:", " }}.
-            <a href="?tab=items">기준정보</a>에 등록하면 박스 수가 나오고 출하리스트에 넣을 수 있습니다.</div>
+            <a href="?tab=items">기준정보</a>에 등록하면 박스 수가 나오고 출하 계획에 넣을 수 있습니다.</div>
     </div>
     {% endif %}
 
     <div class="dtl-card">
+        <div class="dtl-card-header">
+            <i class="bi bi-clipboard-check"></i> 출하 계획
+            <form method="get" class="cs-bar ms-3">
+                <input type="hidden" name="tab" value="backlog">
+                {% if backlog_all %}<input type="hidden" name="all" value="1">{% endif %}
+                {% if search_word %}<input type="hidden" name="q" value="{{ search_word }}">{% endif %}
+                <span class="cs-head-meta">출하일</span>
+                <a class="dtl-btn-outline" href="?tab=backlog&date={{ plan_prev|date:'Y-m-d' }}{% if backlog_all %}&all=1{% endif %}" title="전날"><i class="bi bi-chevron-left"></i></a>
+                <input type="date" name="date" class="form-control dtl-form-control" value="{{ plan_date|date:'Y-m-d' }}" onchange="this.form.submit()" aria-label="출하일">
+                <a class="dtl-btn-outline" href="?tab=backlog&date={{ plan_next|date:'Y-m-d' }}{% if backlog_all %}&all=1{% endif %}" title="다음 날"><i class="bi bi-chevron-right"></i></a>
+                {% if plan_date != today %}<a class="dtl-btn-outline" href="?tab=backlog{% if backlog_all %}&all=1{% endif %}">오늘</a>{% endif %}
+            </form>
+            <span class="cs-head-meta ms-3">{% if backlog.plan_count %}{{ backlog.plan_count }}개 품목 · 박스 <strong>{{ backlog.plan_boxes|intcomma }}</strong> · 파렛트 <strong>{{ backlog.plan_pallets }}</strong>개{% else %}아직 넣은 계획이 없습니다{% endif %}</span>
+            <div class="cs-bar ms-auto">
+                <a class="dtl-btn-outline{% if not backlog.plan_count %} disabled{% endif %}" {% if backlog.plan_count %}href="{% url 'material:customer_shipping_excel' %}?tab=backlog&date={{ plan_date|date:'Y-m-d' }}"{% else %}aria-disabled="true" title="박스 수를 넣고 [계획 저장]을 먼저 눌러 주세요"{% endif %} id="csPlanExcel"><i class="bi bi-file-earmark-excel me-1"></i>전개용 받기</a>
+                {% if can_edit and backlog.lines %}
+                <button type="submit" form="csPlanForm" class="dtl-btn-dark" id="csPlanSave"><i class="bi bi-check-lg me-1"></i>계획 저장</button>
+                {% endif %}
+            </div>
+        </div>
+        {% if can_edit %}
+        <form method="post" action="{% url 'material:customer_shipping_plan_save' %}" id="csPlanForm" autocomplete="off">
+            {% csrf_token %}
+            <input type="hidden" name="ship_date" value="{{ plan_date|date:'Y-m-d' }}">
+            {% if backlog_all %}<input type="hidden" name="all" value="1">{% endif %}
+            <input type="hidden" name="q" value="{{ search_word }}">
+        </form>
+        {% endif %}
         <div class="table-responsive">
             <table class="table table-hover mb-0 cs-table" id="csBacklogTable">
                 <thead class="table-light">
@@ -709,10 +726,12 @@
                         <th class="cs-num">박스 포장수량</th>
                         <th class="cs-num">발주 잔량</th>
                         <th>납기별 잔량</th>
-                        <th class="cs-num">출하리스트에 넣은 수량</th>
+                        <th class="cs-plan-cell">도착처</th>
+                        <th class="cs-plan-cell">박스 수</th>
+                        <th class="cs-plan-cell">파렛트</th>
+                        <th class="cs-num">출하(계획) 수량</th>
                         <th class="cs-num">남은 수량</th>
-                        <th class="cs-num">남은 박스</th>
-                        {% if can_edit %}<th class="pe-3"></th>{% endif %}
+                        <th class="cs-num pe-3">남은 박스</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -729,24 +748,35 @@
                             <div>{{ due.date|date:"m-d" }} <span class="cs-num">{{ due.quantity|intcomma }}</span>{% if due.boxes is not None %} <span class="cs-sub">{{ due.boxes|intcomma }}박스</span>{% endif %}{% if due.overseas %} <span class="dtl-pill amber">베트남</span>{% endif %}</div>
                             {% empty %}<span class="text-muted">-</span>{% endfor %}
                         </td>
+                        {% if can_edit and line.box_qty %}
+                        <td class="cs-plan-cell">
+                            <input type="hidden" name="part_no" value="{{ line.part_no }}" form="csPlanForm">
+                            <select class="form-select dtl-form-control cs-plan-input" name="destination" form="csPlanForm" aria-label="{{ line.part_no }} 도착처">
+                                {% for value, label in destinations %}<option value="{{ value }}"{% if line.plan and line.plan.destination == value %} selected{% elif not line.plan and line.item.destination == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                            </select>
+                        </td>
+                        <td class="cs-plan-cell"><input type="number" class="form-control dtl-form-control cs-plan-input cs-plan-boxes" name="boxes" form="csPlanForm" value="{{ line.plan.boxes|default_if_none:'' }}" min="1" max="9999" step="1" inputmode="numeric" aria-label="{{ line.part_no }} 박스 수"></td>
+                        <td class="cs-plan-cell"><input type="number" class="form-control dtl-form-control cs-plan-input" name="pallet_no" form="csPlanForm" value="{{ line.plan.pallet_no|default_if_none:'' }}" min="1" max="99" step="1" inputmode="numeric" aria-label="{{ line.part_no }} 파렛트 번호"></td>
+                        {% else %}
+                        <td class="cs-plan-cell">{% if line.plan %}<span class="cs-dest-dot {{ line.plan.destination }}"></span>{{ line.plan.get_destination_display }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                        <td class="cs-plan-cell">{{ line.plan.boxes|default_if_none:"-" }}</td>
+                        <td class="cs-plan-cell">{{ line.plan.pallet_no|default_if_none:"-" }}</td>
+                        {% endif %}
                         <td class="cs-num">{% if line.planned %}{{ line.planned|intcomma }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
                         <td class="cs-num fw-bold">{% if line.left < 0 %}<span class="text-danger">{{ line.left|intcomma }}</span>{% else %}{{ line.left|intcomma }}{% endif %}</td>
-                        <td class="cs-num fw-bold">{% if line.left_boxes is None %}<span class="text-muted fw-normal">-</span>{% else %}{{ line.left_boxes|intcomma }}{% endif %}</td>
-                        {% if can_edit %}
-                        <td class="pe-3 text-end">
-                            {% if line.item and line.left > 0 %}<a class="btn btn-sm btn-outline-secondary" href="?tab=list&part={{ line.part_no|urlencode }}">출하리스트에 넣기</a>{% endif %}
-                        </td>
-                        {% endif %}
+                        <td class="cs-num fw-bold pe-3">{% if line.left_boxes is None %}<span class="text-muted fw-normal">-</span>{% else %}{{ line.left_boxes|intcomma }}{% endif %}</td>
                     </tr>
                 {% empty %}
-                    <tr><td colspan="8" class="text-center text-muted py-4">{% if not backlog.upload %}아직 올린 발주 미납 현황이 없습니다. [발주 미납 현황 올리기]로 {{ customer }} 포털의 발주 미납 현황을 올려 주세요.{% elif search_word %}'{{ search_word }}'(으)로 찾은 품목이 없습니다.{% else %}남은 발주가 없습니다.{% endif %}</td></tr>
+                    <tr><td colspan="10" class="text-center text-muted py-4">{% if not backlog.upload %}아직 올린 발주 미납 현황이 없습니다. [발주 미납 현황 올리기]로 {{ customer }} 포털의 발주 미납 현황을 올려 주세요.{% elif search_word %}'{{ search_word }}'(으)로 찾은 품목이 없습니다.{% else %}남은 발주가 없습니다.{% endif %}</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
     <p class="text-muted small">
-        발주 잔량은 올려 둔 발주 미납 현황에서 같은 품번의 미납량을 더한 값입니다. 남은 수량은 거기서 현황을 올린 날({{ backlog.since|date:"Y-m-d"|default:"-" }})부터의 출하리스트 수량을 뺀 값이라, 출하리스트에 넣으면 바로 줄어듭니다.
+        순서: ① 발주 미납 현황을 올리고 ② 보낼 품목에 박스 수·파렛트 번호를 넣어 [계획 저장] ③ [전개용 받기]로 받은 표를 현장에 주고 ④ 현장이 LOT을 적어 주면 [출하리스트] 탭에서 출하리스트를 짭니다.
+        박스 수를 비우고 저장하면 그 품목은 계획에서 빠집니다. 파렛트 번호는 비워도 됩니다.
+        발주 잔량은 올려 둔 발주 미납 현황에서 같은 품번의 미납량을 더한 값입니다. 남은 수량은 거기서 현황을 올린 날({{ backlog.since|date:"Y-m-d"|default:"-" }})부터의 출하 수량을 뺀 값입니다 (그날 그 품목의 출하리스트가 있으면 그 수량, 아직 없으면 계획한 박스 수 × 박스 포장수량).
         납기는 포털의 입고요청일이며, 순서는 납기가 빠른 품목부터입니다.
         {% if not backlog_all and backlog.hidden %}남은 수량이 없는 품목 {{ backlog.hidden }}개는 [전체]에서 볼 수 있습니다.{% endif %}
         {% if backlog.upload %}마지막으로 올린 때 {{ backlog.upload.uploaded_at|date:"Y-m-d H:i" }}{% if backlog.upload.uploaded_by %} ({{ backlog.upload.uploaded_by.username }}){% endif %}, {{ backlog.upload.row_count|intcomma }}줄.{% endif %}
@@ -1320,6 +1350,10 @@
                 add(hint, 'strong', comma(data.left) + (data.leftBoxes !== '' ? ' (' + comma(data.leftBoxes) + '박스)' : ''),
                     parseInt(data.left, 10) <= 0 ? 'cs-warn' : '');
             }
+            if (data.planBoxes) {                                // 이 날 출하 계획(전개용)에 넣어 둔 품목
+                add(hint, 'span', ' · 계획 ');
+                add(hint, 'strong', comma(data.planBoxes) + '박스' + (data.planPallet ? ' (파렛트 ' + data.planPallet + ')' : ''));
+            }
             var usual = data.destination || 'out';
             if (destInput.value !== usual) {                    // 도착처가 직전 값으로 남아 있으니, 품목 기본값과 다르면 알려 준다
                 var usualOption = destInput.querySelector('option[value="' + usual + '"]');
@@ -1437,6 +1471,31 @@
             button.disabled = true;
             button.textContent = '올리는 중…';
         });
+    }
+
+    // 발주 잔량: 박스 수·파렛트를 고치고 저장하지 않은 채 [전개용 받기]를 누르면 예전 계획이 나오므로 먼저 묻는다
+    var planForm = document.getElementById('csPlanForm');
+    if (planForm) {
+        var planDirty = false;
+        document.querySelectorAll('[form="csPlanForm"]').forEach(function (input) {
+            input.addEventListener('input', function () { planDirty = true; });
+            input.addEventListener('change', function () { planDirty = true; });
+            input.addEventListener('keydown', function (event) {       // 숫자 칸에서 Enter → 아래 줄의 같은 칸으로 (엑셀처럼)
+                if (event.key !== 'Enter' || input.tagName !== 'INPUT') { return; }
+                event.preventDefault();
+                var same = Array.prototype.slice.call(document.querySelectorAll('input[form="csPlanForm"][name="' + input.name + '"]'));
+                var next = same[same.indexOf(input) + 1];
+                if (next) { next.focus(); next.select(); }
+            });
+        });
+        var planExcel = document.getElementById('csPlanExcel');
+        if (planExcel) {
+            planExcel.addEventListener('click', function (event) {
+                if (planDirty && !confirm('저장하지 않은 박스 수·파렛트가 있습니다. 지금 받으면 저장된 계획으로 나옵니다. 그대로 받을까요?\n\n[취소]를 누르고 [계획 저장]을 먼저 눌러 주세요.')) {
+                    event.preventDefault();
+                }
+            });
+        }
     }
 
     // 기준정보: 제목 줄을 누르면 그 칸으로 정렬한다 (오름차순 → 내림차순 → 원래 순서). 빈 값은 늘 맨 아래.
