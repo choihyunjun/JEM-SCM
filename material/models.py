@@ -1897,6 +1897,7 @@ class CustomerShipListRow(models.Model):
     lot_date = models.DateField("제조 LOT")
     quantity = models.BigIntegerField("수량")
     destination = models.CharField("도착처", max_length=10, choices=SHIP_DESTINATIONS, default='out')
+    pallet_no = models.PositiveSmallIntegerField("파렛트 번호", null=True, blank=True)     # 전개용 표에서 묶는 번호. 비워도 된다
     # 그날 리스트 안에서의 자리. 넣은 순서대로지만 같은 품번은 붙어 있고 그 안에서는 LOT 순이다.
     position = models.PositiveIntegerField("표시 순서", default=0)
     created_at = models.DateTimeField("추가 일시", default=timezone.now)
@@ -2000,6 +2001,46 @@ class CustomerOverseasOrder(models.Model):
 
     def __str__(self):
         return f"{self.customer} {self.order_no}-{self.order_line} {self.customer_part_no}"
+
+
+class CustomerBacklogUpload(models.Model):
+    """고객(경신) 포털의 발주 미납 현황을 올린 기록. 올릴 때마다 앞의 것을 지우므로 고객마다 한 건만 남는다."""
+    customer = models.CharField("고객사", max_length=30, default='경신')
+    file_name = models.CharField("파일 이름", max_length=200)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="올린 사람")
+    uploaded_at = models.DateTimeField("올린 일시", default=timezone.now)
+    row_count = models.PositiveIntegerField("줄 수", default=0)
+
+    class Meta:
+        verbose_name = "고객 발주 미납 올린 기록"
+        verbose_name_plural = "고객 발주 미납 올린 기록"
+        ordering = ['-uploaded_at', '-id']
+
+    def __str__(self):
+        return f"{self.customer} {self.file_name} ({self.row_count}줄)"
+
+
+class CustomerBacklogRow(models.Model):
+    """발주 미납 현황 한 줄 (수주 한 건의 남은 수량). 품목별 발주 잔량은 볼 때마다 더해서 계산한다. 단가는 저장하지 않는다."""
+    upload = models.ForeignKey(CustomerBacklogUpload, on_delete=models.CASCADE, related_name='rows',
+                               verbose_name="올린 기록")
+    order_no = models.CharField("수주번호", max_length=30)
+    order_line = models.CharField("수주항번", max_length=10, blank=True)
+    customer_part_no = models.CharField("고객 품번", max_length=50)
+    part_no = models.CharField("진영 품번", max_length=50)
+    part_name = models.CharField("품명", max_length=200, blank=True)
+    order_qty = models.BigIntegerField("수주량", default=0)
+    open_qty = models.BigIntegerField("미납량")
+    due_date = models.DateField("입고요청일")
+    order_remark = models.CharField("전체비고", max_length=200, blank=True)
+
+    class Meta:
+        verbose_name = "고객 발주 미납 줄"
+        verbose_name_plural = "고객 발주 미납 줄"
+        ordering = ['due_date', 'order_no', 'order_line', 'id']
+
+    def __str__(self):
+        return f"{self.order_no}-{self.order_line} {self.part_no} {self.open_qty}"
 
 
 class CustomerShipListClose(models.Model):

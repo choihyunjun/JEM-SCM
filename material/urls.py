@@ -5,6 +5,8 @@ from . import label_reissue, late_defect, molding_report, receipt_price
 from . import market_price, resin_order, resin_yield
 from . import bom_jobs
 from . import customer_shipping
+from . import order_backlog
+from . import shipping_spread
 from . import overseas_orders
 from . import shipping_close
 from . import shipping_labels
@@ -26,6 +28,7 @@ urlpatterns = [
     path('customer-shipping/item/<int:item_id>/delete/', customer_shipping.customer_shipping_item_delete, name='customer_shipping_item_delete'),
     path('customer-shipping/list/add/', customer_shipping.customer_shipping_list_add, name='customer_shipping_list_add'),
     path('customer-shipping/list/<int:row_id>/delete/', customer_shipping.customer_shipping_list_delete, name='customer_shipping_list_delete'),
+    path('customer-shipping/list/<int:row_id>/pallet/', shipping_spread.customer_shipping_list_pallet, name='customer_shipping_list_pallet'),
     path('customer-shipping/list/close/', shipping_close.customer_shipping_list_close, name='customer_shipping_list_close'),
     path('customer-shipping/list/reopen/', shipping_close.customer_shipping_list_reopen, name='customer_shipping_list_reopen'),
     path('customer-shipping/excel/', customer_shipping.customer_shipping_excel, name='customer_shipping_excel'),
@@ -34,6 +37,7 @@ urlpatterns = [
     path('customer-shipping/labels/void/', shipping_labels.customer_shipping_labels_void, name='customer_shipping_labels_void'),
     path('customer-shipping/labels/history/', shipping_labels.customer_shipping_labels_history, name='customer_shipping_labels_history'),
     path('customer-shipping/labels/printer-setup/', shipping_labels.customer_shipping_labels_printer_setup, name='customer_shipping_labels_printer_setup'),
+    path('customer-shipping/backlog/upload/', order_backlog.customer_backlog_upload, name='customer_backlog_upload'),
     path('customer-shipping/overseas/upload/', overseas_orders.customer_overseas_upload, name='customer_overseas_upload'),
     path('customer-shipping/overseas/<int:order_id>/delete/', overseas_orders.customer_overseas_delete, name='customer_overseas_delete'),
     

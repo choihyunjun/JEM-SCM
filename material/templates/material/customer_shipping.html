@@ -14,6 +14,7 @@
     .cs-table td { font-size: 0.88rem; vertical-align: middle; }
     .cs-table .cs-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .cs-table .cs-sub { font-size: 0.75rem; color: #9ca3af; }
+    .cs-table .cs-pallet { width: 3.6rem; height: 1.9rem; min-height: 0; padding: 0 0.35rem; text-align: center; font-size: 0.85rem; }
     .cs-table th.cs-sort { cursor: pointer; user-select: none; }
     .cs-table th.cs-sort:hover, .cs-table th.cs-sort.is-sorted { color: var(--erp-ink, #111827); }
     .cs-table th.cs-sort .bi { font-size: 0.7rem; margin-left: 0.2rem; opacity: 0.45; }
@@ -93,6 +94,7 @@
 
     <ul class="nav nav-tabs cs-tabs mb-4">
         <li class="nav-item"><a class="nav-link {% if tab == 'list' %}active{% endif %}" href="?tab=list">출하리스트</a></li>
+        <li class="nav-item"><a class="nav-link {% if tab == 'backlog' %}active{% endif %}" href="?tab=backlog">발주 잔량</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'info' %}active{% endif %}" href="?tab=info">출하 정보</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'status' %}active{% endif %}" href="?tab=status">출하 현황</a></li>
         <li class="nav-item"><a class="nav-link {% if tab == 'overseas' %}active{% endif %}" href="?tab=overseas">해외출하 현황</a></li>
@@ -172,7 +174,7 @@
     </div>
     {% endif %}
 
-    {% if not record_count and tab != 'items' and tab != 'uploads' and tab != 'overseas' %}
+    {% if not record_count and tab != 'items' and tab != 'uploads' and tab != 'overseas' and tab != 'backlog' %}
     <div class="dtl-card">
         <div class="dtl-card-body text-center py-5">
             <div class="fw-bold mb-1">아직 올린 납품 내역이 없습니다.</div>
@@ -199,6 +201,7 @@
                 <div class="dropdown-menu dropdown-menu-end shadow-sm cs-excel-menu" aria-labelledby="csListExcel">
                     <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}&form=check"><span class="fw-bold">검증 양식 받기</span><span class="cs-excel-note">출하리스트 + 전산 등록 내용 대조 칸</span></a>
                     <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}"><span class="fw-bold">일반 출하리스트 받기</span><span class="cs-excel-note">지금까지 받던 양식</span></a>
+                    <a class="dropdown-item" href="{% url 'material:customer_shipping_excel' %}?tab=list&date={{ ship_date|date:'Y-m-d' }}&form=spread"><span class="fw-bold">전개용 받기</span><span class="cs-excel-note">사외창고·송도공장별, 파렛트·박스 수</span></a>
                 </div>
             </div>
         </form>
@@ -246,7 +249,8 @@
                                 data-customer-part-no="{{ hint.item.customer_part_no }}" data-name="{{ hint.item.part_name }}" data-box="{{ hint.item.box_qty }}"
                                 data-last-lot="{{ hint.last_lot|date:'Y-m-d' }}" data-last-serial="{{ hint.last_serial|default_if_none:'' }}"
                                 data-shipped-lot="{{ hint.shipped_lot|date:'Y-m-d' }}"
-                                data-destination="{{ hint.item.destination }}"></option>
+                                data-destination="{{ hint.item.destination }}"
+                                data-left="{{ hint.left|default_if_none:'' }}" data-left-boxes="{{ hint.left_boxes|default_if_none:'' }}"></option>
                         {% endfor %}
                     </datalist>
                 </div>
@@ -267,6 +271,10 @@
                     <select class="form-select dtl-form-control" name="destination" id="csListDest" data-keep="{% if list_dest %}1{% endif %}">
                         {% for value, label in destinations %}<option value="{{ value }}"{% if value == list_dest %} selected{% endif %}>{{ label }}</option>{% endfor %}
                     </select>
+                </div>
+                <div class="col-6 col-md-2 col-xl-1">
+                    <label class="dtl-form-label" for="csListPallet">파렛트</label>
+                    <input type="number" class="form-control dtl-form-control" name="pallet_no" id="csListPallet" value="{{ list_pallet }}" min="1" max="99" step="1" inputmode="numeric" placeholder="번호">
                 </div>
                 <div class="col-auto">
                     <button type="submit" class="dtl-btn-dark"><i class="bi bi-plus-lg me-1"></i>추가</button>
@@ -316,6 +324,7 @@
                         <th>LOT</th>
                         <th>검증</th>
                         <th>도착처</th>
+                        <th>파렛트</th>
                         <th class="cs-num">수량</th>
                         <th class="cs-num">라벨 발행 (박스 수)</th>
                         <th class="cs-num">시리얼 (시작)</th>
@@ -339,6 +348,15 @@
                             {% if line.fifo_lot %}<span class="dtl-pill red ms-1" title="더 늦은 LOT {{ line.fifo_lot|date:'Y-m-d' }}이 이미 출하됐습니다">선입선출 경고</span>{% endif %}
                         </td>
                         <td><span class="cs-dest-dot {{ line.row.destination }}"></span>{{ line.row.get_destination_display }}</td>
+                        <td>
+                            {% if can_edit and not list_close %}
+                            <form method="post" action="{% url 'material:customer_shipping_list_pallet' line.row.pk %}" class="d-inline">
+                                {% csrf_token %}
+                                <input type="number" class="form-control dtl-form-control cs-pallet" name="pallet_no" value="{{ line.row.pallet_no|default_if_none:'' }}" min="1" max="99" step="1" inputmode="numeric"
+                                       aria-label="{{ line.row.part_no }} 파렛트 번호" title="번호를 고치고 Enter를 누르거나 다른 곳을 누르면 저장됩니다" onchange="this.form.submit()">
+                            </form>
+                            {% else %}{{ line.row.pallet_no|default_if_none:"-" }}{% endif %}
+                        </td>
                         <td class="cs-num cs-dest-{{ line.row.destination }}">{{ line.row.quantity|intcomma }}</td>
                         <td class="cs-num">{% if line.boxes %}{{ line.boxes|intcomma }}{% if line.loose %}<div class="cs-sub">끝 박스 {{ line.loose|intcomma }}개</div>{% endif %}{% else %}<span class="text-muted">포장수량 미입력</span>{% endif %}</td>
                         <td class="cs-num cs-serial">{{ line.serial_start|default_if_none:"-" }}</td>
@@ -371,13 +389,13 @@
                         {% endif %}
                     </tr>
                 {% empty %}
-                    <tr><td colspan="12" class="text-center text-muted py-5">{{ ship_date|date:"Y-m-d" }} 출하리스트가 비어 있습니다.{% if can_edit %} 위에서 품번·LOT·박스 수를 넣고 [추가]를 누르면 검증과 시리얼이 계산돼 여기에 들어옵니다.{% endif %}</td></tr>
+                    <tr><td colspan="13" class="text-center text-muted py-5">{{ ship_date|date:"Y-m-d" }} 출하리스트가 비어 있습니다.{% if can_edit %} 위에서 품번·LOT·박스 수를 넣고 [추가]를 누르면 검증과 시리얼이 계산돼 여기에 들어옵니다.{% endif %}</td></tr>
                 {% endfor %}
                 </tbody>
                 {% if ship.lines %}
                 <tfoot>
                     <tr>
-                        <td class="ps-3" colspan="4">합계 {{ ship.lines|length }}줄</td>
+                        <td class="ps-3" colspan="5">합계 {{ ship.lines|length }}줄</td>
                         <td class="cs-num">{{ ship.total_quantity|intcomma }}</td>
                         <td class="cs-num">{{ ship.total_boxes|intcomma }}</td>
                         <td colspan="{% if can_edit %}6{% else %}5{% endif %}"></td>
@@ -393,6 +411,7 @@
         줄은 넣은 순서대로 놓이되 같은 품번은 붙여서 LOT 순으로 놓입니다. 더 늦은 LOT이 이미 출하된 품번에는 그보다 이른 LOT을 넣을 수 없습니다(선입선출).
         이 날짜의 송장(납품 내역)을 올리면 품번·LOT·수량을 먼저 대조해서, 같으면 바로 넣고 다르면 넣기 전에 물어봅니다.
         수량 칸 색은 도착처입니다: <span class="cs-dest-dot songdo"></span>송도공장 <span class="cs-dest-dot vietnam ms-2"></span>베트남 <span class="cs-dest-dot ms-2"></span>사외창고. 엑셀은 쓰던 출하리스트 양식 그대로, 또는 전산 등록 내용을 붙여넣어 대조하는 검증 양식으로 내려받습니다.
+        파렛트 번호는 비워도 되며, [엑셀] → [전개용 받기]에서 도착처·파렛트별로 묶어 보여 줄 때 씁니다 (같은 파렛트·같은 품번은 박스 수를 더해 한 줄).
     </p>
 
     {% elif tab == 'info' %}
@@ -643,6 +662,94 @@
         {% if matrix.erp_since %}이 기간의 출하(품목·날짜별) {{ matrix.erp_done|add:matrix.erp_open|intcomma }}건 중 ERP 출고 처리 {{ matrix.erp_done|intcomma }}건, 아직 {{ matrix.erp_open|intcomma }}건.
         {% if matrix.erp_unknown %}ERP 출고 자료는 {{ matrix.erp_since|date:"Y-m-d" }}부터 있어서, 그 전 출하는 표시하지 않습니다.{% endif %}
         {% else %}이 기간 품목의 ERP 출고 자료가 아직 없습니다.{% endif %}
+    </p>
+
+    {% elif tab == 'backlog' %}
+    {# ============================== 발주 잔량 ============================== #}
+    <div class="dtl-toolbar">
+        <div class="cs-bar">
+            <a class="btn btn-sm {% if not backlog_all %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=backlog{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">남은 품목</a>
+            <a class="btn btn-sm {% if backlog_all %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="?tab=backlog&all=1{% if search_word %}&q={{ search_word|urlencode }}{% endif %}">전체</a>
+            <form method="get" class="cs-bar ms-2" id="csBacklogSearchForm">
+                <input type="hidden" name="tab" value="backlog">
+                {% if backlog_all %}<input type="hidden" name="all" value="1">{% endif %}
+                <input type="text" name="q" id="csTabSearch" class="form-control dtl-form-control" value="{{ search_word }}" placeholder="품번·품명" maxlength="50" autocomplete="off" style="width: 13rem;" aria-label="품번·품명">
+                <button type="submit" class="dtl-btn-outline"><i class="bi bi-search me-1"></i>조회</button>
+                {% if search_word %}<a class="dtl-btn-outline" href="?tab=backlog{% if backlog_all %}&all=1{% endif %}">지우기</a>{% endif %}
+            </form>
+            <span class="cs-head-meta cs-spacer">{% if backlog.upload %}발주 잔량 <strong>{{ backlog.open_qty|intcomma }}</strong> · 출하리스트 <strong>{{ backlog.planned|intcomma }}</strong> · 남은 수량 <strong>{{ backlog.left|intcomma }}</strong>{% endif %}</span>
+            {% if can_edit %}
+            <button type="button" class="dtl-btn-dark" data-bs-toggle="modal" data-bs-target="#csBacklogModal">
+                <i class="bi bi-upload me-1"></i>발주 미납 현황 올리기
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if backlog.upload and backlog.since != today %}
+    <div class="dtl-alert-warn mb-3">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div>오늘 올린 현황이 아닙니다. 마지막으로 올린 것은 {{ backlog.upload.uploaded_at|date:"Y-m-d H:i" }}입니다. 포털의 오늘 발주 미납 현황을 다시 올려 주세요.</div>
+    </div>
+    {% endif %}
+    {% if backlog.unknown %}
+    <div class="dtl-alert-warn mb-3">
+        <i class="bi bi-exclamation-triangle"></i>
+        <div>발주는 있는데 기준정보에 없는 품번이 {{ backlog.unknown|length }}개 있습니다: {{ backlog.unknown|join:", " }}.
+            <a href="?tab=items">기준정보</a>에 등록하면 박스 수가 나오고 출하리스트에 넣을 수 있습니다.</div>
+    </div>
+    {% endif %}
+
+    <div class="dtl-card">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 cs-table" id="csBacklogTable">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">품번</th>
+                        <th class="cs-num">박스 포장수량</th>
+                        <th class="cs-num">발주 잔량</th>
+                        <th>납기별 잔량</th>
+                        <th class="cs-num">출하리스트에 넣은 수량</th>
+                        <th class="cs-num">남은 수량</th>
+                        <th class="cs-num">남은 박스</th>
+                        {% if can_edit %}<th class="pe-3"></th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                {% for line in backlog.lines %}
+                    <tr>
+                        <td class="ps-3">
+                            <span class="fw-bold">{{ line.part_no }}</span>
+                            <div class="cs-sub">{% if line.customer_part_no != line.part_no %}고객 {{ line.customer_part_no }} · {% endif %}{{ line.part_name|truncatechars:40 }}</div>
+                        </td>
+                        <td class="cs-num">{% if line.box_qty %}{{ line.box_qty|intcomma }}{% else %}<span class="text-muted">{% if line.item %}미입력{% else %}기준정보 없음{% endif %}</span>{% endif %}</td>
+                        <td class="cs-num">{{ line.open_qty|intcomma }}{% if line.open_boxes is not None %}<div class="cs-sub">{{ line.open_boxes|intcomma }}박스</div>{% endif %}</td>
+                        <td>
+                            {% for due in line.dues %}
+                            <div>{{ due.date|date:"m-d" }} <span class="cs-num">{{ due.quantity|intcomma }}</span>{% if due.boxes is not None %} <span class="cs-sub">{{ due.boxes|intcomma }}박스</span>{% endif %}{% if due.overseas %} <span class="dtl-pill amber">베트남</span>{% endif %}</div>
+                            {% empty %}<span class="text-muted">-</span>{% endfor %}
+                        </td>
+                        <td class="cs-num">{% if line.planned %}{{ line.planned|intcomma }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                        <td class="cs-num fw-bold">{% if line.left < 0 %}<span class="text-danger">{{ line.left|intcomma }}</span>{% else %}{{ line.left|intcomma }}{% endif %}</td>
+                        <td class="cs-num fw-bold">{% if line.left_boxes is None %}<span class="text-muted fw-normal">-</span>{% else %}{{ line.left_boxes|intcomma }}{% endif %}</td>
+                        {% if can_edit %}
+                        <td class="pe-3 text-end">
+                            {% if line.item and line.left > 0 %}<a class="btn btn-sm btn-outline-secondary" href="?tab=list&part={{ line.part_no|urlencode }}">출하리스트에 넣기</a>{% endif %}
+                        </td>
+                        {% endif %}
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="8" class="text-center text-muted py-4">{% if not backlog.upload %}아직 올린 발주 미납 현황이 없습니다. [발주 미납 현황 올리기]로 {{ customer }} 포털의 발주 미납 현황을 올려 주세요.{% elif search_word %}'{{ search_word }}'(으)로 찾은 품목이 없습니다.{% else %}남은 발주가 없습니다.{% endif %}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <p class="text-muted small">
+        발주 잔량은 올려 둔 발주 미납 현황에서 같은 품번의 미납량을 더한 값입니다. 남은 수량은 거기서 현황을 올린 날({{ backlog.since|date:"Y-m-d"|default:"-" }})부터의 출하리스트 수량을 뺀 값이라, 출하리스트에 넣으면 바로 줄어듭니다.
+        납기는 포털의 입고요청일이며, 순서는 납기가 빠른 품목부터입니다.
+        {% if not backlog_all and backlog.hidden %}남은 수량이 없는 품목 {{ backlog.hidden }}개는 [전체]에서 볼 수 있습니다.{% endif %}
+        {% if backlog.upload %}마지막으로 올린 때 {{ backlog.upload.uploaded_at|date:"Y-m-d H:i" }}{% if backlog.upload.uploaded_by %} ({{ backlog.upload.uploaded_by.username }}){% endif %}, {{ backlog.upload.row_count|intcomma }}줄.{% endif %}
     </p>
 
     {% elif tab == 'overseas' %}
@@ -929,6 +1036,38 @@
 </div>
 {% endif %}
 
+{% if can_edit and tab == 'backlog' %}
+{# 발주 미납 현황 올리기 #}
+<div class="modal fade" id="csBacklogModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" enctype="multipart/form-data" action="{% url 'material:customer_backlog_upload' %}">
+            {% csrf_token %}
+            <div class="modal-header">
+                <h5 class="modal-title fs-6 fw-bold">발주 미납 현황 올리기</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body">
+                <label class="dtl-form-label" for="csBacklogPaste">엑셀에서 복사해 붙여넣기</label>
+                <textarea class="form-control dtl-form-control cs-paste" id="csBacklogPaste" name="pasted" rows="6" wrap="off" spellcheck="false"
+                          placeholder="머리글 줄(수주번호 … 공급업체)까지 함께 복사한 뒤 여기에 붙여넣습니다 (Ctrl+V)"></textarea>
+                <label class="dtl-form-label mt-3" for="csBacklogFile">또는 엑셀 파일 (.xlsx, .xlsm)</label>
+                <input type="file" class="form-control dtl-form-control" id="csBacklogFile" name="file" accept=".xlsx,.xlsm">
+                <ul class="text-muted small mt-3 mb-0 ps-3">
+                    <li>{{ customer }} 포털의 발주 미납 현황을 그대로 올립니다. 매일 그날 현황을 올려 주세요.</li>
+                    <li>올리면 앞서 올린 현황은 지워지고 이번 것으로 바뀝니다.</li>
+                    <li>지금 쓰는 데일리 엑셀 파일을 올리면 '발주미납현황2' 시트를 읽습니다.</li>
+                    <li>단가는 읽지 않습니다.</li>
+                </ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="dtl-btn-outline" data-bs-dismiss="modal">닫기</button>
+                <button type="submit" class="dtl-btn-dark">올리기</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
 {% if can_edit and tab == 'overseas' %}
 {# 해외출하 등록 #}
 <div class="modal fade" id="csOverseasModal" tabindex="-1" aria-hidden="true">
@@ -1175,6 +1314,11 @@
                 if (data.lastSerial) { add(hint, 'span', ' (시리얼 ' + data.lastSerial + '번까지)'); }
             } else {
                 add(hint, 'span', ' · 출하 이력 없음');
+            }
+            if (data.left !== '' && data.left !== undefined) {   // 발주 미납 현황을 올려 둔 품목: 남은 발주 잔량
+                add(hint, 'span', ' · 남은 발주 ');
+                add(hint, 'strong', comma(data.left) + (data.leftBoxes !== '' ? ' (' + comma(data.leftBoxes) + '박스)' : ''),
+                    parseInt(data.left, 10) <= 0 ? 'cs-warn' : '');
             }
             var usual = data.destination || 'out';
             if (destInput.value !== usual) {                    // 도착처가 직전 값으로 남아 있으니, 품목 기본값과 다르면 알려 준다
