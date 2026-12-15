@@ -81,7 +81,7 @@
                 </div>
                 <div class="col-md-5 mt-field">
                     <label for="mtPlace">장소</label>
-                    <input type="text" name="place" id="mtPlace" class="form-control" maxlength="80" placeholder="예: 본관 2층 회의실" value="{{ meeting.place }}">
+                    <input type="text" name="place" id="mtPlace" class="form-control" maxlength="80" value="{{ meeting.place }}">
                 </div>
                 <div class="col-md-3 mt-field">
                     <label for="mtStatus">상태</label>
@@ -91,25 +91,25 @@
                     </select>
                 </div>
                 <div class="col-12 mt-field">
-                    <label for="mtPeopleSearch">참석자 <span class="fw-normal">(이름·부서로 찾아 추가합니다. 작성자는 자동으로 들어갑니다)</span></label>
+                    <label for="mtPeopleSearch">참석자</label>
                     <div class="mt-people">
                         <div class="mt-chips" id="mtChips"></div>
-                        <input type="text" class="form-control mt-people-search" id="mtPeopleSearch" placeholder="이름·부서를 치고 Enter" autocomplete="off">
+                        <input type="text" class="form-control mt-people-search" id="mtPeopleSearch" placeholder="이름 검색" autocomplete="off">
                     </div>
                     {{ staff|json_script:"mtStaffData" }}
                     {{ chosen|json_script:"mtChosenData" }}
                 </div>
                 <div class="col-12 mt-field">
-                    <label for="mtOther">그 외 참석자 <span class="fw-normal">(외부 인원 등, 메일은 가지 않습니다)</span></label>
-                    <input type="text" name="other_attendees" id="mtOther" class="form-control" maxlength="200" placeholder="이름 / 소속" value="{{ meeting.other_attendees }}">
+                    <label for="mtOther">외부 참석자</label>
+                    <input type="text" name="other_attendees" id="mtOther" class="form-control" maxlength="200" value="{{ meeting.other_attendees }}">
                 </div>
                 <div class="col-12 mt-field">
-                    <label for="mtEmails">추가 메일 주소 <span class="fw-normal">(목록에 없는 사람에게도 소집 메일을 보냅니다. 여러 개는 쉼표로 구분)</span></label>
-                    <input type="text" name="extra_emails" id="mtEmails" class="form-control" placeholder="예: hong@jem-techno.co.kr, kim@example.com" value="{{ meeting.extra_emails }}" autocomplete="off">
+                    <label for="mtEmails">추가 메일 주소</label>
+                    <input type="text" name="extra_emails" id="mtEmails" class="form-control" placeholder="쉼표로 구분" value="{{ meeting.extra_emails }}" autocomplete="off">
                 </div>
                 <div class="col-12 mt-field">
-                    <label for="mtAgenda">안건 <span class="fw-normal">(소집 메일에 그대로 들어갑니다)</span></label>
-                    <textarea name="agenda" id="mtAgenda" class="form-control" rows="4" placeholder="회의에서 다룰 주제를 적어 주세요">{{ meeting.agenda }}</textarea>
+                    <label for="mtAgenda">안건</label>
+                    <textarea name="agenda" id="mtAgenda" class="form-control" rows="4">{{ meeting.agenda }}</textarea>
                 </div>
             </div>
         </div>
@@ -201,7 +201,7 @@
             <button type="button" data-w="25%">25%</button><button type="button" data-w="50%">50%</button><button type="button" data-w="75%">75%</button>
             <button type="button" data-w="100%">100%</button><button type="button" data-w="">원래 크기</button><button type="button" data-w="del">그림 지우기</button>
         </div>
-        <div class="mt-area mt-body" id="mtArea" contenteditable="true" spellcheck="false" data-placeholder="회의에서 논의한 내용, 결정 사항, 다음 할 일을 적어 주세요. 회의 전에는 비워 두어도 됩니다.">{{ meeting.body|safe }}</div>
+        <div class="mt-area mt-body" id="mtArea" contenteditable="true" spellcheck="false" data-placeholder="회의 내용">{{ meeting.body|safe }}</div>
         <div class="mt-foot"><span id="mtNote">Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.</span><span id="mtCount"></span></div>
     </div>
     <textarea name="body" id="mtBody" class="d-none"></textarea>
@@ -497,7 +497,7 @@
     ErpSearchPick.attach(peopleInput, {
         items: staff.map(p => ({ code: p.name, name: p.detail, id: p.id })),
         stay: true,
-        emptyText: '찾는 직원이 없습니다 (외부 인원은 아래 칸에 적어 주세요)',
+        emptyText: '찾는 직원이 없습니다',
         onPick: function (item) { addPerson(item.id); setTimeout(() => { peopleInput.value = ''; }, 0); },
     });
     peopleInput.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
