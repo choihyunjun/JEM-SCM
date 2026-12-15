@@ -16,18 +16,18 @@
                                 메인 페이지
                             </a>
 
-                            {# 협업 (내부 직원 전체). 회의실 외의 협업 메뉴도 이 묶음 아래에 둔다 #}
+                            {# 회의실 (내부 직원 전체). 회의 관리·내 할 일 같은 협업 메뉴를 이 묶음 아래에 둔다 #}
                             <a class="nav-link collapsed {% if request.resolver_match.url_name in 'meeting_list,meeting_new,meeting_edit,meeting_detail,meeting_my_tasks' %}active{% endif %}"
                                href="#" data-bs-toggle="collapse" data-bs-target="#collapseTeamwork"
                                aria-expanded="{% if request.resolver_match.url_name in 'meeting_list,meeting_new,meeting_edit,meeting_detail,meeting_my_tasks' %}true{% else %}false{% endif %}">
                                 <div class="sb-nav-link-icon"><i class="bi bi-people"></i></div>
-                                협업
+                                회의실
                                 <div class="sb-sidenav-collapse-arrow"><i class="fas fa-angle-down"></i></div>
                             </a>
                             <div class="collapse {% if request.resolver_match.url_name in 'meeting_list,meeting_new,meeting_edit,meeting_detail,meeting_my_tasks' %}show{% endif %}"
                                  id="collapseTeamwork" data-bs-parent="#sidenavAccordion">
                                 <nav class="sb-sidenav-menu-nested nav">
-                                    <a class="nav-link {% if request.resolver_match.url_name in 'meeting_list,meeting_new,meeting_edit,meeting_detail' %}active{% endif %}" href="{% url 'material:meeting_list' %}">회의실</a>
+                                    <a class="nav-link {% if request.resolver_match.url_name in 'meeting_list,meeting_new,meeting_edit,meeting_detail' %}active{% endif %}" href="{% url 'material:meeting_list' %}">회의 관리</a>
                                     <a class="nav-link {% if request.resolver_match.url_name == 'meeting_my_tasks' %}active{% endif %}" href="{% url 'material:meeting_my_tasks' %}">내 할 일</a>
                                 </nav>
                             </div>

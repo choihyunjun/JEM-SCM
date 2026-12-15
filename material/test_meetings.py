@@ -200,8 +200,10 @@ class MeetingTests(TestCase):
         User.objects.filter(pk=self.writer.pk).update(is_superuser=True)
         page = self.client.get(reverse('material:meeting_list')).content.decode()
         self.assertIn('현장공통', page)
-        self.assertIn('collapseTeamwork', page)                    # '협업' 묶음 아래에 '회의실'가 있다
-        self.assertIn('>회의실</a>', page)
+        self.assertIn('collapseTeamwork', page)                    # '회의실' 묶음 아래에 '회의 관리'가 있다
+        self.assertRegex(page, r'bi-people"></i></div>\s*회의실\s')
+        self.assertIn('회의 관리', page)
+        self.assertIn('>회의 관리</a>', page)
         self.assertNotIn('현장 지원', page)
         self.assertIn(reverse('material:meeting_new'), page)
 
@@ -328,7 +330,7 @@ class MeetingGuestTests(TestCase):
         page = self.client.get(self.url('meeting_guest_view')).content.decode()
         for text in ('협력사 납기 회의', '본문 내용', '의견 남기기', self.url('meeting_guest_print')):
             self.assertIn(text, page)
-        for hidden in ('고치기', '지우기', '소집 메일', '회의실', 'href="' + reverse('material:meeting_list') + '"', '보면 안 되는 회의'):
+        for hidden in ('고치기', '지우기', '소집 메일', '회의 관리', 'href="' + reverse('material:meeting_list') + '"', '보면 안 되는 회의'):
             self.assertNotIn(hidden, page)
         self.assertEqual(self.client.get(self.url('meeting_guest_print')).status_code, 200)
         # 열쇠 없이는 아무것도 열리지 않는다
