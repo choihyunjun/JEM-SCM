@@ -1,0 +1,109 @@
+{% extends "material/production_base.html" %}
+{% block title %}{{ meeting.title }}{% endblock %}
+
+{% block production_content %}
+{% include "material/_meeting_body_style.html" %}
+<style>
+    .md-page { max-width: 1180px; }
+    .md-title { font-size: 1.5rem; font-weight: 700; color: var(--erp-ink, #111827); }
+    .md-info { display: grid; grid-template-columns: 90px 1fr; gap: 8px 14px; font-size: 0.92rem; }
+    .md-info dt { font-weight: 600; color: var(--erp-muted, #6b7280); font-size: 0.82rem; padding-top: 2px; }
+    .md-info dd { margin: 0; color: var(--erp-ink, #1f2937); }
+    .md-person { display: inline-block; padding: 2px 9px; margin: 0 4px 4px 0; border: 1px solid var(--erp-line, #e5e7eb); border-radius: 999px; font-size: 0.84rem; background: #fff; }
+    .md-agenda { white-space: pre-wrap; line-height: 1.75; }
+    .md-section { font-size: 0.82rem; font-weight: 700; color: var(--erp-muted, #6b7280); margin-bottom: 8px; }
+    .md-comment { padding: 12px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); }
+    .md-comment:last-child { border-bottom: 0; }
+    .md-comment .who { font-weight: 600; font-size: 0.9rem; }
+    .md-comment .when { font-size: 0.76rem; color: var(--erp-muted, #9ca3af); margin-left: 6px; }
+    .md-comment .text { white-space: pre-wrap; margin-top: 4px; font-size: 0.92rem; line-height: 1.65; }
+    .md-comment form { display: inline; }
+    .md-comment .del { border: 0; background: none; padding: 0; margin-left: 8px; font-size: 0.76rem; color: var(--erp-muted, #9ca3af); min-height: 0; height: auto; }
+    .md-comment .del:hover { color: var(--erp-danger, #b91c1c); }
+    .md-empty { color: var(--erp-muted, #9ca3af); font-size: 0.9rem; }
+</style>
+
+<div class="container-fluid px-4 py-3">
+<div class="md-page mx-auto">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none"><i class="bi bi-arrow-left me-1"></i>회의 관리</a>
+            <div class="md-title mt-1">{{ meeting.title }}
+                {% if meeting.status == 'DONE' %}<span class="dtl-pill green align-middle ms-1">회의록 완료</span>{% else %}<span class="dtl-pill amber align-middle ms-1">소집</span>{% endif %}
+            </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{% url 'material:meeting_print' meeting.pk %}" target="_blank" class="btn btn-outline-secondary btn-sm"><i class="bi bi-printer me-1"></i>인쇄 / PDF</a>
+            {% if can_manage %}
+            <form method="post" action="{% url 'material:meeting_invite' meeting.pk %}"
+                  onsubmit="return confirm('메일 주소가 있는 {{ mail_count }}명에게 소집 메일을 보낼까요?{% if meeting.invited_at %}\n(이미 {{ meeting.invited_at|date:'m월 d일 H:i' }}에 보낸 적이 있습니다)'{% else %}'{% endif %});">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-envelope me-1"></i>소집 메일 {% if meeting.invited_at %}다시 {% endif %}보내기</button>
+            </form>
+            <a href="{% url 'material:meeting_edit' meeting.pk %}" class="dtl-btn-dark btn-sm"><i class="bi bi-pencil me-1"></i>고치기</a>
+            <form method="post" action="{% url 'material:meeting_delete' meeting.pk %}" onsubmit="return confirm('이 회의를 지울까요? 의견과 그림도 함께 지워지며 되돌릴 수 없습니다.');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash me-1"></i>지우기</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="dtl-card mb-3">
+        <div class="p-3 p-md-4">
+            <dl class="md-info mb-0">
+                <dt>회의 일시</dt><dd>{% if meeting.meeting_at %}{{ meeting.meeting_at|date:"Y년 m월 d일 (D) H:i" }}{% else %}미정{% endif %}</dd>
+                <dt>장소</dt><dd>{{ meeting.place|default:"-" }}</dd>
+                <dt>작성자</dt><dd>{{ author_name }}</dd>
+                <dt>참석자</dt>
+                <dd>
+                    {% for person in attendees %}<span class="md-person">{{ person.label }}</span>{% endfor %}
+                    {% if meeting.other_attendees %}<span class="md-person">{{ meeting.other_attendees }}</span>{% endif %}
+                    {% if not attendees and not meeting.other_attendees %}-{% endif %}
+                </dd>
+                <dt>소집 메일</dt>
+                <dd>{% if meeting.invited_at %}{{ meeting.invited_at|date:"Y-m-d H:i" }} 발송{% else %}아직 보내지 않음{% endif %}
+                    {% if no_email and can_manage %}<span class="small text-muted ms-2">메일 주소 없음: {{ no_email|join:", " }}</span>{% endif %}</dd>
+                {% if meeting.extra_emails %}<dt>추가 메일</dt><dd>{{ meeting.extra_emails }}</dd>{% endif %}
+            </dl>
+        </div>
+    </div>
+
+    <div class="dtl-card mb-3">
+        <div class="p-3 p-md-4">
+            <div class="md-section">안건</div>
+            {% if meeting.agenda %}<div class="md-agenda">{{ meeting.agenda }}</div>{% else %}<div class="md-empty">안건이 아직 없습니다.</div>{% endif %}
+        </div>
+    </div>
+
+    <div class="dtl-card mb-3">
+        <div class="p-3 p-md-4">
+            <div class="md-section">회의 내용</div>
+            {% if meeting.body %}<div class="mt-body">{{ meeting.body|safe }}</div>{% else %}<div class="md-empty">회의 내용은 회의가 끝난 뒤 작성자가 채웁니다.</div>{% endif %}
+        </div>
+    </div>
+
+    <div class="dtl-card" id="comments">
+        <div class="p-3 p-md-4">
+            <div class="md-section">의견 {{ comments|length }}</div>
+            {% for comment in comments %}
+            <div class="md-comment">
+                <span class="who">{{ comment.author_name }}</span><span class="when">{{ comment.created_at|date:"m월 d일 H:i" }}</span>
+                {% if comment.can_delete %}
+                <form method="post" action="{% url 'material:meeting_comment_delete' comment.pk %}" onsubmit="return confirm('이 의견을 지울까요?');">{% csrf_token %}<button type="submit" class="del">지우기</button></form>
+                {% endif %}
+                <div class="text">{{ comment.text }}</div>
+            </div>
+            {% empty %}
+            <div class="md-empty mb-3">아직 의견이 없습니다. 안건을 보고 미리 의견을 남겨 주세요.</div>
+            {% endfor %}
+            <form method="post" action="{% url 'material:meeting_comment' meeting.pk %}" class="mt-3">
+                {% csrf_token %}
+                <textarea name="text" class="form-control mb-2" rows="3" maxlength="4000" placeholder="의견을 적어 주세요" required></textarea>
+                <div class="text-end"><button type="submit" class="dtl-btn-dark btn-sm">의견 남기기</button></div>
+            </form>
+        </div>
+    </div>
+</div>
+</div>
+{% endblock %}

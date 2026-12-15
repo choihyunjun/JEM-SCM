@@ -1,0 +1,25 @@
+<style>
+    /* 회의 내용 글의 모양: 작성 화면·보기 화면·인쇄 화면이 같은 규칙을 쓴다 */
+    .mt-body { font-size: 15px; line-height: 1.8; color: #1f2937; word-break: break-word; }
+    .mt-body p, .mt-body div { margin: 0 0 0.35em; }
+    .mt-body h1 { font-size: 1.6em; font-weight: 700; margin: 0.6em 0 0.35em; }
+    .mt-body h2 { font-size: 1.3em; font-weight: 700; margin: 0.6em 0 0.3em; }
+    .mt-body h3 { font-size: 1.12em; font-weight: 700; margin: 0.5em 0 0.25em; }
+    .mt-body ul, .mt-body ol { margin: 0 0 0.4em; padding-left: 1.6em; }
+    .mt-body blockquote { margin: 0 0 0.4em 2em; padding: 0; border: 0; }
+    .mt-body a { color: #1d4ed8; text-decoration: underline; }
+    .mt-body img { max-width: 100%; height: auto; }
+    .mt-body table { border-collapse: collapse; width: 100%; margin: 0.4em 0 0.7em; table-layout: fixed; }
+    .mt-body td, .mt-body th { border: 1px solid #9ca3af; padding: 6px 8px; vertical-align: top; min-width: 30px; }
+    .mt-body th { background: #f3f4f6; font-weight: 600; }
+    .mt-body ul.mt-check { list-style: none; padding-left: 0.2em; }
+    .mt-body ul.mt-check > li { position: relative; padding-left: 1.7em; }
+    .mt-body ul.mt-check > li::before { content: ''; position: absolute; left: 0; top: 0.36em; width: 1.05em; height: 1.05em;
+        border: 1.5px solid #6b7280; border-radius: 3px; background: #fff; }
+    .mt-body ul.mt-check > li.is-done::before { background: #374151; border-color: #374151; }
+    .mt-body ul.mt-check > li.is-done::after { content: ''; position: absolute; left: 0.34em; top: 0.47em; width: 0.36em; height: 0.62em;
+        border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+    .mt-body ul.mt-check > li.is-done { color: #6b7280; text-decoration: line-through; }
+    .mt-body hr.mt-page-break { border: 0; border-top: 2px dashed #9ca3af; margin: 1.2em 0; height: 0; }
+    @media print { .mt-body hr.mt-page-break { border: 0; margin: 0; break-before: page; page-break-before: always; } }
+</style>

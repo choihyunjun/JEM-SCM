@@ -2100,3 +2100,55 @@ class CustomerShipListEvent(models.Model):
 
     def __str__(self):
         return f"{self.ship_date} {self.get_action_display()} {self.detail}"
+
+
+class Meeting(models.Model):
+    """[업무포털] 회의: 소집(주제·안건을 먼저 배포) → 사전 의견 → 회의록 작성 → 인쇄."""
+    STATUS_CHOICES = [('PLANNED', '소집'), ('DONE', '회의록 완료')]
+
+    title = models.CharField("회의 제목", max_length=120)
+    meeting_at = models.DateTimeField("회의 일시", null=True, blank=True)
+    place = models.CharField("장소", max_length=80, blank=True)
+    agenda = models.TextField("안건", blank=True)
+    body = models.TextField("회의 내용", blank=True)            # 편집기로 쓴 글. 저장할 때 허용된 서식만 남긴다
+    status = models.CharField("상태", max_length=10, choices=STATUS_CHOICES, default='PLANNED')
+    author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='meetings_written', verbose_name="작성자")
+    attendees = models.ManyToManyField(User, blank=True, related_name='meetings_invited', verbose_name="참석자")
+    other_attendees = models.CharField("그 외 참석자", max_length=200, blank=True)
+    extra_emails = models.TextField("추가 메일 주소", blank=True)       # 직원 목록에 없는 받는 사람. 쉼표로 구분
+    invited_at = models.DateTimeField("소집 메일 발송", null=True, blank=True)
+    created_at = models.DateTimeField("작성", auto_now_add=True)
+    updated_at = models.DateTimeField("수정", auto_now=True)
+
+    class Meta:
+        verbose_name = "회의"
+        verbose_name_plural = "회의"
+        ordering = ['-meeting_at', '-id']
+
+    def __str__(self):
+        return self.title
+
+
+class MeetingComment(models.Model):
+    """회의 전후에 다는 의견."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='comments')
+    author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, verbose_name="작성자")
+    text = models.TextField("의견")
+    created_at = models.DateTimeField("작성", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "회의 의견"
+        verbose_name_plural = "회의 의견"
+        ordering = ['created_at', 'id']
+
+
+class MeetingImage(models.Model):
+    """회의 내용에 넣은 그림. 로그인한 내부 직원에게만 보여 주려고 화면 함수를 거쳐 내보낸다."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, null=True, blank=True, related_name='images')
+    file = models.FileField("그림", upload_to='meetings/%Y/%m/')
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "회의 그림"
+        verbose_name_plural = "회의 그림"

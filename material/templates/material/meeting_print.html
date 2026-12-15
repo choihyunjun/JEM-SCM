@@ -1,0 +1,92 @@
+{% load static %}<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>회의록_{{ meeting.title }}{% if meeting.meeting_at %}_{{ meeting.meeting_at|date:"Ymd" }}{% endif %}</title>
+{% include "material/_meeting_body_style.html" %}
+<style>
+    @page { size: A4; margin: 15mm 14mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e5e7eb; font-family: 'Malgun Gothic', '맑은 고딕', 'Pretendard', sans-serif; color: #111827; }
+    .bar { position: sticky; top: 0; background: #1f2937; color: #fff; padding: 10px 16px; display: flex; gap: 10px; align-items: center; font-size: 14px; z-index: 5; }
+    .bar button, .bar a { height: 34px; padding: 0 14px; border: 1px solid #6b7280; border-radius: 6px; background: #374151; color: #fff; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+    .bar button.main { background: #fff; color: #111827; border-color: #fff; font-weight: 600; }
+    .bar .grow { flex: 1; color: #d1d5db; font-size: 13px; }
+    .sheet { width: 210mm; min-height: 297mm; margin: 16px auto; padding: 15mm 14mm; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .15); }
+    .head { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 3px solid #111827; padding-bottom: 8px; }
+    .head img { height: 34px; }
+    .head h1 { margin: 0; font-size: 26px; letter-spacing: 12px; font-weight: 700; padding-left: 12px; }
+    .sign { border-collapse: collapse; }
+    .sign td { border: 1px solid #111827; width: 62px; text-align: center; font-size: 11px; padding: 0; }
+    .sign tr:first-child td { height: 20px; background: #f3f4f6; font-weight: 600; }
+    .sign tr:last-child td { height: 46px; }
+    .info { width: 100%; border-collapse: collapse; margin-top: 12px; table-layout: fixed; }
+    .info th, .info td { border: 1px solid #111827; padding: 7px 10px; font-size: 13px; line-height: 1.5; vertical-align: middle; }
+    .info th { width: 82px; background: #f3f4f6; font-weight: 600; text-align: center; }
+    .label { margin: 14px 0 0; padding: 6px 10px; border: 1px solid #111827; border-bottom: 0; background: #f3f4f6; font-size: 13px; font-weight: 600; }
+    .box { border: 1px solid #111827; padding: 10px 12px; font-size: 13px; }
+    .agenda { white-space: pre-wrap; line-height: 1.7; }
+    .box .mt-body { font-size: 13px; line-height: 1.75; }
+    .content { min-height: 60mm; }
+    .comment { padding: 5px 0; border-bottom: 1px dotted #9ca3af; line-height: 1.6; }
+    .comment:last-child { border-bottom: 0; }
+    .comment b { margin-right: 6px; }
+    .comment span { color: #6b7280; font-size: 11px; margin-right: 8px; }
+    .foot { margin-top: 10px; display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; }
+    @media print {
+        body { background: #fff; }
+        .bar { display: none; }
+        .sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+        .label { break-after: avoid; }
+        .info, .sign, .head { break-inside: avoid; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+</style>
+</head>
+<body>
+<div class="bar">
+    <button type="button" class="main" onclick="window.print()">인쇄 / PDF로 저장</button>
+    {% if with_comments %}<a href="?">의견 빼고 보기</a>{% else %}<a href="?comments=1">의견도 넣기</a>{% endif %}
+    <span class="grow">인쇄 창에서 대상을 "PDF로 저장"으로 고르면 PDF 파일로 남습니다.</span>
+    <button type="button" onclick="window.close()">닫기</button>
+</div>
+<div class="sheet">
+    <div class="head">
+        <div style="display:flex; align-items:flex-end;">
+            <img src="{% static 'images/LOGO.png' %}" alt="JEM">
+            <h1>회의록</h1>
+        </div>
+        <table class="sign">
+            <tr><td>작성</td><td>검토</td><td>승인</td></tr>
+            <tr><td></td><td></td><td></td></tr>
+        </table>
+    </div>
+    <table class="info">
+        <tr><th>회의명</th><td colspan="3">{{ meeting.title }}</td></tr>
+        <tr>
+            <th>일시</th><td>{% if meeting.meeting_at %}{{ meeting.meeting_at|date:"Y년 m월 d일 (D) H:i" }}{% else %}-{% endif %}</td>
+            <th>장소</th><td>{{ meeting.place|default:"-" }}</td>
+        </tr>
+        <tr><th>작성자</th><td colspan="3">{{ author_name }}</td></tr>
+        <tr><th>참석자</th><td colspan="3">{{ attendee_text|default:"-" }}</td></tr>
+    </table>
+
+    <div class="label">안건</div>
+    <div class="box agenda">{{ meeting.agenda|default:"-" }}</div>
+
+    <div class="label">회의 내용</div>
+    <div class="box content"><div class="mt-body">{{ meeting.body|safe }}</div></div>
+
+    {% if with_comments and comments %}
+    <div class="label">의견</div>
+    <div class="box">
+        {% for comment in comments %}
+        <div class="comment"><b>{{ comment.author_name }}</b><span>{{ comment.created_at|date:"m/d H:i" }}</span>{{ comment.text|linebreaksbr }}</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="foot"><span>진영전기(주)</span><span>출력 {% now "Y-m-d H:i" %}</span></div>
+</div>
+</body>
+</html>

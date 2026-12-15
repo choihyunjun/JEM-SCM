@@ -1,0 +1,444 @@
+"""[업무포털] 회의: 소집(주제·안건 배포, 메일) → 사전 의견 → 회의록 작성 → 인쇄(PDF).
+
+내부 직원 누구나 보고 의견을 달 수 있고, 고치기·지우기·소집 메일은 작성자와 관리자만 한다.
+회의 내용은 화면의 작성 도구가 만든 HTML이라, 저장할 때 clean_html()로 허용한 서식만 남긴다.
+"""
+import logging
+import mimetypes
+import re
+from datetime import datetime
+from functools import wraps
+from html import escape
+from html.parser import HTMLParser
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import User
+from django.core.mail import send_mail
+from django.core.paginator import Paginator
+from django.db.models import Count, Q
+from django.http import FileResponse, HttpResponseForbidden, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from .models import Meeting, MeetingComment, MeetingImage
+
+logger = logging.getLogger(__name__)
+
+IMAGE_MAX_BYTES = 5 * 1024 * 1024
+IMAGE_KINDS = {'png': b'\x89PNG', 'jpg': b'\xff\xd8', 'jpeg': b'\xff\xd8', 'gif': b'GIF8', 'webp': b'RIFF'}
+IMAGE_SRC = re.compile(r'^/wms/portal/meetings/image/(\d+)/$')
+
+# ── 회의 내용에 남길 수 있는 서식 ──
+ALLOWED_TAGS = {'p', 'div', 'br', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ul', 'ol', 'li',
+                'blockquote', 'a', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'img', 'hr'}
+VOID_TAGS = {'br', 'img', 'hr'}
+DROP_WITH_CONTENT = {'script', 'style', 'iframe', 'object', 'embed', 'form', 'svg', 'math', 'template', 'noscript',
+                     'textarea', 'select', 'button', 'title', 'head'}
+ALLOWED_STYLES = {'color', 'background-color', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-decoration',
+                  'text-decoration-line', 'text-align', 'line-height', 'margin-left', 'width'}
+ALLOWED_CLASSES = {'mt-check', 'is-done', 'mt-page-break'}
+STYLE_VALUE = re.compile(r'^[#\w\s.,%()\-\'"가-힣]{1,120}$')
+
+
+def _clean_style(value):
+    kept = []
+    for part in (value or '').split(';'):
+        name, _, text = part.partition(':')
+        name, text = name.strip().lower(), text.strip()
+        if name in ALLOWED_STYLES and STYLE_VALUE.match(text) and 'url' not in text.lower() and 'expression' not in text.lower():
+            kept.append(f'{name}: {text}')
+    return '; '.join(kept)
+
+
+class _Cleaner(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.open, self.skip = [], [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in DROP_WITH_CONTENT:
+            self.skip += 1
+            return
+        if self.skip or tag not in ALLOWED_TAGS:
+            return
+        given, kept = dict(attrs), []
+        style = _clean_style(given.get('style'))
+        if style:
+            kept.append(('style', style))
+        classes = [c for c in (given.get('class') or '').split() if c in ALLOWED_CLASSES]
+        if classes:
+            kept.append(('class', ' '.join(classes)))
+        if tag == 'a':
+            href = (given.get('href') or '').strip()
+            if not re.match(r'^(https?://|mailto:)', href, re.I):
+                return                                         # 주소가 안전하지 않은 링크는 글자만 남긴다
+            kept += [('href', href), ('target', '_blank'), ('rel', 'noopener noreferrer')]
+        elif tag == 'img':
+            src = (given.get('src') or '').strip()
+            if not IMAGE_SRC.match(src):
+                return                                         # 이 시스템에 올린 그림만
+            kept += [('src', src), ('alt', (given.get('alt') or '')[:100])]
+        elif tag in ('td', 'th'):
+            for name in ('colspan', 'rowspan'):
+                if (given.get(name) or '').isdigit() and 1 < int(given[name]) <= 50:
+                    kept.append((name, given[name]))
+        self.out.append('<%s%s>' % (tag, ''.join(f' {k}="{escape(v, quote=True)}"' for k, v in kept)))
+        if tag not in VOID_TAGS:
+            self.open.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in DROP_WITH_CONTENT:
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip or tag in VOID_TAGS or tag not in self.open:
+            return
+        while self.open:
+            closing = self.open.pop()
+            self.out.append(f'</{closing}>')
+            if closing == tag:
+                break
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.out.append(escape(data, quote=False))
+
+
+def clean_html(text):
+    """허용한 태그·서식만 남긴다. 스크립트·이벤트 속성·바깥 그림은 모두 빠진다."""
+    cleaner = _Cleaner()
+    cleaner.feed(text or '')
+    cleaner.close()
+    while cleaner.open:
+        cleaner.out.append(f'</{cleaner.open.pop()}>')
+    return ''.join(cleaner.out).strip()
+
+
+def body_image_ids(body):
+    return {int(n) for n in re.findall(r'src="/wms/portal/meetings/image/(\d+)/"', body or '')}
+
+
+# ── 사람 ──
+def is_internal(user):
+    profile = getattr(user, 'profile', None)
+    return bool(user.is_authenticated and (user.is_superuser or (profile and profile.account_type == 'INTERNAL')))
+
+
+def internal_required(view):
+    @login_required
+    @wraps(view)
+    def inner(request, *args, **kwargs):
+        if not is_internal(request.user):
+            return HttpResponseForbidden('내부 직원만 볼 수 있습니다.')
+        return view(request, *args, **kwargs)
+    return inner
+
+
+def person_name(user):
+    if not user:
+        return '-'
+    profile = getattr(user, 'profile', None)
+    return (getattr(profile, 'display_name', '') or '').strip() or user.get_full_name().strip() or user.username
+
+
+def person_label(user):
+    profile = getattr(user, 'profile', None)
+    extra = ' '.join(x for x in ((getattr(profile, 'department', '') or '').strip(),
+                                 (getattr(profile, 'position', '') or '').strip()) if x)
+    return f'{person_name(user)} ({extra})' if extra else person_name(user)
+
+
+def staff_choices():
+    """참석자로 고를 수 있는 내부 직원. (id, 이름, 부서·직급, 메일 있음)"""
+    people = (User.objects.filter(is_active=True)
+              .filter(Q(profile__account_type='INTERNAL') | Q(is_superuser=True)).select_related('profile').distinct())
+    rows = [{'id': u.pk, 'name': person_name(u), 'label': person_label(u), 'has_email': bool(u.email)} for u in people]
+    return sorted(rows, key=lambda r: r['label'])
+
+
+def parse_emails(text):
+    """쉼표·세미콜론·빈칸·줄바꿈으로 나뉜 메일 주소. Returns (주소 목록, 잘못된 것 목록). 같은 주소는 한 번만."""
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+    good, bad, seen = [], [], set()
+    for word in re.split(r'[,;\s]+', text or ''):
+        word = word.strip().strip('<>')
+        if not word or word.lower() in seen:
+            continue
+        seen.add(word.lower())
+        try:
+            validate_email(word)
+            good.append(word)
+        except ValidationError:
+            bad.append(word)
+    return good, bad
+
+
+def can_manage(user, meeting):
+    return user.is_superuser or meeting.author_id == user.pk
+
+
+def attendee_text(meeting):
+    names = [person_label(u) for u in meeting.attendees.select_related('profile')]
+    if meeting.other_attendees.strip():
+        names.append(meeting.other_attendees.strip())
+    return ', '.join(names)
+
+
+# ── 화면 ──
+@internal_required
+def meeting_list(request):
+    word = request.GET.get('q', '').strip()
+    scope = request.GET.get('scope', '')
+    rows = Meeting.objects.select_related('author', 'author__profile').annotate(
+        comment_count=Count('comments', distinct=True), attendee_count=Count('attendees', distinct=True))
+    if word:
+        rows = rows.filter(Q(title__icontains=word) | Q(agenda__icontains=word) | Q(body__icontains=word))
+    if scope == 'mine':
+        rows = rows.filter(Q(author=request.user) | Q(attendees=request.user)).distinct()
+    page = Paginator(rows.order_by('-meeting_at', '-id'), 20).get_page(request.GET.get('page'))
+    now = timezone.now()
+    attending = set(Meeting.attendees.through.objects.filter(user=request.user, meeting__in=[m.pk for m in page])
+                    .values_list('meeting_id', flat=True))
+    for meeting in page:
+        meeting.author_name = person_name(meeting.author)
+        meeting.mine = meeting.author_id == request.user.pk or meeting.pk in attending
+        meeting.is_past = bool(meeting.meeting_at and meeting.meeting_at < now)
+        meeting.section = '일시 미정' if not meeting.meeting_at else '지난 회의' if meeting.is_past else '예정된 회의'
+    return render(request, 'material/meeting_list.html', {'page_obj': page, 'q': word, 'scope': scope})
+
+
+@internal_required
+def meeting_edit(request, pk=None):
+    meeting = get_object_or_404(Meeting, pk=pk) if pk else None
+    if meeting and not can_manage(request.user, meeting):
+        messages.error(request, '작성자만 고칠 수 있습니다.')
+        return redirect('material:meeting_detail', pk=meeting.pk)
+    if request.method == 'POST':
+        title = request.POST.get('title', '').strip()
+        when_text = request.POST.get('meeting_at', '').strip()
+        when, error = None, ''
+        if when_text:
+            try:
+                when = timezone.make_aware(datetime.strptime(when_text, '%Y-%m-%dT%H:%M'))
+            except ValueError:
+                error = '회의 일시를 확인해 주세요.'
+        if not title:
+            error = '회의 제목을 입력해 주세요.'
+        emails, wrong = parse_emails(request.POST.get('extra_emails', ''))
+        if wrong:
+            error = '메일 주소를 확인해 주세요: ' + ', '.join(wrong)
+        chosen = [int(v) for v in request.POST.getlist('attendees') if v.isdigit()]
+        allowed = {row['id'] for row in staff_choices()}
+        body = clean_html(request.POST.get('body', ''))
+        values = {
+            'title': title[:120], 'meeting_at': when, 'place': request.POST.get('place', '').strip()[:80],
+            'agenda': request.POST.get('agenda', '').strip(), 'body': body,
+            'status': 'DONE' if request.POST.get('status') == 'DONE' else 'PLANNED',
+            'other_attendees': request.POST.get('other_attendees', '').strip()[:200],
+            'extra_emails': ', '.join(emails) if not wrong else request.POST.get('extra_emails', '').strip(),
+        }
+        if error:
+            messages.error(request, error)
+            draft = meeting or Meeting()
+            for name, value in values.items():
+                setattr(draft, name, value)
+            return render(request, 'material/meeting_edit.html', {
+                'meeting': draft, 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
+                'meeting_at_value': when_text})
+        if meeting is None:
+            meeting = Meeting(author=request.user)
+        for name, value in values.items():
+            setattr(meeting, name, value)
+        meeting.save()
+        meeting.attendees.set([pk_ for pk_ in chosen if pk_ in allowed])
+        MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True,
+                                    uploaded_by=request.user).update(meeting=meeting)
+        messages.success(request, '저장했습니다.')
+        return redirect('material:meeting_detail', pk=meeting.pk)
+    chosen = list(meeting.attendees.values_list('pk', flat=True)) if meeting else []
+    when_value = timezone.localtime(meeting.meeting_at).strftime('%Y-%m-%dT%H:%M') if meeting and meeting.meeting_at else ''
+    return render(request, 'material/meeting_edit.html', {
+        'meeting': meeting or Meeting(), 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
+        'meeting_at_value': when_value})
+
+
+def _detail_context(request, meeting):
+    comments = list(meeting.comments.select_related('author', 'author__profile'))
+    for comment in comments:
+        comment.author_name = person_name(comment.author)
+        comment.can_delete = request.user.is_superuser or comment.author_id == request.user.pk
+    attendees = list(meeting.attendees.select_related('profile'))
+    return {
+        'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),
+        'author_name': person_name(meeting.author),
+        'attendees': [{'label': person_label(u), 'has_email': bool(u.email)} for u in attendees],
+        'no_email': [person_name(u) for u in attendees if not u.email],
+        'mail_count': len({u.email.lower() for u in attendees if u.email} | {e.lower() for e in parse_emails(meeting.extra_emails)[0]}),
+    }
+
+
+@internal_required
+def meeting_detail(request, pk):
+    meeting = get_object_or_404(Meeting.objects.select_related('author', 'author__profile'), pk=pk)
+    return render(request, 'material/meeting_detail.html', _detail_context(request, meeting))
+
+
+@internal_required
+def meeting_print(request, pk):
+    meeting = get_object_or_404(Meeting.objects.select_related('author', 'author__profile'), pk=pk)
+    context = _detail_context(request, meeting)
+    context['attendee_text'] = attendee_text(meeting)
+    context['with_comments'] = request.GET.get('comments') == '1'
+    return render(request, 'material/meeting_print.html', context)
+
+
+@internal_required
+@require_POST
+def meeting_delete(request, pk):
+    meeting = get_object_or_404(Meeting, pk=pk)
+    if not can_manage(request.user, meeting):
+        messages.error(request, '작성자만 지울 수 있습니다.')
+        return redirect('material:meeting_detail', pk=pk)
+    for image in meeting.images.all():
+        image.file.delete(save=False)
+    meeting.delete()
+    messages.success(request, '회의를 지웠습니다.')
+    return redirect('material:meeting_list')
+
+
+@internal_required
+@require_POST
+def meeting_comment(request, pk):
+    meeting = get_object_or_404(Meeting, pk=pk)
+    text = request.POST.get('text', '').strip()
+    if not text:
+        messages.error(request, '의견 내용을 입력해 주세요.')
+    else:
+        MeetingComment.objects.create(meeting=meeting, author=request.user, text=text[:4000])
+    return redirect(reverse('material:meeting_detail', args=[pk]) + '#comments')
+
+
+@internal_required
+@require_POST
+def meeting_comment_delete(request, pk):
+    comment = get_object_or_404(MeetingComment, pk=pk)
+    if request.user.is_superuser or comment.author_id == request.user.pk:
+        comment.delete()
+    else:
+        messages.error(request, '본인이 쓴 의견만 지울 수 있습니다.')
+    return redirect(reverse('material:meeting_detail', args=[comment.meeting_id]) + '#comments')
+
+
+# ── 소집 메일 ──
+def invite_body(meeting, link, sender):
+    rows = [('회의명', meeting.title),
+            ('일시', timezone.localtime(meeting.meeting_at).strftime('%Y-%m-%d (%a) %H:%M') if meeting.meeting_at else '미정'),
+            ('장소', meeting.place or '-'), ('소집자', sender), ('참석자', attendee_text(meeting) or '-')]
+    cells = ''.join(
+        f'<tr><td style="padding:8px 12px;background:#f8f9fa;font-weight:600;width:90px;border:1px solid #e5e7eb;font-size:13px;color:#374151;">{escape(k)}</td>'
+        f'<td style="padding:8px 12px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{escape(v)}</td></tr>' for k, v in rows)
+    agenda = escape(meeting.agenda or '(안건이 아직 없습니다)').replace('\n', '<br>')
+    return f'''
+    <div style="font-family:'Malgun Gothic',sans-serif;max-width:600px;margin:0 auto;">
+        <div style="background:#7f1d1d;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
+            <h3 style="margin:0;font-size:16px;">회의 소집 안내</h3>
+        </div>
+        <div style="border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px;padding:16px;">
+            <table style="border-collapse:collapse;width:100%;">{cells}</table>
+            <p style="margin:16px 0 6px;font-size:13px;font-weight:600;color:#374151;">안건</p>
+            <div style="padding:12px;border:1px solid #e5e7eb;border-radius:6px;font-size:13px;line-height:1.7;color:#111827;">{agenda}</div>
+            <p style="margin:16px 0 0;font-size:13px;color:#374151;">회의 전에 아래 주소에서 안건을 확인하고 의견을 남겨 주세요.</p>
+            <p style="margin:6px 0 0;font-size:13px;"><a href="{escape(link, quote=True)}">{escape(link)}</a></p>
+        </div>
+        <p style="color:#9ca3af;font-size:11px;margin-top:12px;text-align:center;">JEM SCM 시스템에서 자동 발송된 메일입니다.</p>
+    </div>'''
+
+
+def send_invites(meeting, link, sender):
+    """참석자 가운데 메일 주소가 있는 사람에게 소집 메일을 보낸다. Returns (보낸 이름들, 실패한 이름들, 주소 없는 이름들)"""
+    from admin_app.models import NotificationLog
+    when = timezone.localtime(meeting.meeting_at).strftime('%m/%d %H:%M') if meeting.meeting_at else '일시 미정'
+    subject = f'[회의 소집] {meeting.title} ({when})'[:300]
+    body = invite_body(meeting, link, sender)
+    sent, failed, missing, targets, seen = [], [], [], [], set()
+    for user in meeting.attendees.filter(is_active=True).select_related('profile'):
+        if not user.email:
+            missing.append(person_name(user))
+        elif user.email.lower() not in seen:
+            seen.add(user.email.lower())
+            targets.append((user.email, person_name(user)))
+    for address in parse_emails(meeting.extra_emails)[0]:          # 직접 적은 주소. 참석자와 겹치면 한 번만 보낸다
+        if address.lower() not in seen:
+            seen.add(address.lower())
+            targets.append((address, address))
+    for address, name in targets:
+        log = NotificationLog.objects.create(event_type='MEETING_INVITE', recipient_email=address, recipient_name=name[:100],
+                                             subject=subject, body=body, status='PENDING', reference_id=f'meeting:{meeting.pk}')
+        try:
+            send_mail(subject=subject, message='', html_message=body, from_email=settings.DEFAULT_FROM_EMAIL,
+                      recipient_list=[address], fail_silently=False)
+            log.status, log.sent_at = 'SENT', timezone.now()
+            log.save(update_fields=['status', 'sent_at'])
+            sent.append(name)
+        except Exception as exc:
+            logger.error('회의 소집 메일 실패 [%s]: %s', address, exc)
+            log.status, log.error_message = 'FAILED', str(exc)
+            log.save(update_fields=['status', 'error_message'])
+            failed.append(name)
+    return sent, failed, missing
+
+
+@internal_required
+@require_POST
+def meeting_invite(request, pk):
+    meeting = get_object_or_404(Meeting, pk=pk)
+    if not can_manage(request.user, meeting):
+        messages.error(request, '작성자만 소집 메일을 보낼 수 있습니다.')
+        return redirect('material:meeting_detail', pk=pk)
+    link = request.build_absolute_uri(reverse('material:meeting_detail', args=[pk]))
+    sent, failed, missing = send_invites(meeting, link, person_name(request.user))
+    if sent:
+        Meeting.objects.filter(pk=pk).update(invited_at=timezone.now())
+        messages.success(request, f'소집 메일을 {len(sent)}명에게 보냈습니다: {", ".join(sent)}')
+    if failed:
+        messages.error(request, f'메일 발송에 실패했습니다: {", ".join(failed)}')
+    if missing:
+        messages.warning(request, f'메일 주소가 없어 보내지 못했습니다: {", ".join(missing)}')
+    if not (sent or failed or missing):
+        messages.warning(request, '받는 사람이 없습니다. 회의를 고쳐 참석자나 메일 주소를 먼저 넣어 주세요.')
+    return redirect('material:meeting_detail', pk=pk)
+
+
+# ── 회의 내용에 넣는 그림 ──
+@internal_required
+@require_POST
+def meeting_image_upload(request):
+    upload = request.FILES.get('image')
+    if not upload:
+        return JsonResponse({'success': False, 'error': '그림 파일이 없습니다.'}, status=400)
+    kind = upload.name.rsplit('.', 1)[-1].lower() if '.' in upload.name else ''
+    if kind not in IMAGE_KINDS:
+        return JsonResponse({'success': False, 'error': 'PNG·JPG·GIF·WEBP 그림만 넣을 수 있습니다.'}, status=400)
+    if upload.size > IMAGE_MAX_BYTES:
+        return JsonResponse({'success': False, 'error': '그림은 5MB까지 넣을 수 있습니다.'}, status=400)
+    head = upload.read(12)
+    upload.seek(0)
+    if not head.startswith(IMAGE_KINDS[kind]):
+        return JsonResponse({'success': False, 'error': '그림 파일이 아닙니다.'}, status=400)
+    upload.name = f'{timezone.now():%Y%m%d%H%M%S}_{request.user.pk}.{kind}'      # 원래 파일 이름은 쓰지 않는다
+    image = MeetingImage.objects.create(file=upload, uploaded_by=request.user)
+    return JsonResponse({'success': True, 'url': reverse('material:meeting_image', args=[image.pk])})
+
+
+@internal_required
+def meeting_image(request, pk):
+    image = get_object_or_404(MeetingImage, pk=pk)
+    kind = mimetypes.guess_type(image.file.name)[0] or 'application/octet-stream'
+    response = FileResponse(image.file.open('rb'), content_type=kind)
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'
+    return response

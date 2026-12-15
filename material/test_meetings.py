@@ -1,0 +1,188 @@
+"""[업무포털] 회의: 소집 → 의견 → 회의록 → 인쇄, 소집 메일, 글 서식 걸러내기, 내부 직원 전용."""
+import tempfile
+
+from django.contrib.auth.models import User
+from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from orders.models import UserProfile
+from .meetings import clean_html
+from .models import Meeting, MeetingComment, MeetingImage
+
+PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 40
+
+
+def person(username, kind='INTERNAL', email='', name='', **extra):
+    user = User.objects.create_user(username, email=email, password='x', **extra)
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    profile.account_type, profile.display_name = kind, name or username
+    profile.save()
+    return user
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', MEDIA_ROOT=tempfile.mkdtemp())
+class MeetingTests(TestCase):
+    def setUp(self):
+        self.writer = person('writer', email='writer@example.com', name='김작성')
+        self.kim = person('kim', email='kim@example.com', name='김참석')
+        self.lee = person('lee', name='이참석')                     # 메일 주소 없음
+        self.vendor = person('vendor', kind='VENDOR', email='v@example.com')
+        self.client.force_login(self.writer)
+
+    def save(self, pk=None, **over):
+        data = {'title': '주간 생산 회의', 'meeting_at': '2026-12-20T10:00', 'place': '2층 회의실', 'status': 'PLANNED',
+                'agenda': '1. 납기\n2. 불량', 'body': '', 'attendees': [self.kim.pk, self.lee.pk], 'other_attendees': ''}
+        data.update(over)
+        url = reverse('material:meeting_edit', args=[pk]) if pk else reverse('material:meeting_new')
+        return self.client.post(url, data)
+
+    def test_convene_then_comment_then_write_minutes(self):
+        response = self.save()
+        meeting = Meeting.objects.get()
+        self.assertRedirects(response, reverse('material:meeting_detail', args=[meeting.pk]))
+        self.assertEqual((meeting.author, meeting.status, meeting.place), (self.writer, 'PLANNED', '2층 회의실'))
+        self.assertEqual(set(meeting.attendees.all()), {self.kim, self.lee})
+
+        self.client.force_login(self.kim)                          # 참석자가 미리 의견을 단다
+        self.client.post(reverse('material:meeting_comment', args=[meeting.pk]), {'text': '납기 자료 준비하겠습니다'})
+        self.assertEqual(MeetingComment.objects.get().author, self.kim)
+        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        self.assertIn('납기 자료 준비하겠습니다', page)
+        self.assertNotIn('소집 메일 보내기', page)                   # 작성자가 아니면 고치기·메일 단추가 없다
+        self.assertEqual(self.save(pk=meeting.pk, title='바꿈').status_code, 302)
+        self.assertEqual(Meeting.objects.get().title, '주간 생산 회의')
+
+        self.client.force_login(self.writer)                       # 회의 뒤 작성자가 회의 내용을 채운다
+        self.save(pk=meeting.pk, status='DONE', body='<h2>결정</h2><p style="color: #ff0000">납기 <b>12/24</b></p>')
+        meeting.refresh_from_db()
+        self.assertEqual(meeting.status, 'DONE')
+        self.assertIn('<b>12/24</b>', meeting.body)
+        listing = self.client.get(reverse('material:meeting_list')).content.decode()
+        self.assertIn('주간 생산 회의', listing)
+        self.assertIn('회의록 완료', listing)
+
+    def test_title_is_required_and_what_was_typed_is_kept(self):
+        response = self.save(title=' ', agenda='남아야 하는 안건')
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Meeting.objects.exists())
+        self.assertIn('남아야 하는 안건', response.content.decode())
+
+    def test_only_internal_staff_can_open_anything(self):
+        self.save()
+        meeting = Meeting.objects.get()
+        self.client.force_login(self.vendor)
+        for name, args in (('meeting_list', []), ('meeting_new', []), ('meeting_detail', [meeting.pk]),
+                           ('meeting_print', [meeting.pk]), ('meeting_edit', [meeting.pk])):
+            with self.subTest(page=name):
+                self.assertEqual(self.client.get(reverse(f'material:{name}', args=args)).status_code, 403)
+        self.assertEqual(self.client.post(reverse('material:meeting_comment', args=[meeting.pk]), {'text': 'x'}).status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse('material:meeting_list')).status_code, 302)
+
+    def test_invite_mail_goes_to_attendees_with_an_address_and_is_logged(self):
+        from admin_app.models import NotificationLog
+        self.save()
+        meeting = Meeting.objects.get()
+        self.client.force_login(self.kim)                          # 작성자가 아니면 보낼 수 없다
+        self.client.post(reverse('material:meeting_invite', args=[meeting.pk]))
+        self.assertEqual(len(mail.outbox), 0)
+        self.client.force_login(self.writer)
+        response = self.client.post(reverse('material:meeting_invite', args=[meeting.pk]), follow=True)
+        self.assertEqual([m.to for m in mail.outbox], [['kim@example.com']])
+        sent = mail.outbox[0]
+        self.assertIn('주간 생산 회의', sent.subject)
+        html = sent.alternatives[0][0]
+        self.assertIn('1. 납기<br>2. 불량', html)
+        self.assertIn(reverse('material:meeting_detail', args=[meeting.pk]), html)
+        notes = ' '.join(str(m) for m in response.context['messages'])
+        self.assertIn('김참석', notes)
+        self.assertIn('메일 주소가 없어 보내지 못했습니다: 이참석', notes)
+        meeting.refresh_from_db()
+        self.assertIsNotNone(meeting.invited_at)
+        log = NotificationLog.objects.get()
+        self.assertEqual((log.status, log.recipient_email, log.reference_id), ('SENT', 'kim@example.com', f'meeting:{meeting.pk}'))
+
+    def test_typed_addresses_get_the_invite_too_and_bad_ones_are_refused(self):
+        bad = self.save(extra_emails='hong@example.com, 주소아님')
+        self.assertEqual(bad.status_code, 200)
+        self.assertFalse(Meeting.objects.exists())
+        self.assertIn('메일 주소를 확인해 주세요: 주소아님', bad.content.decode())
+        self.save(extra_emails='hong@example.com; KIM@example.com\npark@example.com hong@example.com')
+        meeting = Meeting.objects.get()
+        self.assertEqual(meeting.extra_emails, 'hong@example.com, KIM@example.com, park@example.com')
+        self.client.post(reverse('material:meeting_invite', args=[meeting.pk]))
+        # 참석자 김참석(kim@example.com)과 겹치는 주소는 한 번만 보낸다
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['hong@example.com', 'kim@example.com', 'park@example.com'])
+        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        self.assertIn('메일 주소가 있는 3명에게', page)
+        self.assertIn('hong@example.com', page)
+
+    def test_body_keeps_formatting_but_drops_anything_that_could_run(self):
+        dirty = ('<p style="color: red; position: fixed; background: url(x)" onclick="steal()">글<script>alert(1)</script></p>'
+                 '<img src="https://evil.example/x.png" onerror="x()"><img src="/wms/portal/meetings/image/7/" style="width: 50%">'
+                 '<a href="javascript:alert(1)">나쁜 링크</a><a href="https://jem-scm.com">좋은 링크</a>'
+                 '<ul class="mt-check hack"><li class="is-done">끝</li></ul><table><tr><td colspan="2">칸</td></tr></table><hr class="mt-page-break">'
+                 '<iframe src="x"></iframe><b>열린 채')
+        clean = clean_html(dirty)
+        for bad in ('script', 'alert', 'onclick', 'onerror', 'evil.example', 'javascript', 'position', 'url(', 'iframe', 'hack'):
+            self.assertNotIn(bad, clean)
+        for good in ('<p style="color: red">글</p>', '<img style="width: 50%" src="/wms/portal/meetings/image/7/" alt="">', '나쁜 링크',
+                     '<a href="https://jem-scm.com" target="_blank" rel="noopener noreferrer">좋은 링크</a>',
+                     '<ul class="mt-check"><li class="is-done">끝</li></ul>', '<td colspan="2">칸</td>', '<hr class="mt-page-break">',
+                     '<b>열린 채</b>'):
+            self.assertIn(good, clean)
+        self.save(body=dirty)
+        self.assertEqual(Meeting.objects.get().body, clean)         # 저장할 때 걸러진다
+
+    def test_images_are_checked_and_shown_only_to_staff(self):
+        upload = reverse('material:meeting_image_upload')
+        bad = self.client.post(upload, {'image': SimpleUploadedFile('x.png', b'<script>not an image</script>')})
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.client.post(upload, {'image': SimpleUploadedFile('x.exe', PNG)}).status_code, 400)
+        url = self.client.post(upload, {'image': SimpleUploadedFile('캡처 화면.png', PNG)}).json()['url']
+        image = MeetingImage.objects.get()
+        self.assertNotIn('캡처', image.file.name)                    # 올린 파일 이름은 쓰지 않는다
+        shown = self.client.get(url)
+        self.assertEqual((shown.status_code, shown['Content-Type']), (200, 'image/png'))
+        self.save(body=f'<p><img src="{url}"></p>')
+        image.refresh_from_db()
+        self.assertEqual(image.meeting, Meeting.objects.get())     # 저장하면 그 회의의 그림이 된다
+        self.client.force_login(self.vendor)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_print_page_has_the_form_and_comments_only_when_asked(self):
+        self.save(body='<p>결정 사항</p>')
+        meeting = Meeting.objects.get()
+        MeetingComment.objects.create(meeting=meeting, author=self.kim, text='사전 의견입니다')
+        page = self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode()
+        for text in ('LOGO.png', '회의록', '작성', '검토', '승인', '주간 생산 회의', '2층 회의실', '김참석', '이참석', '결정 사항'):
+            self.assertIn(text, page)
+        self.assertNotIn('사전 의견입니다', page)
+        with_comments = self.client.get(reverse('material:meeting_print', args=[meeting.pk]) + '?comments=1').content.decode()
+        self.assertIn('사전 의견입니다', with_comments)
+
+    def test_only_the_writer_or_the_comment_owner_can_delete(self):
+        self.save()
+        meeting = Meeting.objects.get()
+        comment = MeetingComment.objects.create(meeting=meeting, author=self.kim, text='의견')
+        self.client.force_login(self.lee)
+        self.client.post(reverse('material:meeting_comment_delete', args=[comment.pk]))
+        self.client.post(reverse('material:meeting_delete', args=[meeting.pk]))
+        self.assertTrue(MeetingComment.objects.exists() and Meeting.objects.exists())
+        self.client.force_login(self.kim)
+        self.client.post(reverse('material:meeting_comment_delete', args=[comment.pk]))
+        self.assertFalse(MeetingComment.objects.exists())
+        self.client.force_login(self.writer)
+        self.client.post(reverse('material:meeting_delete', args=[meeting.pk]))
+        self.assertFalse(Meeting.objects.exists())
+
+    def test_menu_shows_meetings_and_the_renamed_common_group(self):
+        User.objects.filter(pk=self.writer.pk).update(is_superuser=True)
+        page = self.client.get(reverse('material:meeting_list')).content.decode()
+        self.assertIn('현장공통', page)
+        self.assertIn('collapseTeamwork', page)                    # '협업' 묶음 아래에 '회의 관리'가 있다
+        self.assertIn('>회의 관리</a>', page)
+        self.assertNotIn('현장 지원', page)
+        self.assertIn(reverse('material:meeting_new'), page)

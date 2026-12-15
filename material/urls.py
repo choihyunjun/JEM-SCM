@@ -8,6 +8,7 @@ from . import customer_shipping
 from . import order_backlog
 from . import shipping_spread
 from . import overseas_orders
+from . import meetings
 from . import shipping_close
 from . import shipping_labels
 
@@ -240,4 +241,17 @@ urlpatterns = [
     path('mold/repair/<int:pk>/detail/', views.mold_repair_detail, name='mold_repair_detail'),
 
     # 발주 요청
+
+    # 업무포털: 회의
+    path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
+    path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
+    path('portal/meetings/image/', meetings.meeting_image_upload, name='meeting_image_upload'),
+    path('portal/meetings/image/<int:pk>/', meetings.meeting_image, name='meeting_image'),
+    path('portal/meetings/<int:pk>/', meetings.meeting_detail, name='meeting_detail'),
+    path('portal/meetings/<int:pk>/edit/', meetings.meeting_edit, name='meeting_edit'),
+    path('portal/meetings/<int:pk>/print/', meetings.meeting_print, name='meeting_print'),
+    path('portal/meetings/<int:pk>/invite/', meetings.meeting_invite, name='meeting_invite'),
+    path('portal/meetings/<int:pk>/delete/', meetings.meeting_delete, name='meeting_delete'),
+    path('portal/meetings/<int:pk>/comment/', meetings.meeting_comment, name='meeting_comment'),
+    path('portal/meetings/comment/<int:pk>/delete/', meetings.meeting_comment_delete, name='meeting_comment_delete'),
 ]

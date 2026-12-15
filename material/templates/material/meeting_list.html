@@ -1,0 +1,94 @@
+{% extends "material/production_base.html" %}
+{% block title %}회의 관리{% endblock %}
+
+{% block production_content %}
+<style>
+    .ml-page { max-width: 1040px; }
+    .ml-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 18px; }
+    .ml-seg { display: inline-flex; padding: 3px; border-radius: 9px; background: #eceff3; }
+    .ml-page .ml-seg a, .ml-page .ml-seg a:hover { padding: 6px 16px; border-radius: 7px; font-size: 0.88rem; font-weight: 600; color: var(--erp-muted, #6b7280); text-decoration: none; }
+    .ml-page .ml-seg a.is-on { background: #fff; color: var(--erp-ink, #111827); box-shadow: 0 1px 2px rgba(15, 23, 42, .12); }
+    .ml-find { position: relative; }
+    .ml-find i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--erp-muted, #9ca3af); font-size: 0.9rem; }
+    .ml-find input { width: 280px; height: 38px; min-height: 0; padding-left: 34px; border-radius: 9px; font-size: 0.88rem; }
+    .ml-group { margin: 22px 0 8px; font-size: 0.8rem; font-weight: 700; color: var(--erp-muted, #6b7280); display: flex; align-items: center; gap: 10px; }
+    .ml-group::after { content: ''; flex: 1; height: 1px; background: var(--erp-line, #e5e7eb); }
+    a.ml-row { display: flex; align-items: center; gap: 18px; padding: 14px 18px; margin-bottom: 8px; background: #fff; border: 1px solid var(--erp-line, #e5e7eb);
+        border-radius: 12px; text-decoration: none; color: inherit; transition: border-color .12s, box-shadow .12s; }
+    a.ml-row:hover { border-color: #c5ccd6; box-shadow: 0 4px 14px rgba(15, 23, 42, .07); }
+    .ml-date { flex: none; width: 58px; text-align: center; line-height: 1.15; }
+    .ml-date .day { font-size: 1.55rem; font-weight: 700; color: var(--erp-ink, #111827); font-variant-numeric: tabular-nums; }
+    .ml-date .month { font-size: 0.74rem; color: var(--erp-muted, #6b7280); }
+    .ml-row.is-past .ml-date .day { color: #9aa3af; }
+    .ml-date.is-none { font-size: 0.78rem; color: var(--erp-muted, #9ca3af); }
+    .ml-split { flex: none; width: 1px; align-self: stretch; background: var(--erp-line, #e5e7eb); }
+    .ml-main { flex: 1; min-width: 0; }
+    .ml-name { font-size: 1rem; font-weight: 600; color: var(--erp-ink, #111827); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ml-meta { margin-top: 3px; font-size: 0.82rem; color: var(--erp-muted, #6b7280); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .ml-meta i { margin-right: 4px; opacity: .75; }
+    .ml-side { flex: none; display: flex; align-items: center; gap: 14px; font-size: 0.82rem; color: var(--erp-muted, #6b7280); }
+    .ml-mine { padding: 2px 8px; border-radius: 999px; background: #eef1f4; font-size: 0.74rem; font-weight: 600; color: #4b5563; }
+    .ml-empty { padding: 56px 20px; text-align: center; color: var(--erp-muted, #6b7280); background: #fff; border: 1px dashed #cfd6de; border-radius: 12px; }
+    .ml-empty i { display: block; font-size: 1.8rem; margin-bottom: 8px; opacity: .5; }
+</style>
+
+<div class="container-fluid px-4 py-3">
+<div class="ml-page mx-auto">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <span class="dtl-title d-block">회의 관리</span>
+            <span class="text-muted small">회의를 소집해 안건을 미리 돌리고, 의견을 모은 뒤 회의록으로 남깁니다.</span>
+        </div>
+        <a href="{% url 'material:meeting_new' %}" class="dtl-btn-dark"><i class="bi bi-plus-lg me-1"></i>회의 소집</a>
+    </div>
+
+    <div class="ml-bar">
+        <div class="ml-seg">
+            <a class="{% if scope != 'mine' %}is-on{% endif %}" href="?q={{ q|urlencode }}">전체</a>
+            <a class="{% if scope == 'mine' %}is-on{% endif %}" href="?scope=mine&q={{ q|urlencode }}">내 회의</a>
+        </div>
+        <form method="get" class="ml-find">
+            {% if scope %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}
+            <i class="bi bi-search"></i>
+            <input type="text" name="q" value="{{ q }}" class="form-control" placeholder="제목·안건·내용에서 찾기 (Enter)">
+        </form>
+    </div>
+
+    {% for meeting in page_obj %}
+    {% ifchanged meeting.section %}<div class="ml-group">{{ meeting.section }}</div>{% endifchanged %}
+    <a class="ml-row {% if meeting.is_past %}is-past{% endif %}" href="{% url 'material:meeting_detail' meeting.pk %}">
+        {% if meeting.meeting_at %}
+        <div class="ml-date"><div class="day">{{ meeting.meeting_at|date:"d" }}</div><div class="month">{{ meeting.meeting_at|date:"n월" }} · {{ meeting.meeting_at|date:"D"|slice:":1" }}</div></div>
+        {% else %}
+        <div class="ml-date is-none">일시<br>미정</div>
+        {% endif %}
+        <div class="ml-split"></div>
+        <div class="ml-main">
+            <div class="ml-name">{{ meeting.title }}</div>
+            <div class="ml-meta">
+                {% if meeting.meeting_at %}<span><i class="bi bi-clock"></i>{{ meeting.meeting_at|date:"H:i" }}</span>{% endif %}
+                {% if meeting.place %}<span><i class="bi bi-geo-alt"></i>{{ meeting.place }}</span>{% endif %}
+                <span><i class="bi bi-person"></i>{{ meeting.author_name }}</span>
+                {% if meeting.attendee_count %}<span><i class="bi bi-people"></i>참석 {{ meeting.attendee_count }}명</span>{% endif %}
+            </div>
+        </div>
+        <div class="ml-side">
+            {% if meeting.mine %}<span class="ml-mine">내 회의</span>{% endif %}
+            {% if meeting.comment_count %}<span title="의견"><i class="bi bi-chat-left-text me-1"></i>{{ meeting.comment_count }}</span>{% endif %}
+            {% if meeting.status == 'DONE' %}<span class="dtl-pill green">회의록 완료</span>{% else %}<span class="dtl-pill amber">소집</span>{% endif %}
+        </div>
+    </a>
+    {% empty %}
+    <div class="ml-empty"><i class="bi bi-calendar2-week"></i>{% if q %}찾는 회의가 없습니다.{% elif scope == 'mine' %}내가 작성했거나 참석하는 회의가 없습니다.{% else %}아직 회의가 없습니다. [회의 소집]으로 첫 회의를 만들어 보세요.{% endif %}</div>
+    {% endfor %}
+
+    {% if page_obj.paginator.num_pages > 1 %}
+    <div class="d-flex justify-content-center align-items-center gap-3 py-3">
+        {% if page_obj.has_previous %}<a class="btn btn-outline-secondary btn-sm" href="?page={{ page_obj.previous_page_number }}&scope={{ scope }}&q={{ q|urlencode }}">이전</a>{% endif %}
+        <span class="small text-muted">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+        {% if page_obj.has_next %}<a class="btn btn-outline-secondary btn-sm" href="?page={{ page_obj.next_page_number }}&scope={{ scope }}&q={{ q|urlencode }}">다음</a>{% endif %}
+    </div>
+    {% endif %}
+</div>
+</div>
+{% endblock %}
