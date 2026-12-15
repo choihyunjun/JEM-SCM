@@ -66,7 +66,7 @@
                     </a>
                 </li>
                 {% endif %}
-                {# 생산현장관리 탭 - 내부 직원/관리자만 #}
+                {# 업무포털(옛 생산현장관리) 탭 - 내부 직원/관리자만 #}
                 {% if user.profile.account_type == 'INTERNAL' or user.is_superuser %}
                 <li class="nav-item">
                     <a class="nav-link {% if request.resolver_match.url_name|in_list:'production_main,molding_utilization,molding_analytics,molding_master_list,resin_yield,market_price,customer_shipping,customer_shipping_labels,process_tag_form,stock_check,stock_check_result,mold_mt_dashboard,mold_repair_list' %}active-system{% endif %}" href="{% url 'material:production_main' %}">
@@ -444,7 +444,7 @@
                             {% endif %}
 
                         {# ====================================================== #}
-                        {# 2-1. 생산현장관리 메뉴 #}
+                        {# 2-1. 업무포털(옛 생산현장관리) 메뉴 #}
                         {# ====================================================== #}
                         {% elif request.resolver_match.url_name|in_list:'production_main,molding_utilization,molding_analytics,molding_master_list,resin_yield,market_price,customer_shipping,customer_shipping_labels,process_tag_form,stock_check,stock_check_result,mold_mt_dashboard,mold_repair_list' %}
                             {# production_base.html의 sidebar_material 블록이 처리 #}

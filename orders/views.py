@@ -3525,7 +3525,7 @@ def user_permission_manage(request):
             ('can_wms_transfer_request', '📩 재료 이동 요청'),
             ('can_wms_purchase_approve', '✅ 발주요청 승인/상태관리'),
         ],
-        '생산현장 — 경신출하관리 (생산기획팀)': [
+        '업무포털 — 경신출하관리 (생산기획팀)': [
             ('can_wms_customer_ship_view', '📋 경신출하 조회'),
             ('can_wms_customer_ship_edit', '✏️ 납품 내역 올리기/기준정보 수정'),
         ],
