@@ -2114,9 +2114,10 @@ class Meeting(models.Model):
     status = models.CharField("상태", max_length=10, choices=STATUS_CHOICES, default='PLANNED')
     author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='meetings_written', verbose_name="작성자")
     attendees = models.ManyToManyField(User, blank=True, related_name='meetings_invited', verbose_name="참석자")
-    other_attendees = models.CharField("그 외 참석자", max_length=200, blank=True)
+    other_attendees = models.CharField("그 외 참석자", max_length=1000, blank=True)   # 외부 참석자 명단을 글로 모은 것 (메일·인쇄용)
     extra_emails = models.TextField("추가 메일 주소", blank=True)       # 직원 목록에 없는 받는 사람. 쉼표로 구분
     invited_at = models.DateTimeField("소집 메일 발송", null=True, blank=True)
+    guest_key = models.CharField("비회원 링크 열쇠", max_length=64, null=True, blank=True, unique=True)   # 이 열쇠가 든 주소로는 로그인 없이 이 회의만 본다
     created_at = models.DateTimeField("작성", auto_now_add=True)
     updated_at = models.DateTimeField("수정", auto_now=True)
 
@@ -2134,6 +2135,7 @@ class MeetingComment(models.Model):
     meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='comments')
     author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, verbose_name="작성자")
     text = models.TextField("의견")
+    guest_name = models.CharField("비회원 이름", max_length=40, blank=True)   # 비회원 링크로 남긴 의견이면 적은 이름 (author는 비어 있다)
     created_at = models.DateTimeField("작성", auto_now_add=True)
 
     class Meta:
@@ -2195,3 +2197,17 @@ class MeetingTask(models.Model):
         ordering = ['order', 'id']
         verbose_name = "회의 할 일"
         verbose_name_plural = "회의 할 일"
+
+
+class MeetingGuest(models.Model):
+    """회의에 오는 외부 참석자 한 명."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='guests')
+    order = models.PositiveIntegerField("순서", default=0)
+    company = models.CharField("소속", max_length=60, blank=True)
+    name = models.CharField("이름", max_length=40, blank=True)
+    title = models.CharField("직책", max_length=40, blank=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = "회의 외부 참석자"
+        verbose_name_plural = "회의 외부 참석자"

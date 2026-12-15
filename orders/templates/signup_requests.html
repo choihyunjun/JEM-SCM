@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block title %}계정 신청{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h3 class="fw-bold">계정 신청</h3>
+    <a href="{% url 'user_manage' %}" class="btn btn-outline-secondary"><i class="bi bi-people me-1"></i> 사용자 관리</a>
+</div>
+
+{% if messages %}
+{% for message in messages %}
+<div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show">
+    {{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+</div>
+{% endfor %}
+{% endif %}
+
+<ul class="nav nav-tabs mb-3">
+    <li class="nav-item"><a class="nav-link {% if show == 'PENDING' %}active{% endif %}" href="?show=PENDING">승인 대기{% if pending_count %} <span class="badge bg-danger ms-1">{{ pending_count }}</span>{% endif %}</a></li>
+    <li class="nav-item"><a class="nav-link {% if show == 'APPROVED' %}active{% endif %}" href="?show=APPROVED">승인</a></li>
+    <li class="nav-item"><a class="nav-link {% if show == 'REJECTED' %}active{% endif %}" href="?show=REJECTED">반려</a></li>
+</ul>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover table-sm mb-0 align-middle">
+                <thead class="table-light">
+                    <tr class="text-center">
+                        <th style="width: 130px;">신청 시각</th>
+                        <th>아이디</th>
+                        <th>이름</th>
+                        <th>사번</th>
+                        <th>부서</th>
+                        <th>직급</th>
+                        <th>메일</th>
+                        {% if show == 'PENDING' %}<th style="width: 330px;">처리</th>
+                        {% else %}<th style="width: 130px;">처리 시각</th><th>처리자</th>{% if show == 'REJECTED' %}<th>반려 사유</th>{% endif %}{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                    <tr class="text-center">
+                        <td class="small text-muted">{{ row.created_at|date:"m-d H:i" }}</td>
+                        <td class="fw-bold">{{ row.username }}</td>
+                        <td>{{ row.name }}</td>
+                        <td>{{ row.employee_no|default:"-" }}</td>
+                        <td>{{ row.department }}</td>
+                        <td>{{ row.position|default:"-" }}</td>
+                        <td class="small">{{ row.email }}</td>
+                        {% if show == 'PENDING' %}
+                        <td>
+                            <div class="d-flex gap-1 justify-content-center">
+                                <form method="post" action="{% url 'signup_decide' row.pk %}" class="d-flex gap-1"
+                                      onsubmit="return confirm('{{ row.name|escapejs }} ({{ row.username|escapejs }}) 님의 계정을 만들까요?');">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="approve">
+                                    <select name="role" class="form-select form-select-sm" style="width: 150px;" aria-label="권한 묶음">
+                                        {% for value, label in role_choices %}<option value="{{ value }}" {% if value == 'STAFF' %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                                    </select>
+                                    <button type="submit" class="btn btn-sm btn-primary text-nowrap">승인</button>
+                                </form>
+                                <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-bs-toggle="modal" data-bs-target="#rejectModal"
+                                        data-url="{% url 'signup_decide' row.pk %}" data-who="{{ row.name }} ({{ row.username }})">반려</button>
+                            </div>
+                        </td>
+                        {% else %}
+                        <td class="small text-muted">{{ row.decided_at|date:"m-d H:i" }}</td>
+                        <td>{{ row.decided_by.profile.display_name|default:row.decided_by.username|default:"-" }}</td>
+                        {% if show == 'REJECTED' %}<td class="small text-start">{{ row.reject_reason|default:"-" }}</td>{% endif %}
+                        {% endif %}
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="10" class="text-center text-muted py-5">{% if show == 'PENDING' %}승인을 기다리는 신청이 없습니다.{% else %}내역이 없습니다.{% endif %}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="rejectModal" tabindex="-1">
+    <div class="modal-dialog">
+        <form method="post" class="modal-content" id="rejectForm">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="reject">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">신청 반려</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2" id="rejectWho"></p>
+                <label class="form-label small fw-bold" for="rejectReason">반려 사유</label>
+                <input type="text" name="reason" id="rejectReason" class="form-control" maxlength="200">
+                <div class="form-text">신청자에게 메일로 함께 전달됩니다.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">취소</button>
+                <button type="submit" class="btn btn-danger">반려</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+</div>
+<script>
+document.getElementById('rejectModal').addEventListener('show.bs.modal', function (event) {
+    var from = event.relatedTarget;
+    document.getElementById('rejectForm').action = from.dataset.url;
+    document.getElementById('rejectWho').textContent = from.dataset.who + ' 님의 신청을 반려합니다.';
+    document.getElementById('rejectReason').value = '';
+});
+</script>
+{% endblock %}

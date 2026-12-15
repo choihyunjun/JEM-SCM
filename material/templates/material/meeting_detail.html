@@ -21,6 +21,10 @@
     .md-comment .del { border: 0; background: none; padding: 0; margin-left: 8px; font-size: 0.76rem; color: var(--erp-muted, #9ca3af); min-height: 0; height: auto; }
     .md-comment .del:hover { color: var(--erp-danger, #b91c1c); }
     .md-empty { color: var(--erp-muted, #9ca3af); font-size: 0.9rem; }
+    .md-guest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .md-guest input.form-control { width: 380px; max-width: 100%; height: 31px; min-height: 0; font-size: 0.8rem; color: var(--erp-muted, #6b7280); }
+    .md-guest .btn { height: 31px; min-height: 0; padding: 0 10px; }
+    .md-guest form { display: inline; }
     .md-topic { padding: 10px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); }
     .md-topic:first-of-type { padding-top: 0; }
     .md-topic:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -76,13 +80,27 @@
                 <dt>참석자</dt>
                 <dd>
                     {% for person in attendees %}<span class="md-person">{{ person.label }}</span>{% endfor %}
-                    {% if meeting.other_attendees %}<span class="md-person">{{ meeting.other_attendees }}</span>{% endif %}
-                    {% if not attendees and not meeting.other_attendees %}-{% endif %}
+                    {% for guest in guests %}<span class="md-person">{{ guest }}</span>{% endfor %}
+                    {% if not attendees and not guests %}-{% endif %}
                 </dd>
                 <dt>소집 메일</dt>
                 <dd>{% if meeting.invited_at %}{{ meeting.invited_at|date:"Y-m-d H:i" }} 발송{% else %}아직 보내지 않음{% endif %}
                     {% if no_email and can_manage %}<span class="small text-muted ms-2">메일 주소 없음: {{ no_email|join:", " }}</span>{% endif %}</dd>
                 {% if meeting.extra_emails %}<dt>추가 메일</dt><dd>{{ meeting.extra_emails }}</dd>{% endif %}
+                {% if can_manage %}
+                <dt>비회원 링크</dt>
+                <dd class="md-guest">
+                    {% if guest_link %}
+                    <input type="text" class="form-control form-control-sm" id="mdGuestLink" value="{{ guest_link }}" readonly aria-label="비회원 링크">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="mdGuestCopy">복사</button>
+                    {% endif %}
+                    <form method="post" action="{% url 'material:meeting_guest_reset' meeting.pk %}"
+                          {% if guest_link %}onsubmit="return confirm('새 링크를 만들면 이미 보낸 메일의 링크는 열리지 않습니다. 계속할까요?');"{% endif %}>
+                        {% csrf_token %}<button type="submit" class="btn btn-outline-secondary btn-sm">{% if guest_link %}다시 만들기{% else %}링크 만들기{% endif %}</button>
+                    </form>
+                    {% if guest_link %}<span class="small {% if guest_open %}text-muted{% else %}text-danger{% endif %}">{% if guest_open %}{{ guest_until|date:"n월 j일" }}까지 열림{% else %}기간이 지나 닫힘{% endif %}</span>{% endif %}
+                </dd>
+                {% endif %}
             </dl>
         </div>
     </div>
@@ -136,7 +154,7 @@
     <div class="dtl-card mb-3">
         <div class="p-3 p-md-4">
             <div class="md-section">{% if structured %}기타 내용{% else %}회의 내용{% endif %}</div>
-            {% if meeting.body %}<div class="mt-body">{{ meeting.body|safe }}</div>{% else %}<div class="md-empty">회의 내용은 회의가 끝난 뒤 작성자가 채웁니다.</div>{% endif %}
+            {% if meeting.body %}<div class="mt-body">{{ body_html|safe }}</div>{% else %}<div class="md-empty">회의 내용은 회의가 끝난 뒤 작성자가 채웁니다.</div>{% endif %}
         </div>
     </div>
     {% endif %}
@@ -166,6 +184,14 @@
 </div>
 <script>
 (function () {
+    var copy = document.getElementById('mdGuestCopy');
+    if (copy) copy.addEventListener('click', function () {
+        var box = document.getElementById('mdGuestLink');
+        box.select();
+        (navigator.clipboard ? navigator.clipboard.writeText(box.value) : Promise.reject()).catch(function () { document.execCommand('copy'); });
+        copy.textContent = '복사됨';
+        setTimeout(function () { copy.textContent = '복사'; }, 1500);
+    });
     // 작성 화면이 저장 단추를 누르며 남긴 임시 저장을 지운다 (저장이 끝나야 이 화면이 뜬다)
     ['new', '{{ meeting.pk }}'].forEach(function (which) {
         var key = 'mtDraft:{{ request.user.pk }}:' + which;

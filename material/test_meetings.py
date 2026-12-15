@@ -105,8 +105,12 @@ class MeetingTests(TestCase):
         sent = mail.outbox[0]
         self.assertIn('주간 생산 회의', sent.subject)
         html = sent.alternatives[0][0]
-        self.assertIn('1. 납기<br>2. 불량', html)
-        self.assertIn(reverse('material:meeting_detail', args=[meeting.pk]), html)
+        for line in ('1. 납기', '2. 불량', '안건 확인하고 의견 남기기', '12월 20일 (일) 10:00'):
+            self.assertIn(line, html)
+        meeting.refresh_from_db()
+        self.assertTrue(len(meeting.guest_key) >= 40)                 # 메일의 링크는 이 회의만 여는 긴 열쇠가 든 주소다
+        self.assertIn(reverse('material:meeting_guest', args=[meeting.guest_key]), html)
+        self.assertNotIn('<div', html)                               # 아웃룩에서 깨지지 않게 표로만 짠다
         notes = ' '.join(str(m) for m in response.context['messages'])
         self.assertIn('김참석', notes)
         self.assertIn('메일 주소가 없어 보내지 못했습니다: 이참석', notes)
@@ -219,7 +223,9 @@ class MeetingRowTests(TestCase):
                                       'attendees': [self.kim.pk], 'rows': json.dumps(rows)})
 
     def rows(self, **over):
-        rows = {'topics': [{'title': '납기 점검', 'notes': '12월 물량 확인'}, {'title': '', 'notes': ''}, {'title': '불량 대책', 'notes': ''}],
+        rows = {'guests': [{'company': '경신', 'name': '홍길동', 'title': '부장'}, {'company': '', 'name': '', 'title': '직책만'},
+                           {'company': '', 'name': '박외부', 'title': ''}],
+                'topics': [{'title': '납기 점검', 'notes': '12월 물량 확인'}, {'title': '', 'notes': ''}, {'title': '불량 대책', 'notes': ''}],
                 'decisions': ['납기는 12/24로 한다', '  '],
                 'tasks': [{'id': None, 'text': '납기표 보내기', 'assignee_id': self.kim.pk, 'assignee_name': '아무 이름',
                            'due': (self.today - timedelta(days=1)).isoformat(), 'done': False},
@@ -239,10 +245,15 @@ class MeetingRowTests(TestCase):
         self.assertEqual((second.assignee, second.assignee_name, second.due_date, second.done), (None, '홍길동(협력사)', None, True))
         self.assertEqual(second.done_by, self.writer)
         page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
-        for text in ('납기 점검', '12월 물량 확인', '납기는 12/24로 한다', '납기표 보내기', '김담당', '기한 지남', '1 / 2 완료'):
+        self.assertEqual(meeting.other_attendees, '홍길동 부장 (경신), 박외부')       # 소속도 이름도 없는 줄은 버린다
+        self.assertEqual([(g.company, g.name, g.title) for g in meeting.guests.all()], [('경신', '홍길동', '부장'), ('', '박외부', '')])
+        form = self.client.get(reverse('material:meeting_edit', args=[meeting.pk]))
+        self.assertEqual(form.context['rows']['guests'][0], {'company': '경신', 'name': '홍길동', 'title': '부장'})
+        self.assertIn('id="mtGuests"', form.content.decode())
+        for text in ('납기 점검', '12월 물량 확인', '납기는 12/24로 한다', '납기표 보내기', '김담당', '기한 지남', '1 / 2 완료', '홍길동 부장 (경신)'):
             self.assertIn(text, page)
         printed = self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode()
-        for text in ('안건 및 논의 내용', '결정 사항', '납기표 보내기', '홍길동(협력사)'):
+        for text in ('안건 및 논의 내용', '결정 사항', '납기표 보내기', '홍길동(협력사)', '홍길동 부장 (경신), 박외부'):
             self.assertIn(text, printed)
         self.assertIn('1/2', self.client.get(reverse('material:meeting_list')).content.decode())
         self.assertIn('주간 회의', self.client.get(reverse('material:meeting_list') + '?q=물량').content.decode())
@@ -288,3 +299,94 @@ class MeetingRowTests(TestCase):
             self.assertEqual(self.client.post(url, {'title': '깨진 값', 'status': 'PLANNED', 'rows': raw}).status_code, 302)
         self.assertEqual(Meeting.objects.count(), 3)
         self.assertEqual(MeetingTask.objects.count(), 1)                       # {'text': 5}는 글 '5'로 받아 준다
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', MEDIA_ROOT=tempfile.mkdtemp())
+class MeetingGuestTests(TestCase):
+    """비회원 링크: 열쇠가 든 주소로 그 회의만 보고, 의견을 남기고, 인쇄한다."""
+
+    def setUp(self):
+        self.writer = person('writer', email='writer@example.com', name='김작성')
+        self.other = person('other', name='이직원')
+        self.meeting = Meeting.objects.create(title='협력사 납기 회의', author=self.writer, agenda='납기', body='<p>본문 내용</p>',
+                                              meeting_at=timezone.now() + timedelta(days=2))
+        self.secret = Meeting.objects.create(title='보면 안 되는 회의', author=self.writer, body='<p>비밀</p>')
+        self.client.force_login(self.writer)
+        self.client.post(reverse('material:meeting_guest_reset', args=[self.meeting.pk]))
+        self.meeting.refresh_from_db()
+        self.key = self.meeting.guest_key
+        self.client.logout()
+
+    def url(self, name, *more):
+        return reverse('material:' + name, args=[self.key, *more])
+
+    def test_guest_sees_only_that_meeting(self):
+        gate = self.client.get(self.url('meeting_guest'))
+        self.assertEqual(gate.status_code, 200)
+        self.assertIn('비회원으로 보기', gate.content.decode())
+        self.assertEqual(gate['Referrer-Policy'], 'same-origin')                     # 열쇠가 든 주소를 바깥 사이트에 넘기지 않는다
+        page = self.client.get(self.url('meeting_guest_view')).content.decode()
+        for text in ('협력사 납기 회의', '본문 내용', '의견 남기기', self.url('meeting_guest_print')):
+            self.assertIn(text, page)
+        for hidden in ('고치기', '지우기', '소집 메일', '회의 관리', 'href="' + reverse('material:meeting_list') + '"', '보면 안 되는 회의'):
+            self.assertNotIn(hidden, page)
+        self.assertEqual(self.client.get(self.url('meeting_guest_print')).status_code, 200)
+        # 열쇠 없이는 아무것도 열리지 않는다
+        for closed in (reverse('material:meeting_detail', args=[self.meeting.pk]), reverse('material:meeting_detail', args=[self.secret.pk]),
+                       reverse('material:meeting_list'), reverse('material:meeting_print', args=[self.meeting.pk])):
+            self.assertEqual(self.client.get(closed).status_code, 302)
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_view', args=['x' * 43])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_view', args=[''.join(reversed(self.key))])).status_code, 404)
+
+    def test_staff_who_are_logged_in_go_to_the_normal_screen(self):
+        self.client.force_login(self.other)
+        self.assertRedirects(self.client.get(self.url('meeting_guest')), reverse('material:meeting_detail', args=[self.meeting.pk]))
+
+    def test_guest_comment_needs_a_name_and_the_writer_can_delete_it(self):
+        self.client.post(self.url('meeting_guest_comment'), {'name': '', 'text': '이름 없는 의견'})
+        self.assertFalse(MeetingComment.objects.exists())
+        self.client.post(self.url('meeting_guest_comment'), {'name': '홍길동 (경신)', 'text': '납기 가능합니다'})
+        comment = MeetingComment.objects.get()
+        self.assertEqual((comment.author, comment.guest_name, comment.meeting), (None, '홍길동 (경신)', self.meeting))
+        self.assertIn('홍길동 (경신) (비회원)', self.client.get(self.url('meeting_guest_view')).content.decode())
+        self.client.post(reverse('material:meeting_comment_delete', args=[comment.pk]))            # 비회원은 지우지 못한다
+        self.assertTrue(MeetingComment.objects.exists())
+        self.client.force_login(self.other)
+        self.client.post(reverse('material:meeting_comment_delete', args=[comment.pk]))            # 다른 직원도 못 지운다
+        self.assertTrue(MeetingComment.objects.exists())
+        self.client.force_login(self.writer)
+        self.assertIn('홍길동 (경신) (비회원)', self.client.get(reverse('material:meeting_detail', args=[self.meeting.pk])).content.decode())
+        self.client.post(reverse('material:meeting_comment_delete', args=[comment.pk]))
+        self.assertFalse(MeetingComment.objects.exists())
+
+    def test_too_many_guest_comments_are_held_back(self):
+        MeetingComment.objects.bulk_create([MeetingComment(meeting=self.meeting, guest_name='x', text=str(n)) for n in range(20)])
+        self.client.post(self.url('meeting_guest_comment'), {'name': '또', 'text': '스물한 번째'})
+        self.assertEqual(MeetingComment.objects.count(), 20)
+
+    def test_link_closes_after_the_period_and_when_remade(self):
+        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now() - timedelta(days=15))
+        self.assertEqual(self.client.get(self.url('meeting_guest_view')).status_code, 404)
+        self.assertEqual(self.client.post(self.url('meeting_guest_comment'), {'name': '홍', 'text': '늦은 의견'}).status_code, 404)
+        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now())
+        self.assertEqual(self.client.get(self.url('meeting_guest_view')).status_code, 200)
+        self.client.force_login(self.other)                                                        # 작성자가 아니면 링크를 바꾸지 못한다
+        self.client.post(reverse('material:meeting_guest_reset', args=[self.meeting.pk]))
+        self.meeting.refresh_from_db()
+        self.assertEqual(self.meeting.guest_key, self.key)
+        self.client.force_login(self.writer)
+        self.client.post(reverse('material:meeting_guest_reset', args=[self.meeting.pk]))
+        self.meeting.refresh_from_db()
+        self.assertNotEqual(self.meeting.guest_key, self.key)
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url('meeting_guest_view')).status_code, 404)           # 예전 링크는 닫힌다
+
+    def test_guest_gets_only_that_meetings_pictures(self):
+        mine = MeetingImage.objects.create(meeting=self.meeting, file=SimpleUploadedFile('a.png', PNG), uploaded_by=self.writer)
+        theirs = MeetingImage.objects.create(meeting=self.secret, file=SimpleUploadedFile('b.png', PNG), uploaded_by=self.writer)
+        Meeting.objects.filter(pk=self.meeting.pk).update(body=f'<img src="/wms/portal/meetings/image/{mine.pk}/" alt="">')
+        page = self.client.get(self.url('meeting_guest_view')).content.decode()
+        self.assertIn(self.url('meeting_guest_image', mine.pk), page)
+        self.assertEqual(self.client.get(self.url('meeting_guest_image', mine.pk)).status_code, 200)
+        self.assertEqual(self.client.get(self.url('meeting_guest_image', theirs.pk)).status_code, 404)
+        self.assertEqual(self.client.get(reverse('material:meeting_image', args=[mine.pk])).status_code, 302)   # 원래 주소는 여전히 로그인이 필요하다

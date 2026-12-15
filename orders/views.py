@@ -3700,6 +3700,8 @@ def user_manage(request):
         'role_choices': UserProfile.ROLE_CHOICES,
         'organizations': organizations,
     }
+    from .models import SignupRequest
+    context['signup_pending'] = SignupRequest.objects.filter(status=SignupRequest.PENDING).count()   # 승인을 기다리는 계정 신청 수
     return render(request, 'user_manage.html', context)
 
 

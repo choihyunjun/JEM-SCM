@@ -8,9 +8,14 @@
 
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h3 class="fw-bold">사용자 관리</h3>
-    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#userCreateModal">
-        <i class="bi bi-person-plus me-1"></i> 신규 사용자 등록
-    </button>
+    <div class="d-flex gap-2">
+        <a href="{% url 'signup_requests' %}" class="btn btn-outline-secondary">
+            <i class="bi bi-inbox me-1"></i> 계정 신청{% if signup_pending %} <span class="badge bg-danger ms-1">{{ signup_pending }}</span>{% endif %}
+        </a>
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#userCreateModal">
+            <i class="bi bi-person-plus me-1"></i> 신규 사용자 등록
+        </button>
+    </div>
 </div>
 
 <!-- 메시지 -->

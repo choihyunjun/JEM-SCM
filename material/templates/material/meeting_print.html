@@ -109,7 +109,7 @@
 
     {% if meeting.body or not structured %}
     <div class="label">{% if structured %}기타 내용{% else %}회의 내용{% endif %}</div>
-    <div class="box {% if not structured %}content{% endif %}"><div class="mt-body">{{ meeting.body|safe }}</div></div>
+    <div class="box {% if not structured %}content{% endif %}"><div class="mt-body">{{ body_html|safe }}</div></div>
     {% endif %}
 
     {% if with_comments and comments %}

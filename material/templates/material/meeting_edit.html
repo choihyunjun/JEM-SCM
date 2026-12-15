@@ -76,6 +76,11 @@
     .mr-row > input.form-control { flex: 1; min-width: 0; }
     #mtForm button.mr-x { flex: none; width: 30px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9ca3af; font-size: 1.15rem; line-height: 1; }
     #mtForm button.mr-x:hover { background: #f3f4f6; color: var(--erp-danger, #b91c1c); }
+    .mr-guest-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .mr-guest-head, .mr-guest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 30px; gap: 8px; align-items: center; }
+    .mr-guest-head { padding-bottom: 5px; font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); }
+    .mr-guest { margin-bottom: 8px; }
+    #mtForm .mr-guest .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
     .mr-task-head, .mr-task { display: grid; grid-template-columns: minmax(0, 1fr) 180px 150px 48px 30px; gap: 8px; align-items: center; }
     .mr-task-head { padding-bottom: 5px; font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); }
     .mr-task-head span:nth-child(4) { text-align: center; }
@@ -141,8 +146,11 @@
                     {{ chosen|json_script:"mtChosenData" }}
                 </div>
                 <div class="col-12 mt-field">
-                    <label for="mtOther">외부 참석자</label>
-                    <input type="text" name="other_attendees" id="mtOther" class="form-control" maxlength="200" value="{{ meeting.other_attendees }}">
+                    <div class="mr-card">
+                        <div class="mr-guest-top"><label class="mb-0">외부 참석자</label><button type="button" class="mr-add" id="mtGuestAdd"><i class="bi bi-plus-lg"></i> 명단 추가</button></div>
+                        <div class="mr-guest-head"><span>소속</span><span>이름</span><span>직책</span><span></span></div>
+                        <div id="mtGuests"></div>
+                    </div>
                 </div>
                 <div class="col-12 mt-field">
                     <label for="mtMailInput">추가 메일 주소</label>
@@ -622,6 +630,7 @@
 
     // ── 회의록 칸: 안건·논의, 결정 사항, 할 일 ──
     const topicBox = document.getElementById('mtTopics'), decisionBox = document.getElementById('mtDecisions'), taskBox = document.getElementById('mtTasks');
+    const guestBox = document.getElementById('mtGuests');
     const staffItems = staff.map(p => ({ code: p.name, name: p.detail, id: p.id }));
     function node(tag, cls) { const el = document.createElement(tag); if (cls) el.className = cls; return el; }
     function grow(box) { box.style.height = 'auto'; box.style.height = Math.max(62, box.scrollHeight + 2) + 'px'; }
@@ -675,8 +684,22 @@
             onPick: function (item) { row.dataset.assignee = item.id; rowsChanged(); } });
         if (focus) text.focus();
     }
+    function guestRow(data, focus, after) {
+        const row = node('div', 'mr-guest');
+        const parts = [['company', '소속', 60], ['name', '이름', 40], ['title', '직책', 40]].map(([key, label, max]) => {
+            const input = node('input', 'form-control mr-g-' + key);
+            input.type = 'text'; input.maxLength = max; input.value = data[key] || ''; input.setAttribute('aria-label', label);
+            return input;
+        });
+        parts[2].addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); guestRow({}, true, row); } });   // 직책에서 Enter = 다음 사람
+        parts.concat([removeButton(row)]).forEach(part => row.appendChild(part));
+        place(guestBox, row, after);
+        if (focus) parts[0].focus();
+    }
     function renderRows(data) {
-        [topicBox, decisionBox, taskBox].forEach(box => { box.textContent = ''; });
+        [topicBox, decisionBox, taskBox, guestBox].forEach(box => { box.textContent = ''; });
+        (data.guests || []).forEach(guest => guestRow(guest));
+        if (!guestBox.children.length) guestRow({});
         (data.topics || []).forEach(topic => topicRow(topic));
         (data.decisions || []).forEach(text => decisionRow(text));
         (data.tasks || []).forEach(task => taskRow(task));
@@ -687,6 +710,8 @@
     }
     function collectRows() {
         return {
+            guests: Array.from(guestBox.children).map(row => ({ company: row.querySelector('.mr-g-company').value.trim(),
+                name: row.querySelector('.mr-g-name').value.trim(), title: row.querySelector('.mr-g-title').value.trim() })).filter(guest => guest.company || guest.name),
             topics: Array.from(topicBox.children).map(row => ({ title: row.querySelector('.mr-title').value.trim(), notes: row.querySelector('.mr-notes').value.trim() }))
                 .filter(topic => topic.title || topic.notes),
             decisions: Array.from(decisionBox.querySelectorAll('.mr-text')).map(input => input.value.trim()).filter(Boolean),
@@ -699,12 +724,13 @@
     document.getElementById('mtTopicAdd').addEventListener('click', () => { topicRow({}, true); renumber(); });
     document.getElementById('mtDecisionAdd').addEventListener('click', () => { decisionRow('', true); renumber(); });
     document.getElementById('mtTaskAdd').addEventListener('click', () => taskRow({}, true));
+    document.getElementById('mtGuestAdd').addEventListener('click', () => guestRow({}, true));
     form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('.mr-card input')) e.preventDefault(); });   // 칸 안의 Enter가 저장으로 넘어가지 않게
     renderRows(JSON.parse(document.getElementById('mtRowsData').textContent));
 
     // ── 자동 임시 저장: 쓰는 내용을 이 브라우저에 잠깐씩 적어 두었다가, 저장하지 못하고 닫혔으면 다음에 되살릴 수 있게 한다 ──
     const draftKey = 'mtDraft:{{ request.user.pk }}:{% if is_new %}new{% else %}{{ meeting.pk }}{% endif %}';
-    const FIELDS = { title: 'mtTitle', when: 'mtWhen', place: 'mtPlace', status: 'mtStatus', other: 'mtOther', emails: 'mtEmails' };
+    const FIELDS = { title: 'mtTitle', when: 'mtWhen', place: 'mtPlace', status: 'mtStatus', emails: 'mtEmails' };
     let draftTimer = null, draftHold = false;
     function clock(ms) { const d = new Date(ms), two = n => String(n).padStart(2, '0'); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
     function bodyHtml() {

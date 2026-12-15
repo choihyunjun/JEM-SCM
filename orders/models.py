@@ -729,3 +729,32 @@ class LoginLog(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.login_at.strftime('%Y-%m-%d %H:%M')}"
+
+
+class SignupRequest(models.Model):
+    """직원이 로그인 화면에서 낸 계정 신청. 관리자가 승인해야 실제 계정(User)이 생긴다."""
+    PENDING, APPROVED, REJECTED = 'PENDING', 'APPROVED', 'REJECTED'
+    STATUS_CHOICES = [(PENDING, '승인 대기'), (APPROVED, '승인'), (REJECTED, '반려')]
+
+    username = models.CharField("아이디", max_length=150)
+    password = models.CharField("비밀번호(암호화)", max_length=128, blank=True)   # 처리하면 비운다
+    name = models.CharField("이름", max_length=50)
+    employee_no = models.CharField("사번", max_length=30, blank=True)
+    department = models.CharField("부서", max_length=50)
+    position = models.CharField("직급", max_length=30, blank=True)
+    email = models.EmailField("메일")
+    status = models.CharField("상태", max_length=10, choices=STATUS_CHOICES, default=PENDING)
+    reject_reason = models.CharField("반려 사유", max_length=200, blank=True)
+    ip = models.GenericIPAddressField("신청한 곳", null=True, blank=True)
+    created_at = models.DateTimeField("신청 시각", auto_now_add=True)
+    decided_at = models.DateTimeField("처리 시각", null=True, blank=True)
+    decided_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="처리자")
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="만들어진 계정")
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = "계정 신청"
+        verbose_name_plural = "계정 신청"
+
+    def __str__(self):
+        return f"{self.username} ({self.get_status_display()})"

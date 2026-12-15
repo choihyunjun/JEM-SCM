@@ -2,6 +2,8 @@ from django.contrib import admin
 from django.urls import path, include
 from orders import views
 from orders import vendor_mismatch
+from orders import signup
+from django.contrib.auth import views as auth_views
 from django.conf import settings
 from django.conf.urls.static import static
 
@@ -19,6 +21,9 @@ urlpatterns = [
     # 1. 관리자 및 기본 로그인
     # ------------------------------------------------------------------
     path('admin/', admin.site.urls),
+    path('accounts/login/', auth_views.LoginView.as_view(authentication_form=signup.LoginForm), name='login'),
+    path('accounts/signup/', signup.signup, name='signup'),
+    path('accounts/signup/done/', signup.signup_done, name='signup_done'),
     path('accounts/', include('django.contrib.auth.urls')),
     path('login-success/', views.login_success, name='login_success'),
 
@@ -109,6 +114,8 @@ urlpatterns = [
 
     # [사용자 관리]
     path('system/user/', views.user_manage, name='user_manage'),
+    path('system/signup-requests/', signup.signup_requests, name='signup_requests'),
+    path('system/signup-requests/<int:pk>/decide/', signup.signup_decide, name='signup_decide'),
     path('system/user/create/', views.user_create, name='user_create'),
     path('system/user/update/', views.user_update, name='user_update'),
     path('system/user/delete/', views.user_delete, name='user_delete'),

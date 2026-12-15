@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from .models import MeetingDecision, MeetingTask, MeetingTopic
+from .models import MeetingDecision, MeetingGuest, MeetingTask, MeetingTopic
 
 MAX_ROWS = 60
 
@@ -62,7 +62,28 @@ def posted_rows(raw):
             'assignee_name': _text(row.get('assignee_name'), 60),
             'due': due, 'done': bool(row.get('done')),
         })
-    return {'topics': topics, 'decisions': decisions, 'tasks': tasks}
+    guests = []
+    for row in listed('guests'):
+        if not isinstance(row, dict):
+            continue
+        guest = {'company': _text(row.get('company'), 60), 'name': _text(row.get('name'), 40), 'title': _text(row.get('title'), 40)}
+        if guest['company'] or guest['name']:
+            guests.append(guest)
+    return {'topics': topics, 'decisions': decisions, 'tasks': tasks, 'guests': guests}
+
+
+def guest_label(guest):
+    """'홍길동 부장 (경신)' 모양. guest는 dict나 MeetingGuest."""
+    get = guest.get if isinstance(guest, dict) else lambda key: getattr(guest, key)
+    who = ' '.join(part for part in (get('name'), get('title')) if part)
+    if who and get('company'):
+        return f"{who} ({get('company')})"
+    return who or get('company')
+
+
+def guest_text(rows):
+    """메일·인쇄에 쓰는 외부 참석자 글."""
+    return ', '.join(guest_label(guest) for guest in rows['guests'])[:1000]
 
 
 def agenda_text(rows):
@@ -78,6 +99,9 @@ def save_rows(meeting, rows, user, staff_names):
     meeting.decisions.all().delete()
     MeetingDecision.objects.bulk_create([
         MeetingDecision(meeting=meeting, order=i, text=text) for i, text in enumerate(rows['decisions'])])
+
+    meeting.guests.all().delete()
+    MeetingGuest.objects.bulk_create([MeetingGuest(meeting=meeting, order=i, **guest) for i, guest in enumerate(rows['guests'])])
 
     existing = {task.pk: task for task in meeting.tasks.all()}
     now = timezone.now()
@@ -103,12 +127,15 @@ def save_rows(meeting, rows, user, staff_names):
 def form_rows(meeting):
     """작성 화면에 깔아 줄 칸 내용. 칸이 생기기 전에 적은 안건 글은 한 줄씩 안건으로 옮겨 보여 준다."""
     if not meeting:
-        return {'topics': [], 'decisions': [], 'tasks': []}
+        return {'topics': [], 'decisions': [], 'tasks': [], 'guests': []}
+    guests = [{'company': g.company, 'name': g.name, 'title': g.title} for g in meeting.guests.all()] if meeting.pk else []
+    if not guests and (meeting.other_attendees or '').strip():      # 명단 칸이 생기기 전에 글로 적은 것은 이름 칸으로 옮겨 보여 준다
+        guests = [{'company': '', 'name': piece.strip()[:40], 'title': ''} for piece in meeting.other_attendees.split(',') if piece.strip()]
     topics = [{'title': t.title, 'notes': t.notes} for t in meeting.topics.all()] if meeting.pk else []
     if not topics and (meeting.agenda or '').strip():
         topics = [{'title': line.strip()[:200], 'notes': ''} for line in meeting.agenda.splitlines() if line.strip()]
     return {
-        'topics': topics,
+        'topics': topics, 'guests': guests,
         'decisions': [d.text for d in meeting.decisions.all()] if meeting.pk else [],
         'tasks': [{'id': t.pk, 'text': t.text, 'assignee_id': t.assignee_id, 'assignee_name': t.assignee_name,
                    'due': t.due_date.isoformat() if t.due_date else '', 'done': t.done} for t in meeting.tasks.all()] if meeting.pk else [],
@@ -117,6 +144,8 @@ def form_rows(meeting):
 
 def can_toggle(user, task):
     """완료 표시는 담당자, 회의 작성자, 관리자가 한다."""
+    if not user.is_authenticated:
+        return False
     return user.is_superuser or task.assignee_id == user.pk or task.meeting.author_id == user.pk
 
 
@@ -128,7 +157,7 @@ def view_rows(meeting, user):
         task.overdue = bool(not task.done and task.due_date and task.due_date < today)
         task.can_toggle = can_toggle(user, task)
     return {'topics': list(meeting.topics.all()), 'decisions': list(meeting.decisions.all()), 'tasks': tasks,
-            'tasks_done': sum(1 for task in tasks if task.done)}
+            'tasks_done': sum(1 for task in tasks if task.done), 'guests': [guest_label(guest) for guest in meeting.guests.all()]}
 
 
 @require_POST

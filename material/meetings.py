@@ -25,7 +25,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import meeting_items
+from . import meeting_guest, meeting_items
 from .models import Meeting, MeetingComment, MeetingDecision, MeetingImage, MeetingTask, MeetingTopic
 
 logger = logging.getLogger(__name__)
@@ -249,7 +249,8 @@ def meeting_edit(request, pk=None):
             'title': title[:120], 'meeting_at': when, 'place': request.POST.get('place', '').strip()[:80],
             'agenda': meeting_items.agenda_text(rows) if rows is not None else request.POST.get('agenda', '').strip(), 'body': body,
             'status': 'DONE' if request.POST.get('status') == 'DONE' else 'PLANNED',
-            'other_attendees': request.POST.get('other_attendees', '').strip()[:200],
+            'other_attendees': (meeting_items.guest_text(rows) if rows is not None
+                                else request.POST.get('other_attendees', '').strip()[:200]),
             'extra_emails': ', '.join(emails) if not wrong else request.POST.get('extra_emails', '').strip(),
         }
         if error:
@@ -283,17 +284,27 @@ def meeting_edit(request, pk=None):
         'meeting_at_value': when_value, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
 
 
+def _can_delete_comment(user, comment, meeting):
+    """본인 의견은 본인이, 비회원이 남긴 의견은 회의 작성자가 지운다. 관리자는 모두."""
+    if not user.is_authenticated:
+        return False
+    return user.is_superuser or comment.author_id == user.pk or (comment.author_id is None and meeting.author_id == user.pk)
+
+
 def _detail_context(request, meeting):
     comments = list(meeting.comments.select_related('author', 'author__profile'))
     for comment in comments:
-        comment.author_name = person_name(comment.author)
-        comment.can_delete = request.user.is_superuser or comment.author_id == request.user.pk
+        comment.author_name = f'{comment.guest_name} (비회원)' if comment.guest_name else person_name(comment.author)
+        comment.can_delete = _can_delete_comment(request.user, comment, meeting)
     attendees = list(meeting.attendees.select_related('profile'))
     rows = meeting_items.view_rows(meeting, request.user)
     return {
         **rows, 'structured': bool(rows['topics'] or rows['decisions'] or rows['tasks']),
+        'guests': rows['guests'] or ([meeting.other_attendees.strip()] if meeting.other_attendees.strip() else []),
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),
-        'author_name': person_name(meeting.author),
+        'author_name': person_name(meeting.author), 'body_html': meeting.body,
+        'guest_link': meeting_guest.gate_url(request, meeting) if meeting.guest_key else '',
+        'guest_open': meeting_guest.link_open(meeting), 'guest_until': meeting_guest.expires_at(meeting),
         'attendees': [{'label': person_label(u), 'has_email': bool(u.email)} for u in attendees],
         'no_email': [person_name(u) for u in attendees if not u.email],
         'mail_count': len({u.email.lower() for u in attendees if u.email} | {e.lower() for e in parse_emails(meeting.extra_emails)[0]}),
@@ -344,8 +355,8 @@ def meeting_comment(request, pk):
 @internal_required
 @require_POST
 def meeting_comment_delete(request, pk):
-    comment = get_object_or_404(MeetingComment, pk=pk)
-    if request.user.is_superuser or comment.author_id == request.user.pk:
+    comment = get_object_or_404(MeetingComment.objects.select_related('meeting'), pk=pk)
+    if _can_delete_comment(request.user, comment, comment.meeting):
         comment.delete()
     else:
         messages.error(request, '본인이 쓴 의견만 지울 수 있습니다.')
@@ -353,28 +364,61 @@ def meeting_comment_delete(request, pk):
 
 
 # ── 소집 메일 ──
+WEEKDAYS = '월화수목금토일'
+
+
 def invite_body(meeting, link, sender):
-    rows = [('회의명', meeting.title),
-            ('일시', timezone.localtime(meeting.meeting_at).strftime('%Y-%m-%d (%a) %H:%M') if meeting.meeting_at else '미정'),
-            ('장소', meeting.place or '-'), ('소집자', sender), ('참석자', attendee_text(meeting) or '-')]
-    cells = ''.join(
-        f'<tr><td style="padding:8px 12px;background:#f8f9fa;font-weight:600;width:90px;border:1px solid #e5e7eb;font-size:13px;color:#374151;">{escape(k)}</td>'
-        f'<td style="padding:8px 12px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{escape(v)}</td></tr>' for k, v in rows)
-    agenda = escape(meeting.agenda or '(안건이 아직 없습니다)').replace('\n', '<br>')
-    return f'''
-    <div style="font-family:'Malgun Gothic',sans-serif;max-width:600px;margin:0 auto;">
-        <div style="background:#7f1d1d;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">
-            <h3 style="margin:0;font-size:16px;">회의 소집 안내</h3>
-        </div>
-        <div style="border:1px solid #e5e7eb;border-top:none;border-radius:0 0 8px 8px;padding:16px;">
-            <table style="border-collapse:collapse;width:100%;">{cells}</table>
-            <p style="margin:16px 0 6px;font-size:13px;font-weight:600;color:#374151;">안건</p>
-            <div style="padding:12px;border:1px solid #e5e7eb;border-radius:6px;font-size:13px;line-height:1.7;color:#111827;">{agenda}</div>
-            <p style="margin:16px 0 0;font-size:13px;color:#374151;">회의 전에 아래 주소에서 안건을 확인하고 의견을 남겨 주세요.</p>
-            <p style="margin:6px 0 0;font-size:13px;"><a href="{escape(link, quote=True)}">{escape(link)}</a></p>
-        </div>
-        <p style="color:#9ca3af;font-size:11px;margin-top:12px;text-align:center;">JEM SCM 시스템에서 자동 발송된 메일입니다.</p>
-    </div>'''
+    """소집 메일. 메일 프로그램마다 그리는 방식이 달라 표로만 짠다 (아웃룩은 둥근 모서리·div 여백을 무시하고, 어두운 화면에서는 색을 뒤집는다)."""
+    if meeting.meeting_at:
+        at = timezone.localtime(meeting.meeting_at)
+        when = f'{at.month}월 {at.day}일 ({WEEKDAYS[at.weekday()]}) {at:%H:%M}'
+    else:
+        when = '일시 미정'
+    topics = [topic.title for topic in meeting.topics.all()] if meeting.pk else []
+    if not topics:
+        topics = [line.strip() for line in (meeting.agenda or '').splitlines() if line.strip()]
+    font = "font-family:'Malgun Gothic','맑은 고딕',sans-serif;"
+    label = f'{font}font-size:12px;color:#6b7280;padding:7px 0;width:64px;vertical-align:top;'
+    value = f'{font}font-size:14px;color:#111827;padding:7px 0;line-height:1.6;'
+    info = ''.join(f'<tr><td style="{label}">{escape(k)}</td><td style="{value}">{escape(v)}</td></tr>' for k, v in (
+        ('일시', when), ('장소', meeting.place or '미정'), ('소집자', sender), ('참석자', attendee_text(meeting) or '-')))
+    if topics:
+        agenda = ''.join(
+            f'<tr><td style="{font}font-size:13px;font-weight:bold;color:#8b0000;padding:6px 0;width:26px;vertical-align:top;">{i}</td>'
+            f'<td style="{font}font-size:14px;color:#111827;padding:6px 0;line-height:1.6;">{escape(title)}</td></tr>' for i, title in enumerate(topics, 1))
+    else:
+        agenda = f'<tr><td style="{font}font-size:13px;color:#6b7280;padding:6px 0;">안건이 아직 없습니다.</td></tr>'
+    href = escape(link, quote=True)
+    return f"""
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f3f4f6" style="background-color:#f3f4f6;">
+<tr><td align="center" style="padding:28px 12px;">
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:600px;max-width:100%;background-color:#ffffff;border:1px solid #e5e7eb;">
+    <tr><td height="4" bgcolor="#8b0000" style="height:4px;line-height:4px;font-size:0;background-color:#8b0000;">&nbsp;</td></tr>
+    <tr><td style="padding:28px 32px 6px;{font}font-size:12px;font-weight:bold;letter-spacing:1px;color:#8b0000;">회의 소집 안내</td></tr>
+    <tr><td style="padding:0 32px 20px;{font}font-size:22px;font-weight:bold;line-height:1.4;color:#111827;">{escape(meeting.title)}</td></tr>
+    <tr><td style="padding:0 32px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb;">
+        <tr><td style="padding:10px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{info}</table></td></tr>
+      </table>
+    </td></tr>
+    <tr><td style="padding:22px 32px 4px;{font}font-size:12px;font-weight:bold;color:#6b7280;">안건</td></tr>
+    <tr><td style="padding:0 32px 8px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{agenda}</table></td></tr>
+    <tr><td style="padding:18px 32px 8px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td bgcolor="#8b0000" style="background-color:#8b0000;padding:12px 26px;">
+          <a href="{href}" style="{font}font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none;">안건 확인하고 의견 남기기</a>
+        </td>
+      </tr></table>
+    </td></tr>
+    <tr><td style="padding:6px 32px 28px;{font}font-size:12px;line-height:1.7;color:#6b7280;">
+      단추가 눌리지 않으면 이 주소를 여세요.<br><a href="{href}" style="color:#6b7280;">{escape(link)}</a>
+    </td></tr>
+  </table>
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;">
+    <tr><td align="center" style="padding:14px 0 0;{font}font-size:11px;color:#9ca3af;">진영전기(주) · JEM 업무 시스템에서 자동으로 보낸 메일입니다.</td></tr>
+  </table>
+</td></tr>
+</table>"""
 
 
 def send_invites(meeting, link, sender):
@@ -418,7 +462,8 @@ def meeting_invite(request, pk):
     if not can_manage(request.user, meeting):
         messages.error(request, '작성자만 소집 메일을 보낼 수 있습니다.')
         return redirect('material:meeting_detail', pk=pk)
-    link = request.build_absolute_uri(reverse('material:meeting_detail', args=[pk]))
+    meeting_guest.ensure_key(meeting)                       # 메일의 링크는 계정이 없는 사람도 이 회의만 볼 수 있는 주소다
+    link = meeting_guest.gate_url(request, meeting)
     sent, failed, missing = send_invites(meeting, link, person_name(request.user))
     if sent:
         Meeting.objects.filter(pk=pk).update(invited_at=timezone.now())
