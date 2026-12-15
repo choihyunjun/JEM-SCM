@@ -1548,10 +1548,26 @@ def reregister_erp_price(request, trx_id):
         logger.info('[단가재반영] trx=%s part=%s qty=%s wh=%s vendor=%s po=%s-%s mode=%s price=%s old_erp=%s by=%s',
                     trx.id, trx.part.part_no, quantity, warehouse_code, vendor.erp_code, erp_order_no,
                     erp_order_seq, price_mode, unit_price, erp_no, request.user.get_username())
-        if not reg_ok:
-            return JsonResponse({'success': True, 'pending': True, 'unit_price': unit_price,
-                                 'message': f'ERP 재반영 요청을 저장했습니다 (단가 {unit_price:,}원). ERP 입고 연동 관리에서 결과를 확인해 주세요.'})
         action = '재반영' if erp_no else '등록'
+        if not reg_ok:
+            # 저장이 끝나면(위 블록을 나오면) ERP 전송이 바로 이어서 실행된다. 그 결과를 다시 읽어 그대로 알려 준다.
+            if job:
+                job.refresh_from_db()
+            status = job.status if job else ''
+            if status == 'SUCCESS':
+                reg_ok, reg_no = True, job.erp_no
+            elif status in ('REVIEW', 'FAILED', 'RUNNING'):
+                return JsonResponse({'success': False, 'changed': True, 'error':
+                    f'ERP {action} 결과를 확인하지 못했습니다: {job.message or "응답 없음"} '
+                    f'(단가 {unit_price:,}원). ERP 입고 연동 관리에서 이 건을 확인해 주세요.'})
+            else:
+                waiting = job.depends_on if job else None
+                if waiting:
+                    waiting.refresh_from_db()
+                reason = (f'기존 ERP 입고({waiting.erp_no}) 삭제가 끝나지 않았습니다: {waiting.message or waiting.get_status_display()}'
+                          if waiting and waiting.status != 'SUCCESS' else '아직 ERP로 전송되지 않았습니다')
+                return JsonResponse({'success': True, 'pending': True, 'unit_price': unit_price,
+                                     'message': f'ERP {action} 대기 중입니다 (단가 {unit_price:,}원). {reason}. ERP 입고 연동 관리에서 결과를 확인해 주세요.'})
         return JsonResponse({'success': True, 'unit_price': unit_price,
                              'message': f'ERP 단가 {action} 완료 (단가 {unit_price:,}원, ERP번호: {reg_no})',
                              'new_erp_no': reg_no})

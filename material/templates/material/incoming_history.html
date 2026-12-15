@@ -654,7 +654,8 @@ async function runPricePreview() {
                 tr.querySelector('.pp-check').disabled = true;     // 끝난 줄은 다시 보내지 않는다
                 result.className = 'small pp-result text-success'; result.textContent = data.message;
             } else {
-                result.className = 'small pp-result text-danger'; result.textContent = '실패: ' + data.error;
+                if (data.changed) { pricePreviewChanged = true; tr.querySelector('.pp-check').disabled = true; }   // ERP로 이미 보냈다: 다시 보내지 않는다
+                result.className = 'small pp-result text-danger'; result.textContent = (data.changed ? '확인 필요: ' : '실패: ') + data.error;
             }
         } catch (err) {
             result.className = 'small pp-result text-danger'; result.textContent = '오류: ' + err;
@@ -771,7 +772,8 @@ async function runManualPrices() {
                 input.disabled = true;      // 끝난 줄은 다시 보내지 않는다
                 result.className = 'small mp-result text-success'; result.textContent = data.message;
             } else {
-                result.className = 'small mp-result text-danger'; result.textContent = '실패: ' + data.error;
+                if (data.changed) { manualPriceChanged = true; input.disabled = true; }   // ERP로 이미 보냈다: 다시 보내지 않는다
+                result.className = 'small mp-result text-danger'; result.textContent = (data.changed ? '확인 필요: ' : '실패: ') + data.error;
             }
         } catch (err) {
             result.className = 'small mp-result text-danger'; result.textContent = '오류: ' + err;
@@ -838,6 +840,7 @@ function applyPriceFromModal() {
     postReregister(id, body)
     .then(data => {
         if (data.success) { alert(data.message); location.reload(); return; }
+        if (data.changed) { alert('확인 필요: ' + data.error); location.reload(); return; }   // ERP로 이미 보냈다
         alert('실패: ' + data.error);
         btn.disabled = false; btn.innerHTML = label;
     })
