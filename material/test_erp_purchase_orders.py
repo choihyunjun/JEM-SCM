@@ -195,7 +195,7 @@ class OrderPageTests(TestCase):
         html = resin_order(request).content.decode()
         self.assertIn('발주 잔량', html)
         self.assertIn('PO2612000067', html)              # 행에 마우스를 올리면 보이는 발주 내역
-        self.assertIn('발주로 채워짐', html)
+        self.assertIn('발주 완료', html)
         self.assertIn('data-states="short ordered po"', html)   # 상태 단추가 거르는 기준
         self.assertIn('id="roVendor"', html)
         self.assertIn('data-state="late"', html)

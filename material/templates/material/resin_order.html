@@ -27,8 +27,8 @@
     const q = document.getElementById('roQ'), vendor = document.getElementById('roVendor'), resin = document.getElementById('roResin');
     const group = document.getElementById('roGroup'), reset = document.getElementById('roReset'), excel = document.getElementById('roExcel');
     const chips = Array.from(document.querySelectorAll('#roStates .ry-chip')), heads = Array.from(root.querySelectorAll('th[data-sort]'));
-    const NUMBERS = ['avg', 'stock', 'short', 'po'];
-    const columns = items.length ? items[0].children.length : 10;
+    const NUMBERS = ['month', 'avg', 'stock', 'cover', 'short', 'po'];
+    const columns = items.length ? items[0].children.length : 13;
     const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것']];
     let okOpen = false;                                   // 충분한 것은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
     const tip = document.createElement('div'); tip.className = 'ro-tip d-none'; document.body.appendChild(tip);   // 현재고에 마우스를 올리면 창고별 재고
@@ -172,8 +172,8 @@
     chips.forEach(chip => chip.addEventListener('click', () => { state = chip.dataset.state; apply(); }));
     heads.forEach(th => th.addEventListener('click', () => {
         const key = th.dataset.sort;
-        if (sortKey !== key) { sortKey = key; sortAsc = !NUMBERS.includes(key) || key === 'stock'; }   // 숫자는 큰 것부터, 글자·현재고는 작은 것부터
-        else if (sortAsc === (!NUMBERS.includes(key) || key === 'stock')) { sortAsc = !sortAsc; }
+        if (sortKey !== key) { sortKey = key; sortAsc = !NUMBERS.includes(key) || key === 'stock' || key === 'cover'; }   // 숫자는 큰 것부터, 글자·현재고는 작은 것부터
+        else if (sortAsc === (!NUMBERS.includes(key) || key === 'stock' || key === 'cover')) { sortAsc = !sortAsc; }
         else { sortKey = ''; }                                                                                        // 세 번째 누르면 원래 순서
         apply();
     }));
