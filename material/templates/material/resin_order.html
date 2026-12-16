@@ -16,7 +16,11 @@
         </form>
     </div>
 
-    <div class="ry-card" style="margin-top: 0;">{% include 'material/resin_yield_order.html' %}</div>
+    <div class="ry-tabs" id="roTabs" role="tablist" style="margin-top: 0;">
+        <button type="button" role="tab" data-view="" class="active">사내 사용 <span class="cnt">{{ order.rows|length }}</span></button>
+        <button type="button" role="tab" data-view="supply">사급 · 판매 <span class="cnt">{{ order.supply_rows|length }}</span></button>
+    </div>
+    <div class="ry-card" style="margin-top: 12px;">{% include 'material/resin_yield_order.html' %}</div>
 </div>
 
 <div class="modal fade" id="roPick" tabindex="-1" aria-labelledby="roPickTitle" aria-hidden="true">
@@ -49,12 +53,13 @@
     const chips = Array.from(document.querySelectorAll('#roStates .ry-chip')), heads = Array.from(root.querySelectorAll('th[data-sort]'));
     const NUMBERS = ['month', 'avg', 'stock', 'cover', 'short', 'po'];
     const columns = items.length ? items[0].children.length : 13;
-    const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것'], ['supply', '사급 · 판매 품목']];
-    const opened = { ok: false, supply: false };          // 충분한 것과 사급·판매 품목은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
-    chips.forEach(chip => {                               // 단추의 건수는 표에 있는 줄로 센다
-        const key = chip.dataset.state;
-        chip.querySelector('.n').textContent = items.filter(row => !key || row.dataset.states.split(' ').includes(key)).length;
-    });
+    const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것']];
+    const opened = { ok: false };                         // 충분한 것은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
+    const tabs = Array.from(document.querySelectorAll('#roTabs button')), detail = document.getElementById('roDetail');
+    let view = '';                                        // '' 사내 사용, 'supply' 사급 · 판매 (거래처로 나간 원재료)
+    let detailed = false;                                 // 평소에는 꼭 볼 칸만, 자세히를 켜면 모든 칸
+    try { detailed = localStorage.getItem('roDetail') === '1'; } catch (error) { /* 저장소를 못 쓰면 기본값 */ }
+    const inView = row => (row.dataset.section === 'supply') === (view === 'supply');
     const tip = document.createElement('div'); tip.className = 'ro-tip d-none'; document.body.appendChild(tip);   // 현재고에 마우스를 올리면 창고별 재고
     body.addEventListener('mouseover', event => {
         const cell = event.target.closest('td.stk'), places = cell && cell.querySelector('.wh');
@@ -75,12 +80,12 @@
     }
     // 업체·재질은 창을 띄워 여러 개를 고른다. 고를 수 있는 것은 표에 있는 것만, 건수와 함께
     const EMPTY = { vendor: '업체 없음', resin: '미분류' }, WORDS = { vendor: ['업체', '곳'], resin: ['재질', '개'] };
-    const picked = { vendor: [], resin: [] }, options = {};
-    ['vendor', 'resin'].forEach(kind => {
+    const picked = { vendor: [], resin: [] };
+    function optionsOf(kind) {                             // 지금 보는 탭에 있는 것만
         const counts = {};
-        items.forEach(row => { const name = row.dataset[kind] || EMPTY[kind]; counts[name] = (counts[name] || 0) + 1; });
-        options[kind] = Object.keys(counts).sort((x, y) => x.localeCompare(y, 'ko')).map(name => [name, counts[name]]);
-    });
+        items.filter(inView).forEach(row => { const name = row.dataset[kind] || EMPTY[kind]; counts[name] = (counts[name] || 0) + 1; });
+        return Object.keys(counts).sort((x, y) => x.localeCompare(y, 'ko')).map(name => [name, counts[name]]);
+    }
     const pick = document.getElementById('roPick'), pickList = document.getElementById('roPickList'), pickQ = document.getElementById('roPickQ');
     let pickKind = 'vendor';
     function pickCount() {
@@ -90,7 +95,7 @@
     function openPick(kind) {
         pickKind = kind; pickQ.value = ''; pickList.textContent = '';
         document.getElementById('roPickTitle').textContent = WORDS[kind][0] + ' 고르기';
-        options[kind].forEach(([name, count]) => {
+        optionsOf(kind).forEach(([name, count]) => {
             const label = document.createElement('label'), box = document.createElement('input');
             const text = document.createElement('span'), number = document.createElement('span');
             label.className = 'ro-opt'; label.dataset.name = name.toLowerCase();
@@ -116,7 +121,7 @@
 
     function matches(row) {
         const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);       // 띄어 쓴 낱말은 모두 들어 있어야 한다
-        return words.every(word => row.dataset.search.includes(word))
+        return inView(row) && words.every(word => row.dataset.search.includes(word))
             && ['vendor', 'resin'].every(kind => !picked[kind].length || picked[kind].includes(row.dataset[kind] || EMPTY[kind]))
             && (!state || row.dataset.states.split(' ').includes(state));
     }
@@ -139,7 +144,7 @@
         const key = group.value, empty = key === 'vendor' ? '업체 없음' : '미분류';
         const filtered = q.value.trim() || picked.vendor.length || picked.resin.length || state;
         const total = (rows, name) => kg(rows.reduce((t, row) => t + Number(row.dataset[name]), 0)) + ' kg';
-        if (!key) SECTIONS.forEach(([section, label]) => {
+        if (!key && view !== 'supply') SECTIONS.forEach(([section, label]) => {
             const rows = shown.filter(row => row.dataset.section === section);
             if (!rows.length) return;
             const fold = section in opened, open = !fold || opened[section] || !!filtered;
@@ -156,12 +161,12 @@
                 sum.appendChild(document.createTextNode(text));
                 const strong = document.createElement('b'); strong.textContent = value; sum.appendChild(strong);
             });
-            if (section === 'supply') sum.textContent = '거래처로 나간 원재료 · 사용량 칸은 거래처 출고량, 평균은 최근 {{ order.supply_months }}개월 · 현재고는 모든 창고';
             cell.appendChild(sum);
             if (fold && !filtered) { const toggle = document.createElement('span'); toggle.className = 'tg'; toggle.textContent = open ? '접기 ▲' : '펼치기 ▼'; cell.appendChild(toggle); }
             head.appendChild(cell); body.insertBefore(head, none);
             rows.forEach(row => { row.classList.toggle('d-none', !open); body.insertBefore(row, none); });
         });
+        if (!key && view === 'supply') shown.forEach(row => { row.classList.remove('d-none'); body.insertBefore(row, none); });
         const sets = {};
         shown.forEach(row => { const name = key ? (row.dataset[key] || empty) : ''; (sets[name] = sets[name] || []).push(row); });
         if (key) Object.keys(sets).sort((x, y) => x.localeCompare(y, 'ko')).forEach(name => {
@@ -187,7 +192,16 @@
         document.getElementById('roShown').textContent = shown.length;
         document.getElementById('roShort').textContent = kg(shown.reduce((t, row) => t + Number(row.dataset.short), 0));
         document.getElementById('roPo').textContent = kg(shown.reduce((t, row) => t + Number(row.dataset.po), 0));
-        chips.forEach(chip => chip.classList.toggle('on', chip.dataset.state === state));
+        chips.forEach(chip => {                               // 단추의 건수는 지금 보는 탭의 줄로 센다
+            const name = chip.dataset.state;
+            chip.classList.toggle('on', name === state);
+            chip.classList.toggle('d-none', view === 'supply' && name === 'need');
+            chip.querySelector('.n').textContent = items.filter(row => inView(row) && (!name || row.dataset.states.split(' ').includes(name))).length;
+        });
+        tabs.forEach(tab => { tab.classList.toggle('active', tab.dataset.view === view); tab.setAttribute('aria-selected', tab.dataset.view === view); });
+        root.classList.toggle('ro-supply', view === 'supply'); root.classList.toggle('ro-simple', !detailed);
+        detail.classList.toggle('on', detailed); detail.setAttribute('aria-pressed', detailed);
+        excel.classList.toggle('d-none', view === 'supply');   // 엑셀은 사내 사용 목록만 담는다
         [[vendor, 'vendor'], [resin, 'resin']].forEach(([button, kind]) => {
             const list = picked[kind];
             button.classList.toggle('on', list.length > 0);
@@ -201,12 +215,13 @@
         [['q', q.value.trim()], ['vendor', picked.vendor.join('|')], ['resin', picked.resin.join('|')], ['state', state], ['group', group.value],
          ['sort', sortKey ? sortKey + (sortAsc ? '' : '-') : '']].forEach(([name, value]) => { if (value) params.set(name, value); });
         const month = new URLSearchParams(location.search).get('month');
-        const query = (month ? 'month=' + month + (params.toString() ? '&' : '') : '') + params.toString();
+        const kept = new URLSearchParams(params); if (view) kept.set('view', view);
+        const query = (month ? 'month=' + month + (kept.toString() ? '&' : '') : '') + kept.toString();
         history.replaceState(null, '', location.pathname + (query ? '?' + query : ''));
         excel.href = excel.dataset.base + (params.toString() ? '&' + params.toString() : '');
         document.querySelectorAll('.ro-keep').forEach(input => input.remove());
         const form = document.getElementById('roMonthForm');
-        params.forEach((value, name) => {
+        kept.forEach((value, name) => {
             const input = document.createElement('input');
             input.type = 'hidden'; input.name = name; input.value = value; input.className = 'ro-keep';
             form.appendChild(input);
@@ -215,9 +230,10 @@
 
     // 주소에 남아 있던 조건으로 시작한다
     const start = new URLSearchParams(location.search);
+    if (start.get('view') === 'supply') view = 'supply';
     q.value = start.get('q') || '';
     ['vendor', 'resin'].forEach(kind => {
-        const names = options[kind].map(option => option[0]);
+        const names = optionsOf(kind).map(option => option[0]);
         picked[kind] = (start.get(kind) || '').split('|').filter(name => names.includes(name));
     });
     if (Array.from(group.options).some(option => option.value === (start.get('group') || ''))) group.value = start.get('group') || '';
@@ -226,6 +242,17 @@
     if (heads.some(th => th.dataset.sort === sorted.replace(/-$/, ''))) { sortKey = sorted.replace(/-$/, ''); sortAsc = !sorted.endsWith('-'); }
 
     q.addEventListener('input', apply);
+    tabs.forEach(tab => tab.addEventListener('click', () => {      // 탭을 바꾸면 그 탭에 없는 조건은 지운다
+        view = tab.dataset.view;
+        ['vendor', 'resin'].forEach(kind => { const names = optionsOf(kind).map(option => option[0]); picked[kind] = picked[kind].filter(name => names.includes(name)); });
+        if (view === 'supply' && state === 'need') state = '';
+        apply();
+    }));
+    detail.addEventListener('click', () => {
+        detailed = !detailed;
+        try { localStorage.setItem('roDetail', detailed ? '1' : '0'); } catch (error) { /* 저장 못 해도 화면은 바뀐다 */ }
+        apply();
+    });
     group.addEventListener('change', apply);
     vendor.addEventListener('click', () => openPick('vendor'));
     resin.addEventListener('click', () => openPick('resin'));
