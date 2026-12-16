@@ -86,5 +86,48 @@
     .ry .ry-order-sum { font-size: .8rem; color: var(--ry-muted); } .ry .ry-order-sum b:not(.pill) { font-weight: 600; color: var(--ry-ink); }
     .ry .vtxt { font-size: .75rem; color: var(--ry-muted); margin-top: 3px; white-space: nowrap; }
     .ry .vtxt.late { color: #b91c1c; font-weight: 600; }
-    .ry table.ry-order td.first, .ry table.ry-order td.last, .ry table.ry-order td.r { white-space: nowrap; }
+    .ry table.ry-order td, .ry table.ry-order th { white-space: nowrap; }
+    .ry table.ry-order td { padding-top: 7px; padding-bottom: 7px; }
+    .ry table.ry-order thead tr.ro-h1 th { top: 0; height: 30px; padding-top: 6px; padding-bottom: 4px; }
+    .ry table.ry-order thead tr.ro-h2 th { top: 30px; padding-top: 2px; }
+    .ry table.ry-order thead th[rowspan] { vertical-align: bottom; padding-bottom: 8px; }
+    .ry table.ry-order thead th.grp { text-align: center; color: var(--ry-ink); border-bottom: 1px solid var(--ry-line); }
+    .ry table.ry-order thead th .hs { display: inline; font-size: .7rem; } .ry table.ry-order thead tr.ro-h2 th .hs, .ry table.ry-order thead th[rowspan] .hs { display: block; }
+    .ry table.ry-order .g { border-left: 1px solid var(--ry-line); padding-left: 14px; }
+    .ry table.ry-order td.nm { max-width: 250px; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; color: var(--ry-ink); }
+    .ry table.ry-order td.vd { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+    .ry table.ry-order td.sub { color: var(--ry-muted); }
+    .ry table.ry-order td.low { color: #b45309; font-weight: 600; }
+    .ry table.ry-order b.need { color: #b91c1c; }
+    .ry table.ry-order td.due, .ry table.ry-order td.rc { font-variant-numeric: tabular-nums; }
+    .ry table.ry-order td.due.late { color: #b91c1c; font-weight: 600; }
+    .ry table.ry-order .more { font-size: .75rem; color: var(--ry-muted); font-weight: 400; }
+    .ry table.ry-order .tag { display: inline-block; min-width: 58px; text-align: center; border-radius: 4px; padding: 1px 8px; font-size: .75rem; font-weight: 600; border: 1px solid transparent; }
+    .ry table.ry-order .tag.bad { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+    .ry table.ry-order .tag.warn { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+    .ry table.ry-order .tag.ok { color: var(--ry-muted); font-weight: 400; }
+    .ry table.ry-order .tag.done { min-width: 0; margin-left: 4px; border-color: #cbd5e1; color: #475569; background: #fff; }
+    .ry table.ry-order tr.ry-item:hover td { background: var(--ry-soft); }
+    @media (max-width: 1750px) {
+        .ry table.ry-order td, .ry table.ry-order th { padding-left: 6px; padding-right: 6px; }
+        .ry table.ry-order .g { padding-left: 9px; }
+        .ry table.ry-order td.nm { max-width: 170px; } .ry table.ry-order td.vd { max-width: 96px; }
+        .ry table.ry-order thead tr.ro-h2 th.wh .hs { display: none; }
+        .ry table.ry-order .tag { min-width: 0; padding: 1px 6px; }
+    }
+    .ry details.ro-foot summary { cursor: pointer; font-weight: 600; color: var(--ry-muted); list-style: none; display: inline-block; }
+    .ry details.ro-foot summary::after { content: ' ▼'; font-size: .6rem; } .ry details.ro-foot[open] summary::after { content: ' ▲'; }
+    .ry details.ro-foot[open] summary { margin-bottom: 4px; display: block; }
+    .ry select.ro-sel { height: 32px; max-width: 220px; padding: 0 28px 0 10px; font-size: .82rem; }
+    .ry select.ro-sel.on { border-color: #1f2937; color: var(--ry-ink); font-weight: 600; }
+    .ry .ro-reset { height: 32px; font-size: .8rem; }
+    .ry .ro-states { padding-top: 10px; padding-bottom: 10px; }
+    .ry .ro-states .ry-chip .n { margin-left: 4px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .75; }
+    .ry .ro-states .ry-chip:disabled { opacity: .45; }
+    .ry table.ry-order th[data-sort] { cursor: pointer; user-select: none; }
+    .ry table.ry-order th[data-sort]:hover { color: var(--ry-ink); }
+    .ry table.ry-order th.sorted { color: var(--ry-ink); }
+    .ry table.ry-order th.sorted::after { content: ' ▼'; font-size: .6rem; } .ry table.ry-order th.sorted.asc::after { content: ' ▲'; }
+    .ry table.ry-order tr.ro-group td { background: var(--ry-soft); font-size: .8rem; font-weight: 700; color: var(--ry-ink); padding-top: 9px; padding-bottom: 9px; border-top: 1px solid var(--ry-line); }
+    .ry table.ry-order tr.ro-group .sum { font-weight: 400; color: var(--ry-muted); margin-left: 10px; } .ry table.ry-order tr.ro-group .sum b { color: var(--ry-ink); }
 </style>

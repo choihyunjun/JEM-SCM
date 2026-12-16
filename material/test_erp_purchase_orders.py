@@ -196,7 +196,9 @@ class OrderPageTests(TestCase):
         self.assertIn('발주 잔량', html)
         self.assertIn('PO2612000067', html)              # 행에 마우스를 올리면 보이는 발주 내역
         self.assertIn('발주됨', html)
-        self.assertNotIn('납기 지난 발주', html)           # 지난 발주가 없으면 요약에 나오지 않는다
+        self.assertIn('data-states="short ordered po"', html)   # 상태 단추가 거르는 기준
+        self.assertIn('id="roVendor"', html)
+        self.assertIn('data-state="late"', html)
         self.assertNotIn('ERP 발주를 아직 받지 않았습니다', html)
         report, _ = self.rows()
         sheet = build_workbook(report, 2026, 12)['전체 원재료']
@@ -206,3 +208,30 @@ class OrderPageTests(TestCase):
         self.assertIn('PO2612000067', row[heads.index('발주 내역')])
         self.assertEqual(row[1], '부족 · 발주됨')
         self.assertNotIn('ZR1', [r[2] for r in build_workbook(report, 2026, 12)['발주 필요'].iter_rows(min_row=4, values_only=True)])
+
+    def test_states_tell_which_filter_buttons_a_row_belongs_to(self):
+        self.po('PO1', 'ZR1', 1000, 950)                 # 부족 40, 잔량 50 → 발주됨
+        self.po('PO2', 'ZR2', 30, due=date(2026, 12, 1))  # 재고 없음, 잔량 30 < 부족 100, 납기 지남
+        report, rows = self.rows()
+        self.assertEqual(rows['ZR1']['states'], 'short ordered po')
+        self.assertEqual(rows['ZR2']['states'], 'need empty po late')
+        self.assertEqual(rows['ZR3']['states'], '')
+        self.assertEqual((report['po_count'], report['po_kg'], report['short_kg']), (2, 80, 140))
+
+    def test_excel_filter_follows_the_conditions_chosen_on_screen(self):
+        from .resin_order import filter_rows
+        self.po('PO2612000067', 'ZR1', 1000, 950)
+        report, _ = self.rows()
+        rows = report['rows']
+        codes = lambda params: [r['material_part_no'] for r in filter_rows(rows, params)[0]]
+        self.assertEqual(codes({}), [r['material_part_no'] for r in rows])     # 조건이 없으면 그대로
+        self.assertEqual(codes({'state': 'need'}), ['ZR2'])
+        self.assertEqual(codes({'state': 'ordered'}), ['ZR1'])
+        self.assertEqual(codes({'q': 'po2612000067'}), ['ZR1'])                # 발주번호로도 찾는다
+        self.assertEqual(codes({'q': 'zr 3'}), ['ZR3'])                        # 낱말을 모두 가진 것만
+        self.assertEqual(codes({'vendor': '업체 없음'}), codes({}))               # 주거래처가 없는 품목
+        self.assertEqual(codes({'vendor': '없는 업체'}), [])
+        self.assertEqual(codes({'sort': 'stock-'}), ['ZR3', 'ZR1', 'ZR2'])
+        self.assertEqual(codes({'sort': 'stock'}), ['ZR2', 'ZR1', 'ZR3'])
+        self.assertEqual(codes({'state': '엉뚱한 값', 'sort': '엉뚱한 값'}), codes({}))
+        self.assertEqual(filter_rows(rows, {'q': 'ZR', 'state': 'need'})[1], '검색 zr · 발주 필요')

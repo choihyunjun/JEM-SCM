@@ -11,7 +11,7 @@
             <h1>원재료 발주</h1>
             <div class="ry-sub">최근 3개월 사용량과 현재 재고로 가린 발주할 원재료</div>
         </div>
-        <form method="get" class="d-flex align-items-center gap-2">
+        <form method="get" class="d-flex align-items-center gap-2" id="roMonthForm">
             <input type="month" name="month" value="{{ month }}" class="ry-ctl" onchange="this.form.submit()" aria-label="조회 월">
         </form>
     </div>
@@ -22,20 +22,127 @@
 <script>
 (function () {
     const root = document.querySelector('.ry');
-    const q = root.querySelector('.ry-q'), needOnly = document.getElementById('ryNeedOnly'), none = root.querySelector('.ry-nomatch');
+    const body = root.querySelector('table.ry-order tbody'), none = root.querySelector('.ry-nomatch');
     const items = Array.from(root.querySelectorAll('.ry-item'));
-    function apply() {
-        const word = q.value.trim().toLowerCase();
-        let shown = 0;
-        items.forEach(row => {
-            const ok = (!word || row.dataset.search.includes(word)) && (!needOnly.checked || row.dataset.need === '1');
-            row.classList.toggle('d-none', !ok);
-            if (ok) shown += 1;
-        });
-        none.classList.toggle('d-none', items.length === 0 || shown > 0);
+    const q = document.getElementById('roQ'), vendor = document.getElementById('roVendor'), resin = document.getElementById('roResin');
+    const group = document.getElementById('roGroup'), reset = document.getElementById('roReset'), excel = document.getElementById('roExcel');
+    const chips = Array.from(document.querySelectorAll('#roStates .ry-chip')), heads = Array.from(root.querySelectorAll('th[data-sort]'));
+    const NUMBERS = ['month', 'avg', 'stock', 'cover', 'short', 'po', 'rank'];
+    const columns = items.length ? items[0].children.length : 16;
+    let state = '', sortKey = '', sortAsc = false;
+
+    function kg(value) {
+        if (Math.abs(value) < 0.005) return '–';
+        if (Math.abs(value) >= 100) return Math.round(value).toLocaleString('en-US');
+        return Math.abs(value) >= 1 ? value.toFixed(1) : value.toFixed(2);
     }
+    // 고를 수 있는 업체·재질은 표에 있는 것만, 건수와 함께
+    function fill(select, key, empty) {
+        const counts = {};
+        items.forEach(row => { const name = row.dataset[key] || empty; counts[name] = (counts[name] || 0) + 1; });
+        Object.keys(counts).sort((x, y) => x.localeCompare(y, 'ko')).forEach(name => {
+            const option = document.createElement('option');
+            option.value = name; option.textContent = name + ' (' + counts[name] + ')';
+            select.appendChild(option);
+        });
+    }
+    fill(vendor, 'vendor', '업체 없음');
+    fill(resin, 'resin', '미분류');
+
+    function matches(row) {
+        const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);       // 띄어 쓴 낱말은 모두 들어 있어야 한다
+        return words.every(word => row.dataset.search.includes(word))
+            && (!vendor.value || (row.dataset.vendor || '업체 없음') === vendor.value)
+            && (!resin.value || (row.dataset.resin || '미분류') === resin.value)
+            && (!state || row.dataset.states.split(' ').includes(state));
+    }
+    function compare(x, y) {
+        if (!sortKey) return Number(x.dataset.rank) - Number(y.dataset.rank);
+        let a = x.dataset[sortKey], b = y.dataset[sortKey], result;
+        if (NUMBERS.includes(sortKey)) {
+            if (a === '' || b === '') { return a === b ? 0 : a === '' ? 1 : -1; }              // 값이 없는 행은 늘 아래
+            result = Number(a) - Number(b);
+        } else {
+            if (!a || !b) { return a === b ? 0 : !a ? 1 : -1; }
+            result = a.localeCompare(b, 'ko');
+        }
+        return (sortAsc ? result : -result) || Number(x.dataset.rank) - Number(y.dataset.rank);
+    }
+    function apply() {
+        const shown = items.filter(matches).sort(compare);
+        body.querySelectorAll('tr.ro-group').forEach(row => row.remove());
+        items.forEach(row => row.classList.add('d-none'));
+        const key = group.value, empty = key === 'vendor' ? '업체 없음' : '미분류';
+        const sets = {};
+        shown.forEach(row => { const name = key ? (row.dataset[key] || empty) : ''; (sets[name] = sets[name] || []).push(row); });
+        Object.keys(sets).sort((x, y) => x.localeCompare(y, 'ko')).forEach(name => {
+            const rows = sets[name];
+            if (key) {
+                const head = document.createElement('tr'), cell = document.createElement('td');
+                head.className = 'ro-group'; cell.colSpan = columns; cell.className = 'first';
+                const title = document.createElement('span'); title.textContent = name;
+                const sum = document.createElement('span'); sum.className = 'sum';
+                const need = rows.filter(row => row.dataset.need === '1').length;
+                [[rows.length + '종', ''], ['발주 필요 ', need], ['부족량 ', kg(rows.reduce((t, row) => t + Number(row.dataset.short), 0)) + ' kg'],
+                 ['발주 잔량 ', kg(rows.reduce((t, row) => t + Number(row.dataset.po), 0)) + ' kg']].forEach(([label, value], i) => {
+                    if (i) sum.appendChild(document.createTextNode(' · '));
+                    sum.appendChild(document.createTextNode(label));
+                    if (value !== '') { const strong = document.createElement('b'); strong.textContent = value; sum.appendChild(strong); }
+                });
+                cell.appendChild(title); cell.appendChild(sum); head.appendChild(cell);
+                body.insertBefore(head, none);
+            }
+            rows.forEach(row => { row.classList.remove('d-none'); body.insertBefore(row, none); });
+        });
+        none.classList.toggle('d-none', items.length === 0 || shown.length > 0);
+        document.getElementById('roShown').textContent = shown.length;
+        document.getElementById('roShort').textContent = kg(shown.reduce((t, row) => t + Number(row.dataset.short), 0));
+        document.getElementById('roPo').textContent = kg(shown.reduce((t, row) => t + Number(row.dataset.po), 0));
+        chips.forEach(chip => chip.classList.toggle('on', chip.dataset.state === state));
+        vendor.classList.toggle('on', !!vendor.value); resin.classList.toggle('on', !!resin.value); group.classList.toggle('on', !!group.value);
+        heads.forEach(th => { th.classList.toggle('sorted', th.dataset.sort === sortKey); th.classList.toggle('asc', th.dataset.sort === sortKey && sortAsc); });
+        const filtered = q.value.trim() || vendor.value || resin.value || state;
+        reset.classList.toggle('d-none', !(filtered || group.value || sortKey));
+        // 조건을 주소에 남겨 새로 고치거나 달을 바꿔도 유지하고, 엑셀도 같은 조건으로 받는다
+        const params = new URLSearchParams();
+        [['q', q.value.trim()], ['vendor', vendor.value], ['resin', resin.value], ['state', state], ['group', group.value],
+         ['sort', sortKey ? sortKey + (sortAsc ? '' : '-') : '']].forEach(([name, value]) => { if (value) params.set(name, value); });
+        const month = new URLSearchParams(location.search).get('month');
+        const query = (month ? 'month=' + month + (params.toString() ? '&' : '') : '') + params.toString();
+        history.replaceState(null, '', location.pathname + (query ? '?' + query : ''));
+        excel.href = excel.dataset.base + (params.toString() ? '&' + params.toString() : '');
+        document.querySelectorAll('.ro-keep').forEach(input => input.remove());
+        const form = document.getElementById('roMonthForm');
+        params.forEach((value, name) => {
+            const input = document.createElement('input');
+            input.type = 'hidden'; input.name = name; input.value = value; input.className = 'ro-keep';
+            form.appendChild(input);
+        });
+    }
+
+    // 주소에 남아 있던 조건으로 시작한다
+    const start = new URLSearchParams(location.search);
+    q.value = start.get('q') || '';
+    [[vendor, 'vendor'], [resin, 'resin'], [group, 'group']].forEach(([select, name]) => {
+        const value = start.get(name) || '';
+        if (Array.from(select.options).some(option => option.value === value)) select.value = value;
+    });
+    if (chips.some(chip => chip.dataset.state === start.get('state'))) state = start.get('state');
+    const sorted = start.get('sort') || '';
+    if (heads.some(th => th.dataset.sort === sorted.replace(/-$/, ''))) { sortKey = sorted.replace(/-$/, ''); sortAsc = !sorted.endsWith('-'); }
+
     q.addEventListener('input', apply);
-    needOnly.addEventListener('change', apply);
+    [vendor, resin, group].forEach(select => select.addEventListener('change', apply));
+    chips.forEach(chip => chip.addEventListener('click', () => { state = chip.dataset.state; apply(); }));
+    heads.forEach(th => th.addEventListener('click', () => {
+        const key = th.dataset.sort;
+        if (sortKey !== key) { sortKey = key; sortAsc = !NUMBERS.includes(key) || key === 'cover' || key === 'rank'; }   // 숫자는 큰 것부터, 글자·재고 개월수는 작은 것부터
+        else if (sortAsc === (!NUMBERS.includes(key) || key === 'cover' || key === 'rank')) { sortAsc = !sortAsc; }
+        else { sortKey = ''; }                                                                                        // 세 번째 누르면 원래 순서
+        apply();
+    }));
+    reset.addEventListener('click', () => { q.value = ''; vendor.value = ''; resin.value = ''; group.value = ''; state = ''; sortKey = ''; apply(); });
+    apply();
 })();
 </script>
 {% endblock %}

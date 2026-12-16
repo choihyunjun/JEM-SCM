@@ -145,6 +145,10 @@ def build_order_report(year, month, today=None):
             'po_late': any(l['late'] for l in po_lines),
             'receipt_date': receipt[0] if receipt else None, 'receipt_kg': receipt[1] if receipt else None,
         })
+    for r in rows:                                   # 화면·엑셀이 상태로 걸러 낼 때 쓰는 표시
+        r['states'] = ' '.join(key for key, on in (
+            ('need', r['need']), ('empty', r['status'] == EMPTY), ('short', r['status'] == SHORT),
+            ('ordered', r['ordered']), ('po', r['po_open_kg'] > 0), ('late', r['po_late'])) if on)
     rows.sort(key=lambda r: (STATUS_ORDER[r['status']],
                              r['cover_months'] if r['cover_months'] is not None else 0, -r['average_kg']))
     names = dict(Warehouse.objects.filter(code__in=STOCK_WAREHOUSES).values_list('code', 'name'))
@@ -158,10 +162,47 @@ def build_order_report(year, month, today=None):
         'need_count': sum(r['need'] for r in rows),
         'ordered_count': sum(r['ordered'] for r in rows),
         'late_count': sum(r['po_late'] for r in rows),
+        'po_count': sum(r['po_open_kg'] > 0 for r in rows),
+        'po_kg': sum(r['po_open_kg'] for r in rows),
         'po_synced_at': erp_purchase_orders.last_synced(),
-        'short_kg': sum(r['short_kg'] for r in rows),
+        'short_kg': sum(r['short_kg'] for r in rows if r['status'] != ENOUGH),
         'checked_at': timezone.localtime().strftime('%Y-%m-%d %H:%M'),
     }
+
+
+STATE_LABELS = {'need': '발주 필요', 'empty': '재고 없음', 'short': '부족', 'ordered': '발주됨', 'po': '발주 잔량 있음', 'late': '납기 지남'}
+SORT_KEYS = {'code': 'material_part_no', 'name': 'material_name', 'resin': 'resin', 'vendor': 'vendor', 'month': 'month_kg',
+             'avg': 'average_kg', 'stock': 'stock_kg', 'cover': 'cover_months', 'short': 'short_kg', 'po': 'po_open_kg',
+             'receipt': 'receipt_date'}
+
+
+def filter_rows(rows, params):
+    """화면에서 고른 조건(검색어·업체·재질·상태·정렬)을 엑셀에도 똑같이 건다. (걸러진 행, 조건 설명)을 돌려준다."""
+    words = (params.get('q') or '').lower().split()
+    vendor, resin, state = (params.get('vendor') or '').strip(), (params.get('resin') or '').strip(), params.get('state') or ''
+    notes = []
+    if words:
+        rows = [r for r in rows if all(word in ' '.join((r['material_part_no'], r['material_name'], r['resin'], r['vendor'], r['po_text'])).lower()
+                                       for word in words)]
+        notes.append('검색 ' + ' '.join(words))
+    if vendor:
+        rows = [r for r in rows if (r['vendor'] or '업체 없음') == vendor]
+        notes.append('업체 ' + vendor)
+    if resin:
+        rows = [r for r in rows if (r['resin'] or '미분류') == resin]
+        notes.append('재질 ' + resin)
+    if state in STATE_LABELS:
+        rows = [r for r in rows if state in r['states'].split()]
+        notes.append(STATE_LABELS[state])
+    sort = params.get('sort') or ''
+    key = SORT_KEYS.get(sort.rstrip('-'))
+    if key:
+        have = [r for r in rows if r[key] not in (None, '')]
+        rows = sorted(have, key=lambda r: r[key], reverse=sort.endswith('-')) + [r for r in rows if r[key] in (None, '')]
+    group = {'vendor': ('vendor', '업체 없음'), 'resin': ('resin', '미분류')}.get(params.get('group') or '')
+    if group:                                          # 묶어 보기: 같은 업체·재질끼리 붙여 놓는다 (안에서는 위 순서 그대로)
+        rows = sorted(rows, key=lambda r: r[group[0]] or group[1])
+    return rows, ' · '.join(notes)
 
 
 @wms_permission_required('can_wms_stock_view')
@@ -177,6 +218,7 @@ def resin_order(request):
 def resin_order_excel(request):
     year, month = _month_param(request)
     order = build_order_report(year, month)
+    order['rows'], order['filter_note'] = filter_rows(order['rows'], request.GET)
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     filename = f'원재료 재고·발주 점검 ({year}년 {month}월).xlsx'
     response['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(filename)}"
@@ -211,7 +253,8 @@ def build_workbook(order, year, month):
         _title(ws, len(headers), f'원재료 재고·발주 점검 - {title} ({year}년 {month}월)',
                f"사용량: ERP 생산출고 실적 · 평균: {'·'.join(month_labels)} · 재고: {order['checked_at']} 현재 "
                f"({', '.join(w['code'] for w in order['warehouses'])} 창고 합계) · 부족량 = 평균 한 달 사용량 − 재고"
-               f" · 발주 잔량 = ERP 발주 중 아직 안 들어온 양, 부족량을 채우면 '발주됨'")
+               f" · 발주 잔량 = ERP 발주 중 아직 안 들어온 양, 부족량을 채우면 '발주됨'"
+               + (f" · 조건: {order['filter_note']}" if order.get('filter_note') else ''))
         _header(ws, 3, headers)
         for i, r in enumerate(rows):
             row = 4 + i
