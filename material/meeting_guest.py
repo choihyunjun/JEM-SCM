@@ -16,7 +16,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .models import Meeting, MeetingComment, MeetingImage
+from . import meeting_files
+from .models import Meeting, MeetingComment, MeetingFile, MeetingImage
 
 VALID_DAYS = 14
 COMMENTS_PER_HOUR = 20             # 한 회의에 비회원 의견이 한 시간에 이보다 많이 달리면 잠시 받지 않는다
@@ -65,6 +66,7 @@ def _context(request, meeting):
     key = meeting.guest_key
     context.update({
         'guest_key': key, 'can_manage': False, 'attendee_text': attendee_text(meeting),
+        'files': meeting_files.file_rows(meeting, guest_key=key),
         # 그림 주소를 비회원용 주소로 바꾼다 (원래 주소는 내부 직원만 열 수 있다)
         'body_html': meeting.body.replace(f'src="{IMAGE_PATH}', f'src="{reverse("material:meeting_guest", args=[key])}image/'),
     })
@@ -131,6 +133,13 @@ def meeting_guest_image(request, key, pk):
     response['Cache-Control'] = 'private, max-age=3600'
     response['Referrer-Policy'] = 'same-origin'
     return response
+
+
+def meeting_guest_file(request, key, pk):
+    meeting = _find(key)
+    if not meeting:
+        return _closed(request)
+    return meeting_files.send(get_object_or_404(MeetingFile, pk=pk, meeting=meeting))   # 그 회의의 첨부만
 
 
 @require_POST

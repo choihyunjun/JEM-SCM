@@ -40,6 +40,11 @@
         .gv-task.is-done .text { color: #9ca3af; text-decoration: line-through; }
         .gv-task .who, .gv-task .due { font-size: 0.84rem; color: #6b7280; }
         .gv-task .due.is-late { color: #b91c1c; font-weight: 600; }
+        .gv-file { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 0.92rem; }
+        .gv-file i { color: #6b7280; }
+        .gv-file a { color: #111827; text-decoration: none; overflow-wrap: anywhere; }
+        .gv-file a:hover { text-decoration: underline; }
+        .gv-file .size { font-size: 0.8rem; color: #6b7280; white-space: nowrap; }
         .gv-comment { padding: 12px 0; border-bottom: 1px solid #eef1f4; }
         .gv-comment .who { font-weight: 600; font-size: 0.9rem; }
         .gv-comment .when { font-size: 0.76rem; color: #9ca3af; margin-left: 6px; }
@@ -117,6 +122,15 @@
     <div class="gv-card">
         <div class="gv-section">{% if structured %}기타 내용{% else %}회의 내용{% endif %}</div>
         <div class="mt-body">{{ body_html|safe }}</div>
+    </div>
+    {% endif %}
+
+    {% if files %}
+    <div class="gv-card">
+        <div class="gv-section">첨부 {{ files|length }}</div>
+        {% for item in files %}
+        <div class="gv-file"><i class="bi bi-paperclip"></i><a href="{{ item.url }}">{{ item.name }}</a><span class="size">{{ item.size }}</span></div>
+        {% endfor %}
     </div>
     {% endif %}
 

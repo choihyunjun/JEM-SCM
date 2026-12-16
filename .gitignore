@@ -19,3 +19,4 @@ db.sqlite3
 
 # 사용자 업로드 이미지 등
 media/
+private_files/

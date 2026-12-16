@@ -7,6 +7,19 @@
 <style>
     .mt-page { max-width: 1180px; }
     .mt-field label { font-size: 0.8rem; font-weight: 600; color: var(--erp-muted, #6b7280); margin-bottom: 0.3rem; display: block; }
+    .mt-file { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 0.9rem; cursor: pointer; }
+    .mt-file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .mt-file .x { flex: none; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; line-height: 1; color: var(--erp-muted, #9ca3af); border-radius: 4px; }
+    .mt-file:hover .x { color: var(--erp-danger, #b91c1c); background: #fef2f2; }
+    .mt-file input:focus-visible + .x { outline: 2px solid var(--erp-brand, #2563eb); }
+    .mt-file input:checked + .x { color: var(--erp-danger, #b91c1c); }
+    .mt-file .name { color: var(--erp-ink, #111827); overflow-wrap: anywhere; }
+    .mt-file .size, .mt-file .gone { font-size: 0.78rem; color: var(--erp-muted, #6b7280); white-space: nowrap; }
+    .mt-file .gone { display: none; color: var(--erp-danger, #b91c1c); }
+    .mt-file:has(input:checked) .name { text-decoration: line-through; color: var(--erp-muted, #9ca3af); }
+    .mt-file:has(input:checked) .gone { display: inline; }
+    .mt-file + input[type=file] { margin-top: 8px; }
+    .mt-file-error { color: var(--erp-danger, #b91c1c); font-size: 0.82rem; margin-top: 6px; }
     #mtForm input.mt-title-input { font-size: 1.35rem; height: auto; font-weight: 700; border: 0; border-bottom: 2px solid var(--erp-line, #e5e7eb); border-radius: 0; padding: 0.4rem 0.1rem; }
     #mtForm input.mt-title-input:focus { box-shadow: none; border-bottom-color: var(--erp-brand, #7f1d1d); }
 
@@ -99,7 +112,7 @@
 </style>
 
 <div class="container-fluid px-4 py-3">
-<form method="post" id="mtForm" class="mt-page mx-auto">
+<form method="post" id="mtForm" class="mt-page mx-auto" enctype="multipart/form-data">
     {% csrf_token %}
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
@@ -277,6 +290,21 @@
         <div class="mt-foot"><span id="mtNote">Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.</span><span id="mtCount"></span></div>
     </div>
     <textarea name="body" id="mtBody" class="d-none"></textarea>
+
+    <div class="dtl-card mt-3 mr-card">
+        <div class="p-3 p-md-4">
+            <div class="mt-field"><label class="mb-2" for="mtFiles">첨부</label></div>
+            {% for item in files %}
+            <label class="mt-file">
+                <input type="checkbox" name="remove_files" value="{{ item.pk }}" aria-label="{{ item.name }} 지우기"><span class="x" aria-hidden="true">×</span>
+                <span class="name">{{ item.name }}</span><span class="size">{{ item.size }}</span><span class="gone">저장하면 지워짐</span>
+            </label>
+            {% endfor %}
+            <input type="file" name="files" id="mtFiles" class="form-control" multiple
+                   data-file-max="{{ file_limits.file }}" data-request-max="{{ file_limits.request }}" data-file-text="{{ file_limits.file_text }}" data-request-text="{{ file_limits.request_text }}">
+            <div class="mt-file-error d-none" id="mtFilesError"></div>
+        </div>
+    </div>
 
     <div class="mt-actions d-flex justify-content-end gap-2">
         <a href="{% if is_new %}{% url 'material:meeting_list' %}{% else %}{% url 'material:meeting_detail' meeting.pk %}{% endif %}" class="btn btn-outline-secondary">취소</a>
@@ -781,7 +809,21 @@
 
     // ── 저장 ──
     form.addEventListener('input', () => { dirty = true; draftSoon(); });
+    const fileInput = document.getElementById('mtFiles'), fileError = document.getElementById('mtFilesError');
+    function filesWrong() {
+        let total = 0, message = '';
+        Array.from(fileInput.files).forEach(file => {
+            total += file.size;
+            if (file.size > Number(fileInput.dataset.fileMax)) { message = file.name + ': 파일 하나는 ' + fileInput.dataset.fileText + '까지 올릴 수 있습니다.'; }
+        });
+        if (!message && total > Number(fileInput.dataset.requestMax)) { message = '한 번에 ' + fileInput.dataset.requestText + '까지 올릴 수 있습니다. 나머지는 저장한 뒤 보기 화면에서 올려 주세요.'; }
+        fileError.textContent = message;
+        fileError.classList.toggle('d-none', !message);
+        return !!message;
+    }
+    fileInput.addEventListener('change', filesWrong);
     form.addEventListener('submit', e => {
+        if (filesWrong()) { e.preventDefault(); fileInput.scrollIntoView({ block: 'center' }); return; }
         if (!mailTake(true)) { e.preventDefault(); mailInput.scrollIntoView({ block: 'center' }); mailInput.focus(); return; }   // 틀린 메일 주소가 남아 있으면 저장하지 않는다
         document.getElementById('mtRows').value = JSON.stringify(collectRows());
         area.querySelectorAll('.is-picked, .is-cell').forEach(el => { el.classList.remove('is-picked'); el.classList.remove('is-cell'); });

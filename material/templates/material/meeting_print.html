@@ -78,6 +78,7 @@
         </tr>
         <tr><th>작성자</th><td colspan="3">{{ author_name }}</td></tr>
         <tr><th>참석자</th><td colspan="3">{{ attendee_text|default:"-" }}</td></tr>
+        {% if files %}<tr><th>첨부</th><td colspan="3">{% for item in files %}{{ item.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td></tr>{% endif %}
     </table>
 
     {% if topics %}

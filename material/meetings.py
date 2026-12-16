@@ -25,7 +25,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import meeting_guest, meeting_items
+from . import meeting_files, meeting_guest, meeting_items
 from .models import Meeting, MeetingComment, MeetingDecision, MeetingImage, MeetingTask, MeetingTopic
 
 logger = logging.getLogger(__name__)
@@ -261,6 +261,7 @@ def meeting_edit(request, pk=None):
             return render(request, 'material/meeting_edit.html', {
                 'meeting': draft, 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
                 'rows': rows if rows is not None else meeting_items.form_rows(draft),
+                'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
                 'meeting_at_value': when_text, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
         with transaction.atomic():
             if meeting is None:
@@ -274,6 +275,12 @@ def meeting_edit(request, pk=None):
                                         uploaded_by=request.user).update(meeting=meeting)
             if rows is not None:
                 meeting_items.save_rows(meeting, rows, request.user, staff_names)
+        # 첨부: 지우겠다고 표시한 것을 지우고, 새로 고른 파일을 붙인다
+        for item in meeting.files.filter(pk__in=[int(v) for v in request.POST.getlist('remove_files') if v.isdigit()]):
+            meeting_files.remove_file(item)
+        added, file_errors = meeting_files.add_files(meeting, request.FILES.getlist('files'), request.user)
+        for file_error in file_errors:
+            messages.error(request, file_error)
         messages.success(request, '저장했습니다.')
         return redirect('material:meeting_detail', pk=meeting.pk)
     chosen = list(meeting.attendees.values_list('pk', flat=True)) if meeting else []
@@ -281,7 +288,13 @@ def meeting_edit(request, pk=None):
     return render(request, 'material/meeting_edit.html', {
         'meeting': meeting or Meeting(), 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
         'rows': meeting_items.form_rows(meeting),
+        'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
         'meeting_at_value': when_value, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
+
+
+FILE_LIMITS = {'file': meeting_files.FILE_MAX_BYTES, 'request': meeting_files.REQUEST_MAX_BYTES,
+               'file_text': meeting_files.size_text(meeting_files.FILE_MAX_BYTES),
+               'request_text': meeting_files.size_text(meeting_files.REQUEST_MAX_BYTES)}
 
 
 def _can_delete_comment(user, comment, meeting):
@@ -303,6 +316,7 @@ def _detail_context(request, meeting):
         'guests': rows['guests'] or ([meeting.other_attendees.strip()] if meeting.other_attendees.strip() else []),
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),
         'author_name': person_name(meeting.author), 'body_html': meeting.body,
+        'files': meeting_files.file_rows(meeting, request.user), 'file_limits': FILE_LIMITS,
         'guest_link': meeting_guest.gate_url(request, meeting) if meeting.guest_key else '',
         'guest_open': meeting_guest.link_open(meeting), 'guest_until': meeting_guest.expires_at(meeting),
         'attendees': [{'label': person_label(u), 'has_email': bool(u.email)} for u in attendees],
@@ -335,6 +349,7 @@ def meeting_delete(request, pk):
         return redirect('material:meeting_detail', pk=pk)
     for image in meeting.images.all():
         image.file.delete(save=False)
+    meeting_files.remove_all(meeting)
     meeting.delete()
     messages.success(request, '회의를 지웠습니다.')
     return redirect('material:meeting_list')

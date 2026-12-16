@@ -1,7 +1,9 @@
 """[업무포털] 회의: 소집 → 의견 → 회의록 → 인쇄, 소집 메일, 글 서식 걸러내기, 내부 직원 전용."""
 import json
+import os
 import tempfile
 from datetime import timedelta
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core import mail
@@ -11,8 +13,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from orders.models import UserProfile
+from . import meeting_files
 from .meetings import clean_html
-from .models import Meeting, MeetingComment, MeetingImage, MeetingTask
+from .models import Meeting, MeetingComment, MeetingFile, MeetingImage, MeetingTask
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 40
 
@@ -392,3 +395,127 @@ class MeetingGuestTests(TestCase):
         self.assertEqual(self.client.get(self.url('meeting_guest_image', mine.pk)).status_code, 200)
         self.assertEqual(self.client.get(self.url('meeting_guest_image', theirs.pk)).status_code, 404)
         self.assertEqual(self.client.get(reverse('material:meeting_image', args=[mine.pk])).status_code, 302)   # 원래 주소는 여전히 로그인이 필요하다
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class MeetingFileTests(TestCase):
+    """첨부 파일: media 밖에 두고, 권한을 확인한 뒤에만 내려받게 한다."""
+
+    def setUp(self):
+        self.private = tempfile.mkdtemp()
+        override = override_settings(PRIVATE_FILE_ROOT=self.private)
+        override.enable()
+        self.addCleanup(override.disable)
+        self.writer = person('writer', name='김작성')
+        self.kim = person('kim', name='김직원')
+        self.lee = person('lee', name='이직원')
+        self.vendor = person('vendor', kind='VENDOR')
+        self.meeting = Meeting.objects.create(title='주간 회의', author=self.writer, meeting_at=timezone.now() + timedelta(days=1))
+        self.other = Meeting.objects.create(title='다른 회의', author=self.writer)
+
+    def upload(self, name='자료 1.pdf', data=b'%PDF-1.4 abc', meeting=None):
+        meeting = meeting or self.meeting
+        return self.client.post(reverse('material:meeting_file_upload', args=[meeting.pk]), {'files': [SimpleUploadedFile(name, data)]})
+
+    def test_upload_and_download(self):
+        self.client.force_login(self.kim)                                          # 작성자가 아니어도 내부 직원이면 올린다
+        self.assertEqual(self.upload().status_code, 302)
+        item = MeetingFile.objects.get()
+        self.assertEqual((item.name, item.size, item.uploaded_by), ('자료 1.pdf', 12, self.kim))
+        self.assertTrue(item.file.path.startswith(self.private))                   # 웹 서버가 그냥 내주는 media 폴더에 두지 않는다
+        self.assertNotIn('자료', item.file.name)                                    # 디스크에는 원래 이름을 남기지 않는다
+        with self.assertRaises(ValueError):
+            item.file.url
+        page = self.client.get(reverse('material:meeting_detail', args=[self.meeting.pk])).content.decode()
+        self.assertIn('자료 1.pdf', page)
+        self.client.force_login(self.lee)
+        response = self.client.get(reverse('material:meeting_file', args=[item.pk]))
+        self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4 abc')
+        self.assertTrue(response['Content-Disposition'].startswith('attachment;'))  # 브라우저가 열지 않고 내려받는다
+        self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
+
+    def test_only_internal_staff_reach_files(self):
+        self.client.force_login(self.writer)
+        self.upload()
+        item = MeetingFile.objects.get()
+        link = reverse('material:meeting_file', args=[item.pk])
+        self.client.logout()
+        self.assertEqual(self.client.get(link).status_code, 302)                   # 로그인 화면으로
+        self.client.force_login(self.vendor)
+        self.assertEqual(self.client.get(link).status_code, 403)
+        self.assertEqual(self.upload('협력사.pdf').status_code, 403)
+        self.assertEqual(MeetingFile.objects.count(), 1)
+
+    def test_limits(self):
+        self.client.force_login(self.writer)
+        for name in ('설치.exe', 'page.HTML', 'run.bat'):
+            self.upload(name)
+        self.upload('빈 파일.txt', b'')
+        self.assertEqual(MeetingFile.objects.count(), 0)
+        with mock.patch.object(meeting_files, 'FILE_MAX_BYTES', 10):
+            self.upload('큰 파일.pdf', b'x' * 11)
+        self.assertEqual(MeetingFile.objects.count(), 0)
+        with mock.patch.object(meeting_files, 'MEETING_MAX_BYTES', 20):
+            self.upload('a.pdf', b'x' * 12)
+            self.upload('b.pdf', b'x' * 12)                                         # 회의 하나의 합계를 넘는다
+            self.upload('c.pdf', b'x' * 12, meeting=self.other)                     # 다른 회의는 따로 센다
+        self.assertEqual(sorted(MeetingFile.objects.values_list('name', flat=True)), ['a.pdf', 'c.pdf'])
+        self.upload('..\\..\\secret/이름.pdf')                                       # 경로가 섞인 이름은 파일 이름만 남긴다
+        self.assertTrue(MeetingFile.objects.filter(name='이름.pdf').exists())
+
+    def test_delete_permission(self):
+        self.client.force_login(self.kim)
+        self.upload()
+        item = MeetingFile.objects.get()
+        path = item.file.path
+        delete = reverse('material:meeting_file_delete', args=[item.pk])
+        self.client.force_login(self.lee)                                           # 올린 사람도 작성자도 아니다
+        self.client.post(delete)
+        self.assertTrue(MeetingFile.objects.filter(pk=item.pk).exists())
+        self.assertNotIn(delete, self.client.get(reverse('material:meeting_detail', args=[self.meeting.pk])).content.decode())
+        self.client.force_login(self.writer)                                        # 회의 작성자
+        self.client.post(delete)
+        self.assertFalse(MeetingFile.objects.exists())
+        self.assertFalse(os.path.exists(path))                                      # 디스크에서도 지운다
+
+    def test_edit_form_attaches_and_removes(self):
+        self.client.force_login(self.writer)
+        self.upload('옛 자료.pdf')
+        old = MeetingFile.objects.get()
+        self.assertIn('옛 자료.pdf', self.client.get(reverse('material:meeting_edit', args=[self.meeting.pk])).content.decode())
+        self.client.post(reverse('material:meeting_edit', args=[self.meeting.pk]), {
+            'title': '주간 회의', 'status': 'PLANNED', 'remove_files': [old.pk],
+            'files': [SimpleUploadedFile('새 자료.xlsx', b'PK12'), SimpleUploadedFile('도면.dwg', b'AC1027')]})
+        self.assertEqual(sorted(self.meeting.files.values_list('name', flat=True)), ['도면.dwg', '새 자료.xlsx'])
+        created = self.client.post(reverse('material:meeting_new'), {
+            'title': '새 회의', 'status': 'PLANNED', 'files': [SimpleUploadedFile('안건.pdf', b'%PDF')]})
+        self.assertEqual(Meeting.objects.get(title='새 회의').files.get().name, '안건.pdf')
+        self.assertEqual(created.status_code, 302)
+
+    def test_deleting_meeting_removes_files(self):
+        self.client.force_login(self.writer)
+        self.upload()
+        path = MeetingFile.objects.get().file.path
+        self.client.post(reverse('material:meeting_delete', args=[self.meeting.pk]))
+        self.assertFalse(MeetingFile.objects.exists())
+        self.assertFalse(os.path.exists(path))
+
+    def test_guest_gets_only_that_meetings_files(self):
+        self.client.force_login(self.writer)
+        self.upload('공유 자료.pdf')
+        self.upload('내부 자료.pdf', meeting=self.other)
+        self.client.post(reverse('material:meeting_guest_reset', args=[self.meeting.pk]))
+        self.meeting.refresh_from_db()
+        key = self.meeting.guest_key
+        mine, theirs = self.meeting.files.get(), self.other.files.get()
+        self.client.logout()
+        page = self.client.get(reverse('material:meeting_guest_view', args=[key])).content.decode()
+        self.assertIn('공유 자료.pdf', page)
+        self.assertNotIn('내부 자료.pdf', page)
+        self.assertNotIn(reverse('material:meeting_file', args=[mine.pk]), page)     # 내부용 주소는 보이지 않는다
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=[key, mine.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=[key, theirs.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=['wrong-key', mine.pk])).status_code, 404)
+        self.assertIn('공유 자료.pdf', self.client.get(reverse('material:meeting_guest_print', args=[key])).content.decode())
+        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now() - timedelta(days=30))
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=[key, mine.pk])).status_code, 404)   # 기간이 지나면 닫힌다

@@ -42,6 +42,18 @@
     .md-task.is-done .text { color: var(--erp-muted, #9ca3af); text-decoration: line-through; }
     .md-task .who, .md-task .due { font-size: 0.84rem; color: var(--erp-muted, #6b7280); }
     .md-task .due.is-late { color: var(--erp-danger, #b91c1c); font-weight: 600; }
+    .md-file { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); font-size: 0.92rem; }
+    .md-file:last-of-type { border-bottom: 0; }
+    .md-file a.name { color: var(--erp-ink, #111827); text-decoration: none; overflow-wrap: anywhere; }
+    .md-file a.name:hover { text-decoration: underline; }
+    .md-file .size { font-size: 0.8rem; color: var(--erp-muted, #6b7280); white-space: nowrap; }
+    .md-file form { display: inline; margin-left: auto; }
+    .md-file .del { border: 0; background: none; padding: 0; font-size: 0.76rem; color: var(--erp-muted, #9ca3af); min-height: 0; height: auto; }
+    .md-file .del:hover { color: var(--erp-danger, #b91c1c); }
+    .md-file-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+    .md-file-add input[type=file] { max-width: 420px; height: 31px; min-height: 0; font-size: 0.82rem; padding-top: 3px; padding-bottom: 3px; }
+    .md-file-add .btn, .md-file-add .dtl-btn-dark { height: 31px; min-height: 0; padding: 0 12px; }
+    .md-file-error { color: var(--erp-danger, #b91c1c); font-size: 0.82rem; width: 100%; }
     @media (max-width: 760px) { .md-task { grid-template-columns: 26px minmax(0, 1fr); } .md-task .who, .md-task .due { grid-column: 2; } }
 </style>
 
@@ -159,6 +171,29 @@
     </div>
     {% endif %}
 
+    <div class="dtl-card mb-3" id="files">
+        <div class="p-3 p-md-4">
+            <div class="md-section">첨부 {{ files|length }}</div>
+            {% for item in files %}
+            <div class="md-file">
+                <i class="bi bi-paperclip text-muted"></i>
+                <a class="name" href="{{ item.url }}">{{ item.name }}</a>
+                <span class="size">{{ item.size }}</span>
+                {% if item.can_delete %}
+                <form method="post" action="{% url 'material:meeting_file_delete' item.pk %}" onsubmit="return confirm('이 첨부를 지울까요?');">{% csrf_token %}<button type="submit" class="del">지우기</button></form>
+                {% endif %}
+            </div>
+            {% endfor %}
+            <form method="post" action="{% url 'material:meeting_file_upload' meeting.pk %}" enctype="multipart/form-data" class="md-file-add" id="mdFileForm"
+                  data-file-max="{{ file_limits.file }}" data-request-max="{{ file_limits.request }}" data-file-text="{{ file_limits.file_text }}" data-request-text="{{ file_limits.request_text }}">
+                {% csrf_token %}
+                <input type="file" name="files" class="form-control form-control-sm" multiple required aria-label="첨부 파일">
+                <button type="submit" class="dtl-btn-dark btn-sm">올리기</button>
+                <div class="md-file-error d-none" id="mdFileError"></div>
+            </form>
+        </div>
+    </div>
+
     <div class="dtl-card" id="comments">
         <div class="p-3 p-md-4">
             <div class="md-section">의견 {{ comments|length }}</div>
@@ -191,6 +226,20 @@
         (navigator.clipboard ? navigator.clipboard.writeText(box.value) : Promise.reject()).catch(function () { document.execCommand('copy'); });
         copy.textContent = '복사됨';
         setTimeout(function () { copy.textContent = '복사'; }, 1500);
+    });
+    // 첨부: 너무 큰 파일은 올리기 전에 알려 준다
+    var fileForm = document.getElementById('mdFileForm');
+    if (fileForm) fileForm.addEventListener('submit', function (event) {
+        var files = fileForm.querySelector('input[type=file]').files, total = 0, message = '';
+        for (var i = 0; i < files.length; i++) {
+            total += files[i].size;
+            if (files[i].size > Number(fileForm.dataset.fileMax)) { message = files[i].name + ': 파일 하나는 ' + fileForm.dataset.fileText + '까지 올릴 수 있습니다.'; }
+        }
+        if (!message && total > Number(fileForm.dataset.requestMax)) { message = '한 번에 ' + fileForm.dataset.requestText + '까지 올릴 수 있습니다. 나눠서 올려 주세요.'; }
+        var box = document.getElementById('mdFileError');
+        box.textContent = message;
+        box.classList.toggle('d-none', !message);
+        if (message) { event.preventDefault(); }
     });
     // 작성 화면이 저장 단추를 누르며 남긴 임시 저장을 지운다 (저장이 끝나야 이 화면이 뜬다)
     ['new', '{{ meeting.pk }}'].forEach(function (which) {

@@ -9,6 +9,7 @@ from . import order_backlog
 from . import shipping_spread
 from . import overseas_orders
 from . import meetings
+from . import meeting_files
 from . import meeting_guest
 from . import meeting_items
 from . import shipping_close
@@ -254,6 +255,10 @@ urlpatterns = [
     path('portal/meetings/guest/<str:key>/print/', meeting_guest.meeting_guest_print, name='meeting_guest_print'),
     path('portal/meetings/guest/<str:key>/comment/', meeting_guest.meeting_guest_comment, name='meeting_guest_comment'),
     path('portal/meetings/guest/<str:key>/image/<int:pk>/', meeting_guest.meeting_guest_image, name='meeting_guest_image'),
+    path('portal/meetings/guest/<str:key>/file/<int:pk>/', meeting_guest.meeting_guest_file, name='meeting_guest_file'),
+    path('portal/meetings/file/<int:pk>/', meeting_files.meeting_file, name='meeting_file'),
+    path('portal/meetings/file/<int:pk>/delete/', meeting_files.meeting_file_delete, name='meeting_file_delete'),
+    path('portal/meetings/<int:pk>/files/', meeting_files.meeting_file_upload, name='meeting_file_upload'),
     path('portal/meetings/<int:pk>/guest-link/', meeting_guest.meeting_guest_reset, name='meeting_guest_reset'),
     path('portal/meetings/image/', meetings.meeting_image_upload, name='meeting_image_upload'),
     path('portal/meetings/image/<int:pk>/', meetings.meeting_image, name='meeting_image'),

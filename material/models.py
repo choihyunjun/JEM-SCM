@@ -3,6 +3,8 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 import uuid
 
+from .private_storage import PrivateStorage
+
 
 class StockSyncRun(models.Model):
     started_at = models.DateTimeField(default=timezone.now)
@@ -2154,6 +2156,21 @@ class MeetingImage(models.Model):
     class Meta:
         verbose_name = "회의 그림"
         verbose_name_plural = "회의 그림"
+
+
+class MeetingFile(models.Model):
+    """회의 첨부 파일. 권한을 확인한 뒤에만 내려받게 하려고 media 밖(PRIVATE_FILE_ROOT)에 둔다."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='files')
+    file = models.FileField("파일", upload_to='meetings/%Y/%m/', storage=PrivateStorage(), max_length=200)
+    name = models.CharField("파일 이름", max_length=200)
+    size = models.PositiveBigIntegerField("크기", default=0)
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "회의 첨부"
+        verbose_name_plural = "회의 첨부"
+        ordering = ['id']
 
 
 class MeetingTopic(models.Model):
