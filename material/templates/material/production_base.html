@@ -107,6 +107,23 @@
                                 </nav>
                             </div>
                             {% endif %}
+
+                            {# 경영관리 (예산 관리). 권한이 있는 사람에게만 보인다 #}
+                            {% if user|has_perm:'can_budget_view' or user|has_perm:'can_budget_edit' %}
+                            <a class="nav-link collapsed {% if request.resolver_match.url_name == 'budget' %}active{% endif %}"
+                               href="#" data-bs-toggle="collapse" data-bs-target="#collapseManagement"
+                               aria-expanded="{% if request.resolver_match.url_name == 'budget' %}true{% else %}false{% endif %}">
+                                <div class="sb-nav-link-icon"><i class="bi bi-cash-coin"></i></div>
+                                경영관리
+                                <div class="sb-sidenav-collapse-arrow"><i class="fas fa-angle-down"></i></div>
+                            </a>
+                            <div class="collapse {% if request.resolver_match.url_name == 'budget' %}show{% endif %}"
+                                 id="collapseManagement" data-bs-parent="#sidenavAccordion">
+                                <nav class="sb-sidenav-menu-nested nav">
+                                    <a class="nav-link {% if request.resolver_match.url_name == 'budget' %}active{% endif %}" href="{% url 'material:budget' %}">예산 관리</a>
+                                </nav>
+                            </div>
+                            {% endif %}
 {% endblock %}
 
 {% block content %}

@@ -2283,3 +2283,44 @@ class ErpPurchaseOrderRequest(models.Model):
 
     def __str__(self):
         return f"{self.vendor_name or self.vendor_code} {self.po_no or self.get_status_display()}"
+
+
+class BudgetLine(models.Model):
+    """[업무포털 > 경영관리] 한 해 경비 예산의 한 줄(계정·세목·세부항목). 금액은 원 단위 정수."""
+    year = models.PositiveIntegerField("연도", db_index=True)
+    division = models.CharField("예산관리본부", max_length=50, blank=True, default='')
+    team = models.CharField("예산관리팀", max_length=50, blank=True, default='', db_index=True)
+    seq = models.PositiveIntegerField("엑셀 순서", default=0)
+    excluded = models.BooleanField("예산관리 제외 항목", default=False)
+    fund_code = models.CharField("자금코드", max_length=30, blank=True, default='')
+    account_no = models.CharField("계정NO", max_length=20, blank=True, default='')
+    account_name = models.CharField("계정명", max_length=60, blank=True, default='')
+    item_no = models.CharField("세목NO", max_length=20, blank=True, default='')
+    item_name = models.CharField("세목명", max_length=60, blank=True, default='')
+    detail1 = models.CharField("세부항목-1", max_length=120, blank=True, default='')
+    detail2 = models.CharField("세부항목-2", max_length=120, blank=True, default='')
+    plan = models.JSONField("월별 기초 예산(1~12월)", default=list)
+    saving_target = models.BigIntegerField("원가절감 목표금액", default=0)
+
+    class Meta:
+        verbose_name = "예산 항목"
+        verbose_name_plural = "예산 항목"
+        ordering = ['year', 'team', 'seq', 'id']
+
+    def __str__(self):
+        return f"{self.year} {self.team} {self.item_name} {self.detail1}".strip()
+
+
+class BudgetSpend(models.Model):
+    """예산 항목에서 쓴 금액 한 건."""
+    line = models.ForeignKey(BudgetLine, on_delete=models.CASCADE, related_name='spends', verbose_name="예산 항목")
+    used_on = models.DateField("사용일", db_index=True)
+    amount = models.BigIntegerField("금액")
+    note = models.CharField("내용", max_length=200, blank=True, default='')
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="입력한 사람")
+    created_at = models.DateTimeField("입력 시각", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "예산 사용 내역"
+        verbose_name_plural = "예산 사용 내역"
+        ordering = ['-used_on', '-id']

@@ -1,0 +1,301 @@
+"""예산 관리(업무포털 > 경영관리): 엑셀로 받은 한 해 경비 예산에서 쓴 금액을 빼 가며 남은 예산을 본다.
+
+- 기초 예산: 「부서별 경비 예산 배포 자료」 엑셀을 올린다. 줄마다 계정·세목·세부항목과 1~12월 금액이 있다.
+  같은 연도·팀을 다시 올리면 금액만 엑셀대로 바뀌고, 이미 넣은 사용 내역과 절감 목표는 그대로 둔다.
+- 원가절감 목표: 줄마다 넣는다. 실행 예산 = 기초 예산 − 절감 목표.
+- 남은 예산 = 실행 예산 − 사용 금액.
+- 상태: 사용이 기초 예산을 넘으면 '예산 초과', 절감 목표가 있는데 실행 예산을 넘으면 '절감 미달', 넘지 않으면 '목표 이내'.
+- 엑셀의 '예산관리제외항목'(사내소사장 잡급, 외주가공비 등)은 아래에 따로 묶고 위 합계에는 넣지 않는다.
+- 금액은 모두 원 단위 정수다. 엑셀의 소수는 반올림한다.
+"""
+import re
+from datetime import date, datetime
+
+import openpyxl
+from django.contrib import messages
+from django.db import transaction
+from django.db.models import Sum
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from orders.access import has_permission
+from orders.decorators import wms_permission_required
+from .models import BudgetLine, BudgetSpend
+
+VIEW, EDIT = 'can_budget_view', 'can_budget_edit'
+OVER, MISSED, WITHIN = '예산 초과', '절감 미달', '목표 이내'
+EXCLUDED_MARK = '예산관리제외'
+COLUMNS = {
+    '구분': 'mark', '자금코드': 'fund_code', '계정NO': 'account_no', '계정명': 'account_name',
+    '세목NO': 'item_no', '세목명': 'item_name', '세부항목-1': 'detail1', '세부항목-2': 'detail2',
+    '예산관리본부': 'division', '예산관리팀': 'team',
+}
+MONTH_HEAD = re.compile(r'^(\d{2,4})\s*[.년]\s*(\d{1,2})\s*월')
+MAX_UPLOAD = 5 * 1024 * 1024
+
+
+class BudgetFileError(Exception):
+    pass
+
+
+def _text(value):
+    if value is None:
+        return ''
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()
+
+
+def _won(value):
+    return int(round(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def parse_budget(file):
+    """예산 엑셀을 읽는다. (연도, 줄 목록)을 돌려준다. 양식이 다르면 BudgetFileError."""
+    try:
+        book = openpyxl.load_workbook(file, data_only=True, read_only=True)
+    except Exception:
+        raise BudgetFileError('엑셀 파일(.xlsx)을 읽지 못했습니다.')
+    year, rows = None, []
+    for sheet in book.worksheets:
+        fields, months = {}, {}
+        for values in sheet.iter_rows(values_only=True):
+            cells = [_text(value) for value in values]
+            if not fields:
+                names = [cell.replace(' ', '') for cell in cells]
+                if '세목NO' not in names or '계정명' not in names:
+                    continue
+                for index, name in enumerate(names):
+                    if name in COLUMNS:
+                        fields[COLUMNS[name]] = index
+                    found = MONTH_HEAD.match(name)
+                    if found and 1 <= int(found.group(2)) <= 12:
+                        head_year = int(found.group(1))
+                        head_year += 2000 if head_year < 100 else 0
+                        if year not in (None, head_year):
+                            raise BudgetFileError('한 파일에 여러 연도가 섞여 있습니다.')
+                        year = head_year
+                        months[int(found.group(2))] = index
+                if len(months) != 12:
+                    raise BudgetFileError('1월부터 12월까지의 금액 칸을 찾지 못했습니다.')
+                continue
+
+            def cell(name):
+                index = fields.get(name)
+                return cells[index] if index is not None and index < len(cells) else ''
+
+            if not cell('account_name') or not cell('item_name') or '합계' in (cell('account_no'), cell('account_name')):
+                continue
+            rows.append({
+                'excluded': EXCLUDED_MARK in cell('mark').replace(' ', ''),
+                **{name: cell(name) for name in ('fund_code', 'account_no', 'account_name', 'item_no', 'item_name',
+                                                 'detail1', 'detail2', 'division', 'team')},
+                'plan': [_won(values[months[m]]) if months[m] < len(values) else 0 for m in range(1, 13)],
+            })
+    if year is None:
+        raise BudgetFileError('예산 양식이 아닙니다. 계정명·세목NO와 월별 금액 칸이 있어야 합니다.')
+    if not rows:
+        raise BudgetFileError('예산 줄이 하나도 없습니다.')
+    return year, rows
+
+
+def _key(source):
+    get = source.get if isinstance(source, dict) else lambda name: getattr(source, name)
+    return (get('account_no'), get('item_no'), get('detail1'), get('detail2'))
+
+
+@transaction.atomic
+def apply_budget(year, rows):
+    """엑셀 내용을 저장한다. 같은 연도·팀의 줄은 계정·세목·세부항목으로 짝지어 금액만 바꾼다(사용 내역·절감 목표 유지).
+
+    엑셀에서 빠진 줄은 사용 내역이 없으면 지우고, 있으면 예산 0으로 남긴다.
+    """
+    made = changed = removed = kept = 0
+    for team in sorted({row['team'] for row in rows}):
+        old = {}
+        for line in BudgetLine.objects.filter(year=year, team=team).order_by('seq', 'id'):
+            old.setdefault(_key(line), []).append(line)
+        for seq, row in enumerate([row for row in rows if row['team'] == team], start=1):
+            same = old.get(_key(row))
+            line = same.pop(0) if same else BudgetLine(year=year)
+            made, changed = made + (line.pk is None), changed + (line.pk is not None)
+            for name, value in row.items():
+                setattr(line, name, value)
+            line.seq = seq
+            line.saving_target = min(line.saving_target, max(sum(line.plan), 0))
+            line.save()
+        for line in (line for group in old.values() for line in group):
+            if line.spends.exists():
+                line.plan, line.saving_target, line.seq = [0] * 12, 0, 9000 + line.seq
+                line.save()
+                kept += 1
+            else:
+                line.delete()
+                removed += 1
+    return {'made': made, 'changed': changed, 'removed': removed, 'kept': kept}
+
+
+def status_of(budget, target, used):
+    if used > budget:
+        return OVER
+    if target > 0:
+        return MISSED if used > budget - target else WITHIN
+    return ''
+
+
+def _sum(rows):
+    total = {name: sum(row[name] for row in rows) for name in ('budget', 'target', 'working', 'used', 'left')}
+    total['rate'] = round(total['used'] * 100 / total['working']) if total['working'] > 0 else None
+    return total
+
+
+def build_report(year, team=''):
+    """그 해 예산 현황. 줄마다 기초 예산·절감 목표·실행 예산·사용·남은 예산·상태와 월별 계획/사용."""
+    lines = BudgetLine.objects.filter(year=year)
+    if team:
+        lines = lines.filter(team=team)
+    lines = list(lines.order_by('excluded', 'team', 'seq', 'id'))
+    monthly = {}
+    for line_id, used_on, amount in BudgetSpend.objects.filter(line__in=lines).values_list('line_id', 'used_on', 'amount'):
+        monthly.setdefault(line_id, [0] * 12)[used_on.month - 1] += amount
+    rows = []
+    for line in lines:
+        plan = (list(line.plan) + [0] * 12)[:12]
+        used_by_month = monthly.get(line.pk, [0] * 12)
+        budget, used = sum(plan), sum(used_by_month)
+        working = budget - line.saving_target
+        rows.append({
+            'line': line, 'budget': budget, 'target': line.saving_target, 'working': working, 'used': used,
+            'left': working - used, 'status': status_of(budget, line.saving_target, used),
+            'months': [{'month': index + 1, 'plan': plan[index], 'used': used_by_month[index]} for index in range(12)],
+            'blank': budget == 0 and used == 0,
+        })
+    managed = [row for row in rows if not row['line'].excluded]
+    excluded = [row for row in rows if row['line'].excluded]
+    return {
+        'managed': managed, 'excluded': excluded, 'total': _sum(managed), 'excluded_total': _sum(excluded),
+        'blank_count': sum(1 for row in rows if row['blank']),
+        'alerts': sum(1 for row in managed if row['status'] in (OVER, MISSED)),
+    }
+
+
+def _years():
+    return sorted(set(BudgetLine.objects.values_list('year', flat=True)), reverse=True)
+
+
+def _pick_year(request, years):
+    try:
+        year = int(request.GET.get('year') or request.POST.get('year') or 0)
+    except ValueError:
+        year = 0
+    if year in years:
+        return year
+    this_year = timezone.localdate().year
+    if this_year in years or not years:
+        return this_year
+    return min(years, key=lambda value: (abs(value - this_year), -value))
+
+
+def _back(year, tab=''):
+    return redirect(f"{reverse('material:budget')}?year={year}" + (f'&tab={tab}' if tab else ''))
+
+
+def _amount(text):
+    """화면에서 받은 금액. 쉼표는 떼고, 정수가 아니면 None."""
+    text = (text or '').replace(',', '').replace(' ', '')
+    return int(text) if re.fullmatch(r'-?\d{1,13}', text) else None
+
+
+@wms_permission_required(VIEW, EDIT)
+def budget(request):
+    years = _years()
+    year = _pick_year(request, years)
+    teams = sorted(set(BudgetLine.objects.filter(year=year).values_list('team', flat=True)))
+    team = request.GET.get('team', '')
+    team = team if team in teams else ''
+    report = build_report(year, team)
+    spends = BudgetSpend.objects.filter(line__year=year).select_related('line', 'user', 'user__profile')
+    if team:
+        spends = spends.filter(line__team=team)
+    today = timezone.localdate()
+    return render(request, 'material/budget.html', {
+        'year': year, 'years': years, 'teams': teams, 'team': team, 'report': report, 'spends': spends,
+        'spend_total': spends.aggregate(total=Sum('amount'))['total'] or 0,
+        'tab': 'spend' if request.GET.get('tab') == 'spend' else '',
+        'can_edit': has_permission(request.user, EDIT),
+        'default_day': (today if today.year == year else date(year, 1, 1)).isoformat(),
+        'has_lines': bool(report['managed'] or report['excluded']),
+    })
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def budget_upload(request):
+    file = request.FILES.get('file')
+    year = _pick_year(request, _years())
+    if not file:
+        messages.error(request, '올릴 엑셀 파일을 골라 주세요.')
+        return _back(year)
+    if file.size > MAX_UPLOAD or not file.name.lower().endswith('.xlsx'):
+        messages.error(request, '5MB 이하의 .xlsx 파일만 올릴 수 있습니다.')
+        return _back(year)
+    try:
+        year, rows = parse_budget(file)
+    except BudgetFileError as error:
+        messages.error(request, str(error))
+        return _back(year)
+    done = apply_budget(year, rows)
+    note = f"{year}년 예산 {done['made'] + done['changed']}줄을 올렸습니다 (새로 {done['made']}, 바뀜 {done['changed']}, 지움 {done['removed']})."
+    if done['kept']:
+        note += f" 엑셀에서 빠졌지만 사용 내역이 있는 {done['kept']}줄은 예산 0으로 남겼습니다."
+    messages.success(request, note)
+    return _back(year)
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def budget_spend(request):
+    line = get_object_or_404(BudgetLine, pk=request.POST.get('line'))
+    amount = _amount(request.POST.get('amount'))
+    try:
+        used_on = datetime.strptime(request.POST.get('used_on', ''), '%Y-%m-%d').date()
+    except ValueError:
+        used_on = None
+    if not amount:
+        messages.error(request, '사용 금액을 숫자로 넣어 주세요.')
+    elif not used_on or used_on.year != line.year:
+        messages.error(request, f'사용일은 {line.year}년 날짜여야 합니다.')
+    else:
+        BudgetSpend.objects.create(line=line, used_on=used_on, amount=amount, user=request.user,
+                                   note=request.POST.get('note', '').strip()[:200])
+        messages.success(request, f'{line.item_name} {line.detail1} 사용 {amount:,}원을 넣었습니다.'.replace('  ', ' '))
+    return _back(line.year, request.POST.get('tab', ''))
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def budget_spend_delete(request, pk):
+    spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=pk)
+    year = spend.line.year
+    spend.delete()
+    messages.success(request, '사용 내역을 지웠습니다.')
+    return _back(year, 'spend')
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def budget_target(request):
+    line = get_object_or_404(BudgetLine, pk=request.POST.get('line'))
+    amount = _amount(request.POST.get('amount') or '0')
+    budget_sum = sum(line.plan or [])
+    if amount is None or amount < 0:
+        messages.error(request, '원가절감 목표금액을 0 이상의 숫자로 넣어 주세요.')
+    elif amount > budget_sum:
+        messages.error(request, f'원가절감 목표는 기초 예산({budget_sum:,}원)보다 클 수 없습니다.')
+    else:
+        line.saving_target = amount
+        line.save(update_fields=['saving_target'])
+        messages.success(request, f'{line.item_name} {line.detail1} 원가절감 목표를 {amount:,}원으로 정했습니다.'.replace('  ', ' '))
+    return _back(line.year)

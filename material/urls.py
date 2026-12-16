@@ -8,6 +8,7 @@ from . import customer_shipping
 from . import order_backlog
 from . import shipping_spread
 from . import overseas_orders
+from . import budget
 from . import meetings
 from . import meeting_files
 from . import meeting_guest
@@ -248,6 +249,11 @@ urlpatterns = [
     # 발주 요청
 
     # 업무포털: 회의
+    path('portal/budget/', budget.budget, name='budget'),
+    path('portal/budget/upload/', budget.budget_upload, name='budget_upload'),
+    path('portal/budget/spend/', budget.budget_spend, name='budget_spend'),
+    path('portal/budget/spend/<int:pk>/delete/', budget.budget_spend_delete, name='budget_spend_delete'),
+    path('portal/budget/target/', budget.budget_target, name='budget_target'),
     path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
     path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
     path('portal/meetings/tasks/', meeting_items.meeting_my_tasks, name='meeting_my_tasks'),

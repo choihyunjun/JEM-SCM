@@ -1,0 +1,172 @@
+"""[업무포털 > 경영관리] 예산 관리: 엑셀로 올린 기초 예산에서 절감 목표와 사용 금액을 빼 남은 예산을 본다."""
+import io
+
+import openpyxl
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from django.urls import reverse
+
+from orders.models import UserProfile
+from .budget import MISSED, OVER, WITHIN, build_report, status_of
+from .models import BudgetLine, BudgetSpend
+
+HEAD = ['구분', '자금코드', '계정NO', '계정명', '세목NO', '세목명', '세부항목-1', '세부항목-2', '예산관리본부', '예산관리팀']
+ROWS = [
+    # 구분, 자금코드, 계정NO, 계정명, 세목NO, 세목명, 세부1, 세부2, 달마다 금액
+    ('예산관리제외항목', '잡급', '50400-1', '잡급', '53300-1', '잡급', '사내소사장', '', 1000000.4),
+    ('', '소모품', 53000, '소모품(제)', 53002, '소모품(구매)', '일반소모품', '', 300000),
+    ('', '수수료', 53100, '지급수수료(제)', 53104, '프로그램유지', 'AI 구독', '', None),
+    ('', '수수료', 53100, '지급수수료(제)', 53105, '지급수수료(제)-기타', 'ERP서버임대', '', 100000),
+]
+
+
+def workbook(rows=ROWS, year=27):
+    """배포 양식과 같은 모양: 2줄 띄우고 머리글, B열부터, 맨 아래 합계 줄."""
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet['B1'] = f'20{year}년 경비 예산'
+    head = HEAD + [f'{year}.{month}월(예상)' for month in range(1, 13)] + [f'{year}년예산합계']
+    for column, name in enumerate(head, start=2):
+        sheet.cell(row=3, column=column, value=name)
+    for index, row in enumerate(rows, start=4):
+        for column, value in enumerate(list(row[:8]) + ['전략기획', '생산기획'] + [row[8]] * 12, start=2):
+            sheet.cell(row=index, column=column, value=value)
+    sheet.cell(row=4 + len(rows), column=4, value='합계')
+    sheet.cell(row=4 + len(rows), column=12, value=999)
+    data = io.BytesIO()
+    book.save(data)
+    return SimpleUploadedFile('budget.xlsx', data.getvalue())
+
+
+def person(username, **perms):
+    user = User.objects.create_user(username, password='x')
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    profile.account_type = 'INTERNAL'
+    for name, value in perms.items():
+        setattr(profile, name, value)
+    profile.save()
+    return user
+
+
+class BudgetTests(TestCase):
+    def setUp(self):
+        self.editor = person('editor', can_budget_view=True, can_budget_edit=True)
+        self.viewer = person('viewer', can_budget_view=True)
+        self.outsider = person('outsider', can_wms_stock_view=True)
+        self.client.force_login(self.editor)
+        self.url = reverse('material:budget')
+
+    def upload(self, **kwargs):
+        return self.client.post(reverse('material:budget_upload'), {'file': workbook(**kwargs)}, follow=True)
+
+    def line(self, detail):
+        return BudgetLine.objects.get(detail1=detail)
+
+    def row(self, detail):
+        report = build_report(2027)
+        return next(row for row in report['managed'] + report['excluded'] if row['line'].detail1 == detail)
+
+    def test_upload_reads_the_distributed_sheet(self):
+        response = self.upload()
+        self.assertContains(response, '2027년 예산 4줄을 올렸습니다')
+        self.assertEqual(BudgetLine.objects.count(), 4)                      # 합계 줄은 예산 줄이 아니다
+        outsourced = self.line('사내소사장')
+        self.assertTrue(outsourced.excluded)
+        self.assertEqual(outsourced.plan, [1000000] * 12)                    # 소수는 원 단위로 반올림
+        self.assertEqual((outsourced.year, outsourced.team, outsourced.account_no), (2027, '생산기획', '50400-1'))
+        self.assertEqual(self.line('일반소모품').account_no, '53000')         # 숫자로 든 계정NO는 글자로
+        self.assertEqual(self.line('AI 구독').plan, [0] * 12)
+        report = build_report(2027)
+        self.assertEqual(report['total']['budget'], 300000 * 12 + 100000 * 12)   # 제외 항목은 합계에 넣지 않는다
+        self.assertEqual(report['excluded_total']['budget'], 12000000)
+        self.assertEqual(report['blank_count'], 1)
+
+    def test_spending_and_saving_target_reduce_what_is_left(self):
+        self.upload()
+        line = self.line('일반소모품')                                         # 기초 예산 3,600,000
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '600,000'})
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-03-05', 'amount': '1,000,000', 'note': '토너'})
+        row = self.row('일반소모품')
+        self.assertEqual((row['budget'], row['target'], row['working'], row['used'], row['left']),
+                         (3600000, 600000, 3000000, 1000000, 2000000))
+        self.assertEqual(row['status'], WITHIN)
+        self.assertEqual(row['months'][2], {'month': 3, 'plan': 300000, 'used': 1000000})
+        self.assertEqual(BudgetSpend.objects.get().user, self.editor)
+
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-04-01', 'amount': '2500000'})
+        self.assertEqual((self.row('일반소모품')['left'], self.row('일반소모품')['status']), (-500000, MISSED))   # 실행 예산은 넘고 기초 예산은 안 넘음
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-05-01', 'amount': '200000'})
+        self.assertEqual(self.row('일반소모품')['status'], OVER)
+
+        page = self.client.get(self.url, {'year': 2027})
+        self.assertContains(page, '예산 초과')
+        self.assertEqual(page.context['report']['total']['used'], 3700000)
+        self.assertEqual(page.context['report']['alerts'], 1)
+        self.assertContains(self.client.get(self.url, {'year': 2027, 'tab': 'spend'}), '토너')
+
+        spend = BudgetSpend.objects.get(note='토너')
+        self.client.post(reverse('material:budget_spend_delete', args=[spend.pk]))
+        self.assertEqual(self.row('일반소모품')['used'], 2700000)
+
+    def test_status_rules(self):
+        self.assertEqual(status_of(100, 0, 100), '')            # 목표가 없으면 예산 안에서는 상태를 적지 않는다
+        self.assertEqual(status_of(100, 0, 101), OVER)
+        self.assertEqual(status_of(100, 20, 80), WITHIN)
+        self.assertEqual(status_of(100, 20, 81), MISSED)
+        self.assertEqual(status_of(0, 0, 1), OVER)              # 예산 없는 줄에 쓰면 초과
+
+    def test_wrong_input_is_refused(self):
+        self.upload()
+        line = self.line('ERP서버임대')                                        # 기초 예산 1,200,000
+        spend, target = reverse('material:budget_spend'), reverse('material:budget_target')
+        self.client.post(spend, {'line': line.pk, 'used_on': '2026-12-17', 'amount': '1000'})   # 다른 해 날짜
+        self.client.post(spend, {'line': line.pk, 'used_on': '2027-01-10', 'amount': '천원'})
+        self.client.post(spend, {'line': line.pk, 'used_on': '2027-01-10', 'amount': '0'})
+        self.client.post(spend, {'line': line.pk, 'used_on': '', 'amount': '1000'})
+        self.assertFalse(BudgetSpend.objects.exists())
+        self.client.post(target, {'line': line.pk, 'amount': '1,200,001'})                      # 기초 예산보다 큰 목표
+        self.client.post(target, {'line': line.pk, 'amount': '-1'})
+        line.refresh_from_db()
+        self.assertEqual(line.saving_target, 0)
+        response = self.client.post(reverse('material:budget_upload'), {'file': SimpleUploadedFile('a.xlsx', b'not excel')}, follow=True)
+        self.assertContains(response, '읽지 못했습니다')
+
+    def test_uploading_again_keeps_spending_and_targets(self):
+        self.upload()
+        line = self.line('일반소모품')
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '600000'})
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-01-02', 'amount': '50000'})
+        server = self.line('ERP서버임대')
+        self.client.post(reverse('material:budget_spend'), {'line': server.pk, 'used_on': '2027-01-02', 'amount': '70000'})
+
+        changed = [ROWS[0], ROWS[1][:8] + (400000,), ROWS[2]]                 # 소모품 금액 변경, ERP서버임대는 빠짐
+        response = self.upload(rows=changed)
+        self.assertContains(response, '예산 0으로 남겼습니다')
+        line.refresh_from_db()
+        self.assertEqual((line.plan[0], line.saving_target, line.spends.count()), (400000, 600000, 1))
+        server.refresh_from_db()
+        self.assertEqual((sum(server.plan), server.spends.count()), (0, 1))   # 사용 내역이 있어 지우지 않는다
+        self.assertEqual(BudgetLine.objects.count(), 4)
+        self.upload(rows=changed[:2])
+        self.assertFalse(BudgetLine.objects.filter(detail1='AI 구독').exists())   # 사용 내역이 없는 줄은 지운다
+
+    def test_only_permitted_people_get_in(self):
+        self.upload()
+        line = self.line('일반소모품')
+        self.assertContains(self.client.get(self.url), 'collapseManagement')      # 왼쪽 메뉴의 경영관리 묶음
+
+        self.client.force_login(self.outsider)                                    # 재고 조회 권한만 있는 직원
+        self.assertNotContains(self.client.get(reverse('material:production_main')), 'collapseManagement')
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+
+        self.client.force_login(self.viewer)
+        page = self.client.get(self.url, {'year': 2027})
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, '사용 입력</button>')
+        self.assertNotContains(page, '예산 엑셀 올리기')
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-01-02', 'amount': '50000'})
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '1000'})
+        self.client.post(reverse('material:budget_upload'), {'file': workbook(rows=ROWS[:1])})
+        line.refresh_from_db()
+        self.assertEqual((BudgetSpend.objects.count(), line.saving_target, BudgetLine.objects.count()), (0, 0, 4))

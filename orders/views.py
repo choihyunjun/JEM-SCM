@@ -3529,6 +3529,10 @@ def user_permission_manage(request):
             ('can_wms_customer_ship_view', '📋 경신출하 조회'),
             ('can_wms_customer_ship_edit', '✏️ 납품 내역 올리기/기준정보 수정'),
         ],
+        '업무포털 — 예산 관리 (경영관리)': [
+            ('can_budget_view', '📋 예산 조회'),
+            ('can_budget_edit', '✏️ 예산 올리기/사용 금액·절감 목표 입력'),
+        ],
         'QMS (품질관리)': [
             ('can_qms_4m_view', '📋 4M 변경 조회'),
             ('can_qms_4m_edit', '✏️ 4M 등록/수정'),

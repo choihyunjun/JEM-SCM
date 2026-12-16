@@ -1,0 +1,23 @@
+{% load humanize %}<tr class="ry-item bg-row{% if r.blank %} dim{% endif %}" data-line="{{ r.line.pk }}" data-budget="{{ r.budget }}" data-target="{{ r.target }}" data-left="{{ r.left }}"
+    data-label="{{ r.line.account_name }} · {{ r.line.item_name }}{% if r.line.detail1 %} · {{ r.line.detail1 }}{% endif %}"
+    data-search="{{ r.line.account_no }} {{ r.line.account_name|lower }} {{ r.line.item_no }} {{ r.line.item_name|lower }} {{ r.line.detail1|lower }} {{ r.line.detail2|lower }}">
+    <td class="first">{{ r.line.account_name }}</td>
+    <td>{{ r.line.item_name }}</td>
+    <td class="nm" title="{{ r.line.detail1 }}{% if r.line.detail2 %} / {{ r.line.detail2 }}{% endif %}">{{ r.line.detail1|default:"–" }}{% if r.line.detail2 %}<span class="more"> {{ r.line.detail2 }}</span>{% endif %}</td>
+    <td class="r g">{{ r.budget|intcomma }}</td>
+    <td class="r">{% if r.target %}{{ r.target|intcomma }}{% else %}–{% endif %}</td>
+    <td class="r">{{ r.working|intcomma }}</td>
+    <td class="r g">{% if r.used %}<b>{{ r.used|intcomma }}</b>{% else %}–{% endif %}</td>
+    <td class="r"><b{% if r.left < 0 %} class="bg-over"{% endif %}>{{ r.left|intcomma }}</b></td>
+    <td class="g">{% if r.status == '예산 초과' %}<span class="tag bad">{{ r.status }}</span>{% elif r.status == '절감 미달' %}<span class="tag warn">{{ r.status }}</span>{% elif r.status %}<span class="tag ok">{{ r.status }}</span>{% endif %}</td>
+    <td class="last act">{% if can_edit %}<button type="button" class="ry-ctl bg-btn bg-target">절감 목표</button> <button type="button" class="ry-ctl bg-btn bg-spend">사용 입력</button>{% endif %}</td>
+</tr>
+<tr class="bg-detail d-none">
+    <td colspan="10">
+        <table>
+            <tr><th></th>{% for m in r.months %}<th>{{ m.month }}월</th>{% endfor %}</tr>
+            <tr><td>기초 예산</td>{% for m in r.months %}<td>{% if m.plan %}{{ m.plan|intcomma }}{% else %}–{% endif %}</td>{% endfor %}</tr>
+            <tr><td>사용</td>{% for m in r.months %}<td>{% if m.used %}{{ m.used|intcomma }}{% else %}–{% endif %}</td>{% endfor %}</tr>
+        </table>
+    </td>
+</tr>

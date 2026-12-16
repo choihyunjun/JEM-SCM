@@ -407,6 +407,10 @@ class UserProfile(models.Model):
     can_wms_customer_ship_view = models.BooleanField(default=False, verbose_name="고객 출하 조회")
     can_wms_customer_ship_edit = models.BooleanField(default=False, verbose_name="고객 출하 등록")
 
+    # 업무포털 > 경영관리 > 예산 관리
+    can_budget_view = models.BooleanField(default=False, verbose_name="예산 조회")
+    can_budget_edit = models.BooleanField(default=False, verbose_name="예산 입력")
+
     # ========== QMS 권한 (View/Edit 분리) ==========
     # 4M 변경점 관리
     can_qms_4m_view = models.BooleanField(default=False, verbose_name="4M 조회")
