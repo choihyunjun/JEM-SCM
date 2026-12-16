@@ -29,6 +29,17 @@
     const chips = Array.from(document.querySelectorAll('#roStates .ry-chip')), heads = Array.from(root.querySelectorAll('th[data-sort]'));
     const NUMBERS = ['month', 'avg', 'stock', 'cover', 'short', 'po', 'rank'];
     const columns = items.length ? items[0].children.length : 16;
+    const tip = document.createElement('div'); tip.className = 'ro-tip d-none'; document.body.appendChild(tip);   // 현재고에 마우스를 올리면 창고별 재고
+    body.addEventListener('mouseover', event => {
+        const cell = event.target.closest('td.stk'), places = cell && cell.querySelector('.wh');
+        if (!places) { tip.classList.add('d-none'); return; }
+        tip.innerHTML = places.innerHTML; tip.classList.remove('d-none');
+        const box = cell.getBoundingClientRect(), below = box.bottom + 6 + tip.offsetHeight < window.innerHeight;
+        tip.style.left = Math.max(8, box.right - tip.offsetWidth) + 'px';
+        tip.style.top = (below ? box.bottom + 6 : box.top - tip.offsetHeight - 6) + 'px';
+    });
+    body.addEventListener('mouseleave', () => tip.classList.add('d-none'));
+    root.querySelector('.ry-scroll').addEventListener('scroll', () => tip.classList.add('d-none'));
     let state = '', sortKey = '', sortAsc = false;
 
     function kg(value) {

@@ -152,6 +152,12 @@ def build_order_report(year, month, today=None):
     rows.sort(key=lambda r: (STATUS_ORDER[r['status']],
                              r['cover_months'] if r['cover_months'] is not None else 0, -r['average_kg']))
     names = dict(Warehouse.objects.filter(code__in=STOCK_WAREHOUSES).values_list('code', 'name'))
+    for r in rows:                                   # 막대: 평균 한 달 사용량의 두 배를 끝으로 잡고 재고·발주 잔량이 어디까지 차는지
+        basis, stock = r['average_kg'] or r['month_kg'], max(r['stock_kg'], 0.0)
+        full = basis * BAR_MONTHS
+        r['bar_stock'] = round(min(stock / full, 1) * 100, 1) if full else (100.0 if stock else 0.0)
+        r['bar_po'] = round(min((stock + r['po_open_kg']) / full, 1) * 100 - r['bar_stock'], 1) if full else 0.0
+        r['stock_places'] = [{'code': wh, 'name': names.get(wh, ''), 'kg': kg} for wh, kg in zip(STOCK_WAREHOUSES, r['by_warehouse'])]
     return {
         'rows': rows,
         'months': [{'year': y, 'month': m, 'label': f'{m}월'} for y, m in months],
@@ -169,6 +175,8 @@ def build_order_report(year, month, today=None):
         'checked_at': timezone.localtime().strftime('%Y-%m-%d %H:%M'),
     }
 
+
+BAR_MONTHS = 2          # 막대 오른쪽 끝 = 평균 두 달 치
 
 STATE_LABELS = {'need': '발주 필요', 'empty': '재고 없음', 'short': '부족', 'ordered': '발주됨', 'po': '발주 잔량 있음', 'late': '납기 지남'}
 SORT_KEYS = {'code': 'material_part_no', 'name': 'material_name', 'resin': 'resin', 'vendor': 'vendor', 'month': 'month_kg',
