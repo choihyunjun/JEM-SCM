@@ -1,6 +1,6 @@
 """원재료 발주 화면의 ERP 발주 등록. ERP는 가짜로 바꿔 부른다."""
 import json
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from orders.models import Part, Vendor
 from . import erp_po_register
-from .models import ErpPurchaseOrder, ErpPurchaseOrderLine, ErpPurchaseOrderRequest
+from .models import ErpPurchaseOrder, ErpPurchaseOrderLine, ErpPurchaseOrderRequest, MaterialTransaction, Warehouse
 
 TODAY = date(2026, 12, 16)
 
@@ -36,6 +36,12 @@ class FakeErp:
             return True, {'resultData': list(self.headers.values())}, None
         if api == erp_po_register.DETAIL_API:
             return True, {'resultData': self.details[body['poNb']]}, None
+        if api == erp_po_register.RECEIPT_HEADER_API:
+            return True, {'resultData': [{'rcvNb': 'RV1', 'trCd': '00555', 'vatFg': '0', 'exchCd': 'KRW', 'poFg': '0', 'umvatFg': '0'},
+                                         {'rcvNb': 'RV2', 'trCd': '00900', 'vatFg': '1', 'exchCd': 'USD', 'poFg': '4', 'umvatFg': '0'}]}, None
+        if api == erp_po_register.RECEIPT_DETAIL_API:
+            return True, {'resultData': [{'itemCd': 'ZR9', 'rcvSq': 1, 'rcvQt': 10, 'rcvUm': 1},
+                                         {'itemCd': 'ZR1' if body['rcvNb'] == 'RV1' else 'ZR3', 'rcvSq': 2, 'rcvQt': 1000, 'rcvUm': 2700, 'umFg': '1'}]}, None
         self.sent.append(body)
         if self.answer[0]:                               # 등록된 발주는 다음부터 ERP 조회에도 나온다
             po_no = self.answer[1]['resultData']
@@ -68,6 +74,25 @@ class RegisterTests(TestCase):
         self.assertEqual([(u['part_no'], u['suggest']) for u in plan['unassigned']], [('ZR4', '00123')])     # 최근 발주가 없으면 거래처를 골라야 한다
         self.assertIn({'code': '00123', 'name': '대휘폴리머'}, plan['vendor_options'])
         self.assertEqual(erp.sent, [])                    # 초안은 ERP에 아무것도 쓰지 않는다
+
+    def receive(self, part_no, number, day):
+        warehouse, _ = Warehouse.objects.get_or_create(code='3200', defaults={'name': '원재료창고'})
+        MaterialTransaction.objects.create(transaction_no=f'T-{number}', transaction_type='IN_ERP', part=Part.objects.get(part_no=part_no), quantity=1000,
+                                           warehouse_to=warehouse, erp_incoming_no=number, date=timezone.make_aware(datetime(2026, 12, day, 9, 0)))
+
+    def test_the_last_receipt_comes_before_the_last_order(self):
+        Vendor.objects.create(name='입고거래처', code='V5', erp_code='00555')
+        self.receive('ZR1', 'RV1-2', 14)                  # 원화 입고, 단가 2,700
+        self.receive('ZR3', 'RV2-2', 14)                  # 달러 입고
+        erp = FakeErp()
+        with patch.object(erp_po_register, '_call', erp):
+            plan = erp_po_register.draft(['ZR1', 'ZR3'], {}, TODAY)
+            results = erp_po_register.submit(self.admin, 'rv', {'ZR1': {'quantity': 100, 'due': '2026-12-30'}}, TODAY)
+        line = plan['vendors'][0]['lines'][0]
+        self.assertEqual((plan['vendors'][0]['name'], line['basis'], line['price'], line['last_date'], line['last_quantity'], line['due']),
+                         ('입고거래처', '입고', 2700, '2026-12-14', 1000, '2026-12-23'))     # 거래처·단가는 입고에서, 납기 간격은 직전 발주에서
+        self.assertIn('수입', plan['skipped'][0]['reason'])
+        self.assertEqual((results[0]['status'], erp.sent[0]['trCd'], erp.sent[0]['detail'][0]['poUm']), ('done', '00555', 2700))
 
     def test_pack_rounds_up_to_the_bag_size(self):
         self.assertEqual([erp_po_register.pack(q) for q in (0, 0.2, 25, 25.1, 432)], [25, 25, 25, 50, 450])

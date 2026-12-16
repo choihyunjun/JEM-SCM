@@ -303,7 +303,7 @@
             head.appendChild(make('small', '', vendor.vat_name));
             const sum = make('span', 'sum', '공급가 합계 '); sum.appendChild(make('b', '', '0')); sum.appendChild(document.createTextNode(' 원')); head.appendChild(sum);
             const top = make('tr');
-            [['재료품번', ''], ['재료명', ''], ['부족량 kg', 'r'], ['직전 발주', ''], ['발주 수량 kg', 'r'], ['납기일', ''], ['단가 원', 'r'], ['공급가 원', 'r']]
+            [['재료품번', ''], ['재료명', ''], ['부족량 kg', 'r'], ['단가 기준', ''], ['발주 수량 kg', 'r'], ['납기일', ''], ['단가 원', 'r'], ['공급가 원', 'r']]
                 .forEach(([text, cls]) => top.appendChild(make('th', cls, text)));
             const thead = make('thead'); thead.appendChild(top); table.appendChild(thead);
             vendor.lines.forEach(line => {
@@ -311,7 +311,7 @@
                 row.appendChild(make('td', '', line.part_no)).style.fontWeight = '700';
                 row.appendChild(make('td', 'nm', line.name));
                 row.appendChild(make('td', 'r', line.shortage ? number(line.shortage) : '–'));
-                const last = row.appendChild(make('td', '', line.chosen ? '없음 ' : line.last_date.slice(2) + ' '));
+                const last = row.appendChild(make('td', '', line.chosen ? '없음 ' : '직전 ' + line.basis + ' ' + line.last_date.slice(2) + ' '));
                 if (line.chosen) {
                     const change = make('a', 'mut', '거래처 바꾸기'); change.href = '#';
                     change.addEventListener('click', event => { event.preventDefault(); delete chosen[line.part_no]; ask(); });
@@ -322,7 +322,7 @@
                 const due = make('input', 'form-control due'); due.type = 'date'; due.value = kept[line.part_no] ? kept[line.part_no][1] : line.due;
                 row.appendChild(make('td')).appendChild(due);
                 const price = row.appendChild(make('td', 'r', Number(line.price).toLocaleString('en-US')));
-                if (!Number(line.price)) price.appendChild(make('div', 'mut', line.chosen ? '직전 발주 없음' : '직전 발주에 단가 없음'));
+                if (!Number(line.price)) price.appendChild(make('div', 'mut', line.chosen ? '직전 입고·발주 없음' : '직전 ' + line.basis + '에 단가 없음'));
                 row.appendChild(make('td', 'r amt', ''));
                 tbody.appendChild(row);
             });
@@ -330,7 +330,7 @@
         });
         if (plan.unassigned.length) {
             const card = make('div', 'ua'), head = make('div', 'ov-h', '거래처를 골라 주세요'), table = make('table'), tbody = make('tbody');
-            head.appendChild(make('small', '', '최근 발주가 없는 품목 · 단가 0으로 등록됩니다 · 고르지 않으면 등록되지 않습니다'));
+            head.appendChild(make('small', '', '최근 입고·발주가 없는 품목 · 단가 0으로 등록됩니다 · 고르지 않으면 등록되지 않습니다'));
             const names = {}; plan.vendor_options.forEach(option => { names[option.code] = option.name; });
             plan.unassigned.forEach(item => {
                 const row = make('tr'), pick = (code) => { chosen[item.part_no] = code; ask(); };
@@ -360,7 +360,7 @@
     }
     box.addEventListener('input', event => { if (event.target.classList.contains('qty')) totals(); });
     button.addEventListener('click', () => {
-        box.textContent = 'ERP에서 직전 발주를 읽는 중입니다…'; send.disabled = true; send.classList.remove('d-none'); done = false;
+        box.textContent = 'ERP에서 직전 입고를 읽는 중입니다…'; send.disabled = true; send.classList.remove('d-none'); done = false;
         bootstrap.Modal.getOrCreateInstance(modal).show();
         Object.keys(chosen).forEach(part => delete chosen[part]);
         ask();

@@ -137,7 +137,8 @@ def build_order_report(year, month, today=None):
             'cover_months': stock / basis if basis else None,
             'short_kg': short,
             'status': status, 'need': status != ENOUGH and not ordered, 'ordered': ordered,
-            'po_open_kg': po_open, 'po_lines': po_lines, 'po_due': next((l['due_date'] for l in po_lines if l['due_date']), None),
+            'po_open_kg': po_open, 'po_lines': po_lines,
+            'po_qty_kg': round(sum(l['quantity'] for l in po_lines), 4), 'po_received_kg': round(sum(l['received'] for l in po_lines), 4), 'po_due': next((l['due_date'] for l in po_lines if l['due_date']), None),
             'po_text': ' / '.join(f"{l['po_no']} {l['po_date']:%m-%d} 발주 {l['remaining']:,.0f}kg"
                                   + (f" (납기 {l['due_date']:%Y-%m-%d}{' 지남' if l['late'] else ''})" if l['due_date'] else '')
                                   for l in po_lines),

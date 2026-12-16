@@ -2,8 +2,9 @@
 
 - 등록은 실제 ERP 자료를 만든다. API로 등록한 발주는 ERP 화면에서 고칠 수 없으므로(사용자 확인, 2026-12-16)
   단가까지 넣어 등록하고, 등록 전에 사람이 수량·납기·단가를 눈으로 확인한다.
-- 단가·과세구분 등은 그 품목의 '직전 발주'를 ERP에서 그때그때 읽어 따라 쓴다. SCM에는 단가를 저장하지 않는다.
-- 1단계 범위: 직전 발주가 원화(KRW)인 품목만. 직전 발주에 단가가 없으면 단가 0으로 등록한다.
+- 단가·거래처·과세구분은 그 품목의 '직전 입고'를 ERP에서 그때그때 읽어 따라 쓴다(발주에는 단가가 비어 있는 일이 많고
+  입고에는 늘 들어 있다). 직전 입고가 없으면 직전 발주를 따른다. SCM에는 단가를 저장하지 않는다.
+- 1단계 범위: 직전 입고·발주가 원화(KRW)인 품목만. 따라 쓴 전표에 단가가 없으면 단가 0으로 등록한다.
   최근 발주가 없는 품목은 등록하는 사람이 거래처를 고르고 단가 0으로 등록한다(그 거래처의 최근 발주가 외화면 막는다).
   수입(외화) 발주는 ERP에서 등록한다.
 - 한 번에 고른 품목은 거래처별로 발주서 하나씩 만든다.
@@ -23,11 +24,13 @@ from django.views.decorators.http import require_POST
 from orders.decorators import wms_permission_required
 from orders.models import Part, Vendor
 from .erp_purchase_orders import DETAIL_API, HEADER_API, MATERIAL_PREFIX, _day, _number
-from .models import ErpPurchaseOrder, ErpPurchaseOrderLine, ErpPurchaseOrderRequest
+from .models import ErpPurchaseOrder, ErpPurchaseOrderLine, ErpPurchaseOrderRequest, MaterialTransaction
 
 logger = logging.getLogger(__name__)
 
 REGISTER_API = '/apiproxy/api20A02I00101'
+RECEIPT_HEADER_API = '/apiproxy/api20A02S00201'      # 입고정보 헤더 (거래처·과세구분·환종)
+RECEIPT_DETAIL_API = '/apiproxy/api20A02S00202'      # 입고정보 디테일 (입고 단가)
 PACK_KG = 25                # 포장 단위. 기본 수량은 부족량을 이 단위로 올린다
 DEFAULT_LEAD_DAYS = 14      # 직전 발주에서 납기 간격을 알 수 없을 때
 VAT_RATE = 0.1
@@ -55,10 +58,20 @@ def _last_order(part_no):
     return line.order if line else None
 
 
-def draft(part_nos, shortages=None, today=None, chosen=None):
-    """고른 품목의 발주 초안. 직전 발주를 ERP에서 읽어 거래처·단가·과세구분을 따라 쓴다.
+def _last_receipt(part_no):
+    """SCM에 받아 둔 ERP 입고 기록 중 가장 최근 것: (ERP 입고번호, 입고순번, 입고일). 없으면 None."""
+    row = (MaterialTransaction.objects.filter(part__part_no=part_no, erp_incoming_no__startswith='RV', quantity__gt=0)
+           .order_by('-date', '-id').values_list('erp_incoming_no', 'date').first())
+    if not row:
+        return None
+    number, _, seq = row[0].partition('-')
+    return number, seq, timezone.localtime(row[1]).date()
 
-    최근 발주가 없는 품목은 사람이 거래처를 골라야 한다(chosen = {품번: ERP 거래처코드}). 고르기 전에는 unassigned로 돌려준다.
+
+def draft(part_nos, shortages=None, today=None, chosen=None):
+    """고른 품목의 발주 초안. 거래처·단가·과세구분은 직전 '입고'를 ERP에서 읽어 따라 쓴다 (사용자 결정, 2026-12-16).
+
+    직전 입고가 없으면 직전 발주를 따르고, 둘 다 없으면 사람이 거래처를 골라야 한다(chosen = {품번: ERP 거래처코드}).
     돌려주는 값: {'vendors': [{code, name, vat, vat_name, …, lines: [...]}], 'skipped': [{part_no, reason}],
                  'unassigned': [{part_no, name, shortage, suggest}], 'vendor_options': [{code, name}]}
     """
@@ -67,14 +80,21 @@ def draft(part_nos, shortages=None, today=None, chosen=None):
     parts = {p.part_no: p for p in Part.objects.filter(part_no__in=part_nos).select_related('vendor', 'erp_main_vendor')}
     cache, vendors, skipped, unassigned = {}, {}, [], []
 
-    def read(order):                                  # ERP에서 그 발주서의 (머리, 줄들). 못 읽으면 (None, None)
-        if order.po_no not in cache:
-            day = order.po_date.strftime('%Y%m%d')
-            ok, data, error = _call(HEADER_API, {'coCd': settings.ERP_COMPANY_CODE, 'poDtFrom': day, 'poDtTo': day})
-            found = [h for h in ((data or {}).get('resultData') or []) if str(h.get('poNb') or '').strip() == order.po_no] if ok else []
-            ok, data, error = _call(DETAIL_API, {'coCd': settings.ERP_COMPANY_CODE, 'poNb': order.po_no})
-            cache[order.po_no] = (found[0] if found else None, ((data or {}).get('resultData') or []) if ok else None)
-        return cache[order.po_no]
+    def read(key, header_api, header_body, number_key, detail_api):      # ERP 전표의 (머리, 줄들). 못 읽으면 (None, None)
+        if key not in cache:
+            ok, data, error = _call(header_api, {'coCd': settings.ERP_COMPANY_CODE, **header_body})
+            found = [h for h in ((data or {}).get('resultData') or []) if str(h.get(number_key) or '').strip() == key] if ok else []
+            ok, data, error = _call(detail_api, {'coCd': settings.ERP_COMPANY_CODE, number_key: key})
+            cache[key] = (found[0] if found else None, ((data or {}).get('resultData') or []) if ok else None)
+        return cache[key]
+
+    def read_order(order):
+        day = order.po_date.strftime('%Y%m%d')
+        return read(order.po_no, HEADER_API, {'poDtFrom': day, 'poDtTo': day}, 'poNb', DETAIL_API)
+
+    def read_receipt(number, day):
+        text = day.strftime('%Y%m%d')
+        return read(number, RECEIPT_HEADER_API, {'rcvDtFrom': text, 'rcvDtTo': text}, 'rcvNb', RECEIPT_DETAIL_API)
 
     def group(code, header):                          # 거래처별 발주서. header가 없으면 국내 발주 기본값
         header = header or {}
@@ -86,15 +106,41 @@ def draft(part_nos, shortages=None, today=None, chosen=None):
         })
         return vendor if vendor['vat'] == vat else None
 
+    def foreign(header):
+        return str(header.get('exchCd') or 'KRW').strip().upper() != 'KRW'
+
     for part_no in dict.fromkeys(part_nos):
         part = parts.get(part_no)
         if not part_no.startswith(MATERIAL_PREFIX) or part is None:
             skipped.append({'part_no': part_no, 'reason': '원재료 품번이 아닙니다'})
             continue
         shortage = float(shortages.get(part_no) or 0)
-        base = {'part_no': part_no, 'name': part.part_name, 'shortage': shortage, 'quantity': pack(shortage)}
+        base = {'part_no': part_no, 'name': part.part_name, 'shortage': shortage, 'quantity': pack(shortage), 'chosen': False}
         last = _last_order(part_no)
-        if last is None:                              # 따라 쓸 발주가 없다: 사람이 고른 거래처로, 단가 0
+        lead = DEFAULT_LEAD_DAYS                      # 납기 간격은 직전 발주의 발주일~납기일을 따른다
+        header = line = None
+        receipt = _last_receipt(part_no)
+        if receipt:
+            number, seq, day = receipt
+            header, lines = read_receipt(number, day)
+            if header is None or lines is None:
+                skipped.append({'part_no': part_no, 'reason': f'ERP에서 직전 입고({number})를 읽지 못했습니다'})
+                continue
+            same = [l for l in lines if str(l.get('itemCd') or '').strip().upper() == part_no]
+            line = next((l for l in same if str(l.get('rcvSq') or '').split('.')[0] == seq), same[0] if same else None)
+            if line is not None:
+                source = {'basis': '입고', 'last_date': day.isoformat(), 'last_quantity': _number(line.get('rcvQt')),
+                          'price': max(_number(line.get('rcvUm')), 0)}
+        if line is None and last is not None:
+            header, lines = read_order(last)
+            if header is None or lines is None:
+                skipped.append({'part_no': part_no, 'reason': f'ERP에서 직전 발주({last.po_no})를 읽지 못했습니다'})
+                continue
+            line = next((l for l in lines if str(l.get('itemCd') or '').strip().upper() == part_no), None)
+            if line is not None:
+                source = {'basis': '발주', 'last_date': last.po_date.isoformat(), 'last_quantity': _number(line.get('poQt')),
+                          'price': max(_number(line.get('poUm')), 0)}
+        if line is None:                              # 따라 쓸 입고·발주가 없다: 사람이 고른 거래처로, 단가 0
             code = str(chosen.get(part_no) or '').strip()
             if not code:
                 main = part.erp_main_vendor or part.vendor
@@ -104,43 +150,30 @@ def draft(part_nos, shortages=None, today=None, chosen=None):
                 skipped.append({'part_no': part_no, 'reason': '고른 거래처를 찾지 못했습니다'})
                 continue
             recent = ErpPurchaseOrder.objects.filter(vendor_code=code).order_by('-po_date', '-po_no').first()
-            header = read(recent)[0] if recent else None
+            header = read_order(recent)[0] if recent else None
             if recent and header is None:
                 skipped.append({'part_no': part_no, 'reason': f'ERP에서 그 거래처의 최근 발주({recent.po_no})를 읽지 못했습니다'})
                 continue
-            if header and str(header.get('exchCd') or '').strip().upper() != 'KRW':
+            if header and foreign(header):
                 skipped.append({'part_no': part_no, 'reason': '고른 거래처는 수입(외화) 발주 거래처입니다'})
                 continue
-            vendor = group(code, header)
-            if vendor is None:
-                skipped.append({'part_no': part_no, 'reason': '같은 거래처의 다른 품목과 과세구분이 다릅니다'})
+            source = {'basis': '', 'last_date': '', 'last_quantity': 0, 'price': 0}
+            base['chosen'] = True
+        else:
+            code = str(header.get('trCd') or '').strip()
+            if foreign(header):
+                skipped.append({'part_no': part_no, 'reason': '수입(외화) 품목입니다'})
                 continue
-            vendor['lines'].append({**base, 'due': (today + timedelta(days=DEFAULT_LEAD_DAYS)).isoformat(), 'price': 0, 'price_type': '',
-                                    'last_po': '', 'last_date': '', 'last_quantity': 0, 'chosen': True})
-            continue
-        header, lines = read(last)
-        if header is None or lines is None:
-            skipped.append({'part_no': part_no, 'reason': f'ERP에서 직전 발주({last.po_no})를 읽지 못했습니다'})
-            continue
-        if str(header.get('exchCd') or '').strip().upper() != 'KRW':
-            skipped.append({'part_no': part_no, 'reason': '수입(외화) 발주 품목입니다'})
-            continue
-        line = next((l for l in lines if str(l.get('itemCd') or '').strip().upper() == part_no), None)
-        if line is None:
-            skipped.append({'part_no': part_no, 'reason': f'ERP의 직전 발주({last.po_no})에 이 품목이 없습니다'})
-            continue
-        vendor = group(str(header.get('trCd') or '').strip(), header)
+            if last is not None:
+                due = ErpPurchaseOrderLine.objects.filter(order=last, part_no=part_no).values_list('due_date', flat=True).first()
+                if due and (due - last.po_date).days > 0:
+                    lead = (due - last.po_date).days
+        vendor = group(code, header)
         if vendor is None:
             skipped.append({'part_no': part_no, 'reason': '같은 거래처의 다른 품목과 과세구분이 다릅니다'})
             continue
-        due = _day(line.get('dueDt')) or _day(line.get('shipreqDt'))
-        lead = (due - last.po_date).days if due else DEFAULT_LEAD_DAYS
-        vendor['lines'].append({
-            **base, 'due': (today + timedelta(days=lead if lead > 0 else DEFAULT_LEAD_DAYS)).isoformat(),
-            'price': max(_number(line.get('poUm')), 0),      # 직전 발주에 단가가 없으면 0으로 등록한다 (사용자 결정, 2026-12-16)
-            'price_type': str(line.get('umFg') or '').strip(),
-            'last_po': last.po_no, 'last_date': last.po_date.isoformat(), 'last_quantity': _number(line.get('poQt')), 'chosen': False,
-        })
+        vendor['lines'].append({**base, **source, 'due': (today + timedelta(days=lead)).isoformat(),
+                                'price_type': str((line or {}).get('umFg') or '').strip()})
 
     found = dict(Vendor.objects.filter(erp_code__in=list(vendors)).values_list('erp_code', 'name'))
     result = [v for v in vendors.values() if v['lines']]

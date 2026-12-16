@@ -220,6 +220,7 @@ class OrderPageTests(TestCase):
         self.assertEqual([(r['material_part_no'], r['section'], r['verdict']) for r in report['rows']],
                          [('ZR2', 'todo', 'late_short'), ('ZR1', 'wait', 'filled'), ('ZR3', 'ok', 'fine')])
         self.assertEqual(rows['ZR2']['gap_kg'], 70)        # 발주 30이 다 들어와도 70 모자람
+        self.assertEqual((rows['ZR1']['po_qty_kg'], rows['ZR1']['po_received_kg'], rows['ZR1']['po_open_kg']), (1000, 950, 50))   # 발주 대비 입고
         self.assertEqual((report['po_count'], report['po_kg'], report['short_kg']), (2, 80, 140))
 
     def test_excel_filter_follows_the_conditions_chosen_on_screen(self):
