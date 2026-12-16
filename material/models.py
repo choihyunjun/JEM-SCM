@@ -2228,3 +2228,34 @@ class MeetingGuest(models.Model):
         ordering = ['order', 'id']
         verbose_name = "회의 외부 참석자"
         verbose_name_plural = "회의 외부 참석자"
+
+
+class ErpPurchaseOrder(models.Model):
+    """ERP 발주서 한 장 (받아 둔 것). 상세를 다시 물을지 가리려고 모든 발주서를 기억한다. material/erp_purchase_orders.py"""
+    po_no = models.CharField("발주번호", max_length=20, unique=True)
+    po_date = models.DateField("발주일", db_index=True)
+    vendor_code = models.CharField("거래처코드", max_length=20, blank=True)
+    erp_modified = models.CharField("ERP 수정 시각", max_length=30, blank=True)
+    checked_at = models.DateTimeField("상세 조회 시각", null=True, blank=True)
+    listed_at = models.DateTimeField("ERP와 맞춘 시각", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "ERP 발주서"
+        verbose_name_plural = "ERP 발주서"
+
+
+class ErpPurchaseOrderLine(models.Model):
+    """ERP 발주서의 원재료 줄. 단가·금액은 저장하지 않는다."""
+    order = models.ForeignKey(ErpPurchaseOrder, on_delete=models.CASCADE, related_name='lines')
+    seq = models.PositiveIntegerField("발주순번")
+    part_no = models.CharField("품번", max_length=50, db_index=True)
+    quantity = models.FloatField("발주수량")
+    received = models.FloatField("입고수량", default=0)
+    due_date = models.DateField("납기일", null=True, blank=True)
+    valid = models.BooleanField("유효", default=True)
+    open = models.BooleanField("덜 들어옴", default=False, db_index=True)
+
+    class Meta:
+        verbose_name = "ERP 발주 줄"
+        verbose_name_plural = "ERP 발주 줄"
+        constraints = [models.UniqueConstraint(fields=['order', 'seq'], name='erp_po_line_once')]

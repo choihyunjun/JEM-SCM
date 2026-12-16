@@ -26,5 +26,7 @@ PY=/var/www/scm_project/venv/bin/python
 7 7-20 * * * cd $P && $PY manage.py sync_erp_master --changes >> /var/log/scm_master_sync.log 2>&1
 # 생산현장지원(성형 가동률·금형 MT) — 기존 그대로 유지
 0 23 * * * cd $P && $PY manage.py sync_erp_daily >> /var/log/erp_sync.log 2>&1
+# ERP 발주(원재료): 근무 시간에 1시간마다 받는다. 「원재료 발주」 화면의 발주 잔량·입고 예정일이 이것을 읽는다 (조회만 한다)
+37 7-19 * * * cd $P && $PY manage.py sync_erp_purchase_orders >> /var/log/scm_erp_po.log 2>&1
 # 운영 DB 매일 자동 백업 (압축 사본, 최근 7일 치 보관. 위치: /var/backups/scm_project/daily)
 30 4 * * * bash $P/scripts/db_backup.sh >> /var/log/scm_db_backup.log 2>&1

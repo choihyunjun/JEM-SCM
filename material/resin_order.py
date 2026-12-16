@@ -10,6 +10,9 @@
 - 판정: 재고가 0 이하면 '재고 없음', 평균 한 달 사용량보다 적으면 '부족'.
   3개월 동안 쓴 적이 없는 원재료는 이 달 사용량을 기준으로 삼는다
 - 원단위 중량 관리의 다른 탭(품번별·재질별 등)은 그대로 성형 마스터 중량으로 계산한다
+- 발주 잔량: ERP에서 받아 둔 발주(erp_purchase_orders) 중 아직 덜 들어온 수량. 부족량을 발주 잔량이 채우면 '발주됨'으로 보고
+  발주 필요에서 뺀다. 판정(재고 없음·부족·충분) 자체는 재고만으로 한다
+- 최근 입고: SCM에 받아 둔 입고 기록(ERP 입고·SCM 입고·수동 입고) 중 가장 늦은 날과 그날 들어온 양
 """
 from datetime import datetime
 from urllib.parse import quote
@@ -20,6 +23,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from orders.decorators import wms_permission_required
+from . import erp_purchase_orders
 from orders.models import Part
 from .models import MaterialStock, MaterialTransaction, ResinType, Warehouse
 from .quantities import stock_total
@@ -29,6 +33,7 @@ STOCK_WAREHOUSES = ('3200', '3000', '2000')
 AVERAGE_MONTHS = 3
 ISSUE_TYPE = 'ISU_ERP'          # ERP 생산출고
 MATERIAL_PREFIX = 'ZR'          # 원재료 품번
+RECEIPT_TYPES = ('IN_ERP', 'IN_SCM', 'IN_MANUAL')   # ERP 입고, SCM 입고, 수동 입고
 EMPTY, SHORT, ENOUGH = '재고 없음', '부족', '충분'
 STATUS_ORDER = {EMPTY: 0, SHORT: 1, ENOUGH: 2}
 
@@ -74,6 +79,21 @@ def issued_kg(year, month):
     return used
 
 
+def last_receipts(codes):
+    """원재료별 가장 최근 입고. {재료품번: (날짜, 그날 들어온 kg)}"""
+    found = {}
+    rows = (MaterialTransaction.objects
+            .filter(transaction_type__in=RECEIPT_TYPES, part__part_no__in=codes, quantity__gt=0)
+            .values_list('part__part_no', 'date', 'quantity').order_by('-date'))
+    for part_no, at, quantity in rows:
+        code, day = part_no.strip().upper(), timezone.localtime(at).date()
+        if code not in found:
+            found[code] = [day, 0.0]
+        if found[code][0] == day:
+            found[code][1] += float(quantity)
+    return {code: (day, round(kg, 4)) for code, (day, kg) in found.items()}
+
+
 def build_order_report(year, month, today=None):
     today = today or timezone.localdate()
     months = average_months(year, month, today)
@@ -87,6 +107,9 @@ def build_order_report(year, month, today=None):
                 .values('part__part_no', 'warehouse__code').annotate(qty=Sum('quantity'))):
         stocks[row['part__part_no'], row['warehouse__code']] = float(stock_total(row['qty']))
 
+    orders = erp_purchase_orders.open_orders(codes, today)
+    receipts = last_receipts(codes)
+
     rows = []
     for code in codes:
         monthly = [usage[ym].get(code, 0.0) for ym in months]
@@ -98,6 +121,11 @@ def build_order_report(year, month, today=None):
         status = EMPTY if stock <= 0 else SHORT if stock < basis else ENOUGH
         part = parts.get(code)
         name = part.part_name if part else ''
+        short = max(basis - stock, 0.0)
+        po_lines = orders.get(code, [])
+        po_open = round(sum(line['remaining'] for line in po_lines), 4)
+        ordered = status != ENOUGH and po_open > 0 and po_open >= short       # 부족한 만큼은 이미 발주가 나가 있다
+        receipt = receipts.get(code)
         rows.append({
             'material_part_no': code, 'material_name': name, 'resin': resin_of(code, name, '', resins),
             'vendor': part.vendor.name if part and part.vendor else '',
@@ -105,8 +133,12 @@ def build_order_report(year, month, today=None):
             'monthly_text': ' · '.join(f'{m}월 {kg:,.1f}kg' for (_, m), kg in zip(months, monthly)),
             'by_warehouse': by_warehouse, 'stock_kg': stock,
             'cover_months': stock / basis if basis else None,
-            'short_kg': max(basis - stock, 0.0),
-            'status': status, 'need': status != ENOUGH,
+            'short_kg': short,
+            'status': status, 'need': status != ENOUGH and not ordered, 'ordered': ordered,
+            'po_open_kg': po_open, 'po_lines': po_lines, 'po_due': next((l['due_date'] for l in po_lines if l['due_date']), None),
+            'po_text': ' / '.join(f"{l['po_no']} {l['po_date']:%m-%d} 발주 {l['remaining']:,.0f}kg"
+                                  + (f" (납기 {l['due_date']:%Y-%m-%d})" if l['due_date'] else '') for l in po_lines),
+            'receipt_date': receipt[0] if receipt else None, 'receipt_kg': receipt[1] if receipt else None,
         })
     rows.sort(key=lambda r: (STATUS_ORDER[r['status']],
                              r['cover_months'] if r['cover_months'] is not None else 0, -r['average_kg']))
@@ -119,6 +151,8 @@ def build_order_report(year, month, today=None):
         'empty_count': sum(r['status'] == EMPTY for r in rows),
         'short_count': sum(r['status'] == SHORT for r in rows),
         'need_count': sum(r['need'] for r in rows),
+        'ordered_count': sum(r['ordered'] for r in rows),
+        'po_synced_at': erp_purchase_orders.last_synced(),
         'short_kg': sum(r['short_kg'] for r in rows),
         'checked_at': timezone.localtime().strftime('%Y-%m-%d %H:%M'),
     }
@@ -126,7 +160,7 @@ def build_order_report(year, month, today=None):
 
 @wms_permission_required('can_wms_stock_view')
 def resin_order(request):
-    """원단위 중량 관리의 [재고·발주] 탭 내용. 탭을 처음 열 때 불러온다. SCM에 받아 둔 생산출고 기록만 읽고 ERP는 부르지 않는다."""
+    """원재료 발주 화면. SCM에 받아 둔 기록(생산출고·입고·ERP 발주)만 읽고 ERP는 부르지 않는다."""
     year, month = _month_param(request)
     return render(request, 'material/resin_order.html', {
         'order': build_order_report(year, month), 'month': f'{year}-{month:02d}', 'mon': month,
@@ -156,11 +190,13 @@ def build_workbook(order, year, month):
     headers = (['발주', '상태', '재료품번', '재료명', '재질', '업체', f"{month}월 사용량(kg){' · 집계 중' if order['month_open'] else ''}"]
                + [f'{label} 사용량(kg)' for label in month_labels]
                + ['3개월 평균(kg)'] + [f"{w['code']} {w['name']}".strip() for w in order['warehouses']]
-               + ['재고 합계(kg)', '재고 개월수', '부족량(kg)'])
+               + ['재고 합계(kg)', '재고 개월수', '부족량(kg)', '발주 잔량(kg)', '입고 예정일', '발주 내역', '최근 입고일', '최근 입고량(kg)'])
     number_cols = range(7, len(headers) + 1)
     formats = {col: KG for col in number_cols}
-    months_col = len(headers) - 1
+    months_col = len(headers) - 6
     formats[months_col] = '0.0;-0.0;"-"'
+    for col in (len(headers) - 3, len(headers) - 2, len(headers) - 1):      # 입고 예정일·발주 내역·최근 입고일은 글자
+        formats.pop(col, None)
 
     wb = openpyxl.Workbook()
     for title, rows in (('발주 필요', [r for r in order['rows'] if r['need']]), ('전체 원재료', order['rows'])):
@@ -168,13 +204,16 @@ def build_workbook(order, year, month):
         ws.title = title
         _title(ws, len(headers), f'원재료 재고·발주 점검 - {title} ({year}년 {month}월)',
                f"사용량: ERP 생산출고 실적 · 평균: {'·'.join(month_labels)} · 재고: {order['checked_at']} 현재 "
-               f"({', '.join(w['code'] for w in order['warehouses'])} 창고 합계) · 부족량 = 평균 한 달 사용량 − 재고")
+               f"({', '.join(w['code'] for w in order['warehouses'])} 창고 합계) · 부족량 = 평균 한 달 사용량 − 재고"
+               f" · 발주 잔량 = ERP 발주 중 아직 안 들어온 양, 부족량을 채우면 '발주됨'")
         _header(ws, 3, headers)
         for i, r in enumerate(rows):
             row = 4 + i
-            values = (['●' if r['need'] else '', r['status'], r['material_part_no'], r['material_name'], r['resin'],
+            values = (['●' if r['need'] else '', r['status'] + (' · 발주됨' if r['ordered'] else ''), r['material_part_no'], r['material_name'], r['resin'],
                        r['vendor'], r['month_kg']] + r['monthly'] + [r['average_kg']] + r['by_warehouse']
-                      + [r['stock_kg'], r['cover_months'] if r['cover_months'] is not None else '-', r['short_kg']])
+                      + [r['stock_kg'], r['cover_months'] if r['cover_months'] is not None else '-', r['short_kg'],
+                         r['po_open_kg'], f"{r['po_due']:%Y-%m-%d}" if r['po_due'] else '', r['po_text'],
+                         f"{r['receipt_date']:%Y-%m-%d}" if r['receipt_date'] else '', r['receipt_kg'] if r['receipt_kg'] is not None else ''])
             fill = fill_empty if r['status'] == EMPTY else fill_short if r['status'] == SHORT else None
             values = [round(v, 2) if isinstance(v, float) else v for v in values]
             _write_row(ws, row, values, formats, fills={1: fill, 2: fill} if fill else None, stripe=i % 2 == 1)
@@ -184,7 +223,7 @@ def build_workbook(order, year, month):
                                                   color=RED if r['status'] == EMPTY else '9C5700')
         if not rows:
             ws.cell(4, 1, '해당 원재료 없음')
-        _widths(ws, [6, 10, 14, 34, 9, 20] + [13] * (len(headers) - 6))
+        _widths(ws, [6, 16, 14, 34, 9, 20] + [13] * (len(headers) - 11) + [13, 12, 48, 12, 13])
         ws.freeze_panes = 'D4'
         _page(ws)
     return wb
