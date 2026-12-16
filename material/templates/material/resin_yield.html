@@ -3,94 +3,7 @@
 {% block title %}원단위 중량 관리{% endblock %}
 
 {% block production_content %}
-<style>
-    .ry { --ry-brand: #8B0000; --ry-line: #e2e8f0; --ry-ink: #111827; --ry-muted: #4b5563; --ry-soft: #f8fafc; color: #1e293b; }
-    .ry .ry-crumb { font-size: .75rem; font-weight: 600; color: var(--ry-muted); }
-    .ry h1 { font-size: 1.5rem; font-weight: 700; margin: 4px 0; color: var(--ry-ink); }
-    .ry .ry-sub { font-size: .82rem; color: var(--ry-muted); }
-    .ry .ry-ctl { height: 36px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; padding: 0 12px; font-size: .85rem; color: #475569; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
-    .ry .ry-ctl:hover { background: #f1f5f9; color: #1e293b; }
-    .ry .ry-primary { background: var(--ry-brand); border-color: var(--ry-brand); color: #fff; font-weight: 600; }
-    .ry .ry-primary:hover { background: #6f0000; color: #fff; }
-    .ry .ry-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-    @media (max-width: 992px) { .ry .ry-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    .ry .ry-stat { background: #fff; border: 1px solid var(--ry-line); border-radius: 8px; padding: 16px 20px; min-width: 0; }
-    .ry .ry-stat .l { font-size: .8rem; font-weight: 600; color: var(--ry-muted); }
-    .ry .ry-stat .v { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 4px; color: var(--ry-ink); }
-    .ry .ry-stat .v small { font-size: .85rem; font-weight: 500; color: var(--ry-muted); margin-left: 4px; }
-    .ry .ry-stat .v.red { color: #b91c1c; }
-    .ry .ry-stat .s { font-size: .78rem; color: var(--ry-muted); margin-top: 4px; }
-    .ry .ry-notice { margin-top: 12px; border: 1px solid var(--ry-line); border-left: 3px solid #d97706; background: #fff; border-radius: 4px; padding: 8px 16px; font-size: .84rem; color: #334155; }
-    .ry .ry-notice summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .ry .ry-notice summary::-webkit-details-marker { display: none; }
-    .ry .ry-notice .chip { font-size: .8rem; color: #475569; } .ry .ry-notice .chip + .chip::before { content: '·'; margin-right: 8px; color: #94a3b8; }
-    .ry .ry-notice .more { margin-left: auto; font-size: .75rem; color: var(--ry-muted); }
-    .ry .ry-notice[open] .more::after { content: ' ▲'; } .ry .ry-notice:not([open]) .more::after { content: ' ▼'; }
-    .ry .ry-notice ul { margin: 8px 0 4px; padding-left: 20px; font-size: .78rem; }
-    .ry .ry-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--ry-line); margin-top: 24px; }
-    .ry .ry-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 16px; font-size: .88rem; font-weight: 600; color: var(--ry-muted); }
-    .ry .ry-tabs button.active { border-bottom-color: var(--ry-brand); color: var(--ry-brand); }
-    .ry .ry-tabs .cnt { margin-left: 4px; font-weight: 500; color: #b45309; } .ry .ry-tabs .cnt::before { content: '('; } .ry .ry-tabs .cnt::after { content: ')'; }
-    .ry .ry-card { background: #fff; border: 1px solid var(--ry-line); border-radius: 8px; margin-top: 16px; }
-    .ry .ry-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid #f1f5f9; }
-    .ry .ry-filter input[type=text] { height: 32px; width: 232px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 0 12px; font-size: .84rem; }
-    .ry .ry-chip { height: 32px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 0 12px; font-size: .78rem; font-weight: 600; background: #fff; color: #475569; }
-    .ry .ry-chip:hover { background: #f1f5f9; } .ry .ry-chip.on { background: #1f2937; border-color: #1f2937; color: #fff; }
-    .ry .ry-sort { margin-left: auto; font-size: .78rem; color: #475569; display: flex; align-items: center; gap: 8px; }
-    .ry table.ry-t { width: 100%; font-size: .84rem; border-collapse: collapse; }
-    .ry .ry-t thead th { font-size: .78rem; font-weight: 600; color: var(--ry-muted); padding: 8px; border-bottom: 1px solid var(--ry-line); white-space: nowrap; vertical-align: bottom; background: #fff; position: sticky; top: 0; z-index: 1; }
-    .ry .ry-t thead th .hs { font-weight: 400; color: var(--ry-muted); }
-    .ry .ry-t td { padding: 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
-    .ry .ry-t .r { text-align: right; font-variant-numeric: tabular-nums; }
-    .ry .ry-t .first { padding-left: 16px; } .ry .ry-t .last { padding-right: 16px; }
-    .ry .ry-t tr.main { cursor: pointer; } .ry .ry-t tr.main:hover td, .ry .ry-t tbody.open tr td { background: var(--ry-soft); }
-    .ry .pno { font-weight: 600; color: var(--ry-ink); } .ry .pnm { font-size: .75rem; color: var(--ry-muted); }
-    .ry .ry-resin { display: inline-block; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; font-size: .75rem; font-weight: 500; color: var(--ry-ink); white-space: nowrap; }
-    .ry .ry-resin[data-r="미분류"] { border-color: #d97706; color: #92400e; }
-    .ry .mat { font-size: .8rem; color: var(--ry-ink); white-space: nowrap; }
-    .ry .bom { margin-left: 4px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 4px; font-size: .64rem; font-weight: 700; color: #475569; }
-    .ry .bom.runner { border-color: #d97706; color: #92400e; }
-    .ry .unit .std { color: var(--ry-muted); } .ry .ry-t .unit b { font-weight: 400; color: var(--ry-ink); }
-    .ry .diff { font-size: .75rem; color: var(--ry-muted); } .ry .diff.up { color: #b91c1c; font-weight: 600; }
-    .ry .ry-bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; background: #f1f5f9; min-width: 150px; }
-    .ry .ry-bar i { display: block; } .ry .seg-good { background: #cbd5e1; } .ry .seg-bad { background: #ef4444; }
-    .ry .seg-runner { background: #fbbf24; } .ry .seg-scrap { background: #475569; } .ry .seg-total { background: #334155; }
-    .ry .legend { display: flex; gap: 8px; margin-top: 4px; font-weight: 400; font-size: .72rem; color: var(--ry-muted); }
-    .ry .legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: -1px; }
-    .ry .loss { color: var(--ry-ink); }
-    .ry .pill { font-weight: 600; color: var(--ry-ink); font-variant-numeric: tabular-nums; }
-    .ry .pill.warn { color: #b45309; } .ry .pill.bad { color: #b91c1c; }
-    .ry .gap { font-size: .75rem; color: var(--ry-muted); white-space: nowrap; } .ry .gap.up { color: #b91c1c; font-weight: 600; }
-    .ry tr.detail td { padding: 4px 16px 12px; }
-    .ry .dgrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px 20px; font-size: .76rem; color: var(--ry-muted); }
-    @media (max-width: 1200px) { .ry .dgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-    .ry .dgrid b { font-weight: 600; color: var(--ry-ink); font-variant-numeric: tabular-nums; }
-    .ry .ry-foot { padding: 8px 16px; font-size: .75rem; color: var(--ry-muted); }
-    .ry .ry-scroll { overflow: auto; max-height: 70vh; }
-    .ry .ry-sec { padding: 16px 16px 4px; } .ry .ry-sec h6 { font-size: .86rem; font-weight: 700; margin: 0 0 4px; }
-    .ry .ry-sec p { font-size: .76rem; color: var(--ry-muted); margin: 0 0 8px; }
-    .ry .ry-empty { padding: 36px; text-align: center; font-size: .84rem; color: var(--ry-muted); }
-    .ry .cause { font-size: .76rem; font-weight: 600; white-space: nowrap; }
-    .ry .cause.c-공정불량 { color: #b91c1c; } .ry .cause.c-검사불량 { color: #9f1239; }
-    .ry .cause.c-파지 { color: var(--ry-ink); }
-    .ry .seg-insp { background: #f43f5e; }
-    .ry .ry-caret { display: inline-block; margin-right: 6px; font-size: .7rem; color: #94a3b8; transition: transform .12s; }
-    .ry tbody.open .ry-caret { transform: rotate(90deg); }
-    .ry tr.detail table.ry-sub { width: 100%; font-size: .8rem; border-collapse: collapse; margin: 2px 0 6px; }
-    /* 원재료마다 표가 따로라서 칸 너비를 고정해야 위아래 표의 숫자가 같은 줄에 선다 */
-    .ry tr.detail table.ry-sub { table-layout: fixed; } .ry .ry-sub th:nth-child(n+2) { width: 8%; } .ry .ry-sub th:nth-child(3) { width: 15%; } .ry .ry-sub th:nth-child(4) { width: 10%; }
-    .ry .ry-sub td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ry tr.detail .ry-sub thead th { position: static; background: transparent; padding: 4px 8px; font-size: .75rem; border-bottom: 1px solid var(--ry-line); }
-    .ry tr.detail .ry-sub td { padding: 5px 8px; border-bottom: 1px solid #eef2f6; }
-    .ry tr.detail .ry-sub tbody tr:last-child td { border-bottom: 0; }
-    .ry .ry-sub .bom { margin-left: 6px; }
-    .ry .ry-mat { margin-top: 10px; } .ry .ry-mat:first-child { margin-top: 2px; }
-    .ry .ry-mat-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 8px; border-left: 3px solid #94a3b8; }
-    .ry .ry-mat-sum { margin-left: auto; font-size: .75rem; color: var(--ry-muted); } .ry .ry-mat-sum b { font-weight: 600; color: var(--ry-ink); }
-    .ry .ry-t td { color: var(--ry-ink); } .ry .ry-t b { font-weight: 600; }
-    .ry .ry-order-sum { font-size: .8rem; color: var(--ry-muted); } .ry .ry-order-sum b:not(.pill) { font-weight: 600; color: var(--ry-ink); }
-    .ry .vtxt { font-size: .75rem; color: var(--ry-muted); margin-top: 3px; white-space: nowrap; }
-</style>
+{% include 'material/_resin_yield_style.html' %}
 
 <div class="ry container-fluid" style="max-width: 100%; padding: 16px 20px 24px;">
     <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
@@ -144,7 +57,6 @@
         <button data-bs-toggle="tab" data-bs-target="#ryVariance" type="button" role="tab">생산량 대비 사용량</button>
         <button data-bs-toggle="tab" data-bs-target="#ryResin" type="button" role="tab">재질별</button>
         <button data-bs-toggle="tab" data-bs-target="#ryMaterial" type="button" role="tab">원재료별</button>
-        <button data-bs-toggle="tab" data-bs-target="#ryOrder" type="button" role="tab">재고·발주</button>
         <button data-bs-toggle="tab" data-bs-target="#ryIssue" type="button" role="tab">확인 필요{% if issue_count %}<span class="cnt">{{ issue_count }}</span>{% endif %}</button>
     </div>
 
@@ -291,11 +203,6 @@
             <div class="ry-card">{% include 'material/resin_yield_summary.html' with groups=report.by_material totals=report.totals key_label='재료품번' show_name=True %}</div>
         </div>
 
-        {# 재고·발주: 탭을 처음 열 때 불러온다 #}
-        <div class="tab-pane fade" id="ryOrder" role="tabpanel">
-            <div class="ry-card" id="ryOrderBox" data-url="{% url 'material:resin_order' %}?month={{ month }}"><div class="ry-empty">최근 3개월 사용량과 현재 재고를 불러오는 중입니다…</div></div>
-        </div>
-
         {# 확인 필요 #}
         <div class="tab-pane fade" id="ryIssue" role="tabpanel">
             <div class="ry-card pb-2">
@@ -369,11 +276,9 @@
 
     // 검색어는 모든 탭이 함께 쓴다. 펼친 내역 안의 제품 행도 같은 검색어로 걸러진다
     function apply(q) {
-        const needOnly = (document.getElementById('ryNeedOnly') || {}).checked;
         root.querySelectorAll('[data-search]').forEach(el => {
             const ok = (!q || el.dataset.search.includes(q))
-                && (!resin || el.dataset.resin === undefined || el.dataset.resin === resin)
-                && (!needOnly || el.dataset.need === undefined || el.dataset.need === '1');
+                && (!resin || el.dataset.resin === undefined || el.dataset.resin === resin);
             el.classList.toggle('d-none', !ok);
         });
         document.querySelectorAll('.ry .ry-nomatch').forEach(none => {
@@ -391,29 +296,11 @@
         tb.querySelector('tr.detail').classList.toggle('d-none');
     }
 
-    // 나중에 불러오는 [재고·발주] 탭의 검색 칸도 함께 듣도록 화면 전체에서 받는다
+    // 검색 칸은 탭마다 있으므로 화면 전체에서 받는다
     root.addEventListener('input', e => {
         if (!e.target.classList.contains('ry-q')) return;
         root.querySelectorAll('.ry-q').forEach(other => { if (other !== e.target) other.value = e.target.value; });
         apply(current());
-    });
-    root.addEventListener('change', e => { if (e.target.id === 'ryNeedOnly') apply(current()); });
-    const orderBox = document.getElementById('ryOrderBox');
-    document.querySelector('.ry-tabs [data-bs-target="#ryOrder"]').addEventListener('shown.bs.tab', () => {
-        if (orderBox.dataset.loaded) return;
-        orderBox.dataset.loaded = '1';
-        fetch(orderBox.dataset.url, {credentials: 'same-origin'})
-            .then(res => { if (!res.ok) throw new Error(res.status); return res.text(); })
-            .then(html => {
-                const q = root.querySelector('.ry-q').value;
-                orderBox.innerHTML = html;
-                orderBox.querySelectorAll('.ry-q').forEach(input => { input.value = q; });
-                apply(current());
-            })
-            .catch(() => {
-                delete orderBox.dataset.loaded;
-                orderBox.innerHTML = '<div class="ry-empty">불러오지 못했습니다. 탭을 다시 눌러 주세요.</div>';
-            });
     });
     sort.addEventListener('change', order);
     document.querySelectorAll('#ryResinChips .ry-chip').forEach(btn => btn.addEventListener('click', () => {

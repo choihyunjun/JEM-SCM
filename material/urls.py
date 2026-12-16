@@ -185,6 +185,8 @@ urlpatterns = [
     # 생산기획팀: 시세·환율 조회
     path('planning/market-price/', market_price.market_price, name='market_price'),
     path('planning/market-price/excel/', market_price.market_price_excel, name='market_price_excel'),
+    path('planning/resin-order/', resin_order.resin_order, name='resin_order'),
+    path('planning/resin-order/excel/', resin_order.resin_order_excel, name='resin_order_excel'),
     path('molding/', views.molding_utilization, name='molding_utilization'),
     path('molding/erp-sync/', views.molding_erp_sync, name='molding_erp_sync'),
     path('molding/settings/', views.molding_settings, name='molding_settings'),
@@ -200,8 +202,6 @@ urlpatterns = [
     path('molding/master/', views.molding_master_list, name='molding_master_list'),
     path('molding/resin-yield/', resin_yield.resin_yield, name='resin_yield'),
     path('molding/resin-yield/excel/', resin_yield.resin_yield_excel, name='resin_yield_excel'),
-    path('molding/resin-yield/order/', resin_order.resin_order, name='resin_order'),
-    path('molding/resin-yield/order/excel/', resin_order.resin_order_excel, name='resin_order_excel'),
     path('molding/master/save/', views.molding_master_save, name='molding_master_save'),
     path('molding/master/delete/', views.molding_master_delete, name='molding_master_delete'),
     path('molding/master/upload/', views.molding_master_upload, name='molding_master_upload'),

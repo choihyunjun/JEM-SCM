@@ -1,4 +1,6 @@
-"""원재료 재고·발주 점검: 실제로 쓴 원재료 양과 현재 재고를 견줘 발주할 원재료를 가린다.
+"""원재료 발주(업무포털 > 생산기획팀): 실제로 쓴 원재료 양과 현재 재고를 견줘 발주할 원재료를 가린다.
+
+예전에는 성형팀 「원단위 중량 관리」의 [재고·발주] 탭이었다. 2026-12-16에 따로 떼어 메뉴로 만들었다.
 
 - 사용량: ERP 생산출고 실적. ERP에서 받아 온 생산출고 기록(수불 구분 ISU_ERP) 중 원재료(품번 ZR…)를 달별로 더한다.
   예전에는 '생산 수량 × 성형 마스터 중량'으로 계산했는데, 마스터에 재료가 빠졌거나 중량이 틀리면 사용량도 틀렸다
@@ -126,7 +128,7 @@ def build_order_report(year, month, today=None):
 def resin_order(request):
     """원단위 중량 관리의 [재고·발주] 탭 내용. 탭을 처음 열 때 불러온다. SCM에 받아 둔 생산출고 기록만 읽고 ERP는 부르지 않는다."""
     year, month = _month_param(request)
-    return render(request, 'material/resin_yield_order.html', {
+    return render(request, 'material/resin_order.html', {
         'order': build_order_report(year, month), 'month': f'{year}-{month:02d}', 'mon': month,
     })
 

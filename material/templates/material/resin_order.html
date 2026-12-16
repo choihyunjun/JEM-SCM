@@ -1,0 +1,41 @@
+{% extends 'material/production_base.html' %}
+{% block title %}원재료 발주{% endblock %}
+
+{% block production_content %}
+{% include 'material/_resin_yield_style.html' %}
+
+<div class="ry container-fluid" style="max-width: 100%; padding: 16px 20px 24px;">
+    <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
+        <div>
+            <div class="ry-crumb">업무포털 · 생산기획팀</div>
+            <h1>원재료 발주</h1>
+            <div class="ry-sub">최근 3개월 사용량과 현재 재고로 가린 발주할 원재료</div>
+        </div>
+        <form method="get" class="d-flex align-items-center gap-2">
+            <input type="month" name="month" value="{{ month }}" class="ry-ctl" onchange="this.form.submit()" aria-label="조회 월">
+        </form>
+    </div>
+
+    <div class="ry-card" style="margin-top: 0;">{% include 'material/resin_yield_order.html' %}</div>
+</div>
+
+<script>
+(function () {
+    const root = document.querySelector('.ry');
+    const q = root.querySelector('.ry-q'), needOnly = document.getElementById('ryNeedOnly'), none = root.querySelector('.ry-nomatch');
+    const items = Array.from(root.querySelectorAll('.ry-item'));
+    function apply() {
+        const word = q.value.trim().toLowerCase();
+        let shown = 0;
+        items.forEach(row => {
+            const ok = (!word || row.dataset.search.includes(word)) && (!needOnly.checked || row.dataset.need === '1');
+            row.classList.toggle('d-none', !ok);
+            if (ok) shown += 1;
+        });
+        none.classList.toggle('d-none', items.length === 0 || shown > 0);
+    }
+    q.addEventListener('input', apply);
+    needOnly.addEventListener('change', apply);
+})();
+</script>
+{% endblock %}

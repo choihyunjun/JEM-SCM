@@ -189,7 +189,7 @@ class BomFallbackTests(TestCase):
 
 
 class OrderCheckTests(TestCase):
-    """재고·발주 탭: ERP 생산출고 실적의 끝난 달 3개 평균과 3200·3000·2000 창고 재고를 견준다."""
+    """원재료 발주(예전 재고·발주 탭): ERP 생산출고 실적의 끝난 달 3개 평균과 3200·3000·2000 창고 재고를 견준다."""
 
     def setUp(self):
         from datetime import date
@@ -300,16 +300,23 @@ class OrderCheckTests(TestCase):
         self.assertIn('ZR1', keys)
         self.assertNotIn('zr1', keys)
 
-    def test_tab_and_excel(self):
+    def test_page_and_excel(self):
+        from django.urls import resolve, reverse
         from .resin_order import resin_order, resin_order_excel
         cache.clear()
         request = RequestFactory().get('/', {'month': '2026-10'})
         request.user = User.objects.create(username='ry-order', is_superuser=True)
+        request.resolver_match = resolve(reverse('material:resin_order'))
         with patch('material.resin_yield.call_erp_api', return_value=erp_rows(('M311', 'P-1', 100, 0, None))):
             html = resin_order(request).content.decode()
             response = resin_order_excel(request)
             page = resin_yield(request).content.decode()
-        self.assertIn('id="ryOrderBox"', page)
+        self.assertNotIn('ryOrder', page)                  # 원단위 중량 관리에서는 탭을 뺐다
+        self.assertNotIn('재고·발주', page)
+        self.assertIn('<h1>원재료 발주</h1>', html)          # 생산기획팀 메뉴의 따로 선 화면이다
+        self.assertIn('value="2026-10"', html)
+        self.assertIn(reverse('material:resin_order') + '"', html)   # 왼쪽 메뉴에 들어 있다
+        self.assertTrue(reverse('material:resin_order').startswith('/wms/planning/'))
         self.assertEqual(html.count('data-need="1"'), 2)
         self.assertIn('3200', html)
         self.assertIn('ERP 생산출고 실적', html)
