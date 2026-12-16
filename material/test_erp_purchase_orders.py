@@ -235,6 +235,8 @@ class OrderPageTests(TestCase):
         self.assertEqual(codes({'q': 'zr 3'}), ['ZR3'])                        # 낱말을 모두 가진 것만
         self.assertEqual(codes({'vendor': '업체 없음'}), codes({}))               # 주거래처가 없는 품목
         self.assertEqual(codes({'vendor': '없는 업체'}), [])
+        self.assertEqual(codes({'vendor': '없는 업체|업체 없음'}), codes({}))       # 여러 개를 고르면 그중 하나에만 맞아도 된다
+        self.assertEqual(filter_rows(rows, {'resin': 'PP|ABS'})[1], '재질 PP, ABS')
         self.assertEqual(codes({'sort': 'stock-'}), ['ZR3', 'ZR1', 'ZR2'])
         self.assertEqual(codes({'sort': 'stock'}), ['ZR2', 'ZR1', 'ZR3'])
         self.assertEqual(codes({'state': '엉뚱한 값', 'sort': '엉뚱한 값'}), codes({}))

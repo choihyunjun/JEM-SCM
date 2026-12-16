@@ -19,6 +19,26 @@
     <div class="ry-card" style="margin-top: 0;">{% include 'material/resin_yield_order.html' %}</div>
 </div>
 
+<div class="modal fade" id="roPick" tabindex="-1" aria-labelledby="roPickTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="roPickTitle"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body">
+                <input type="text" class="form-control form-control-sm mb-2" id="roPickQ" aria-label="찾기">
+                <div id="roPickList"></div>
+            </div>
+            <div class="modal-footer">
+                <span class="ro-pick-count me-auto" id="roPickCount"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="roPickClear">모두 해제</button>
+                <button type="button" class="btn btn-sm btn-primary" id="roPickApply">적용</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 (function () {
     const root = document.querySelector('.ry');
@@ -49,24 +69,51 @@
         if (Math.abs(value) >= 100) return Math.round(value).toLocaleString('en-US');
         return Math.abs(value) >= 1 ? value.toFixed(1) : value.toFixed(2);
     }
-    // 고를 수 있는 업체·재질은 표에 있는 것만, 건수와 함께
-    function fill(select, key, empty) {
+    // 업체·재질은 창을 띄워 여러 개를 고른다. 고를 수 있는 것은 표에 있는 것만, 건수와 함께
+    const EMPTY = { vendor: '업체 없음', resin: '미분류' }, WORDS = { vendor: ['업체', '곳'], resin: ['재질', '개'] };
+    const picked = { vendor: [], resin: [] }, options = {};
+    ['vendor', 'resin'].forEach(kind => {
         const counts = {};
-        items.forEach(row => { const name = row.dataset[key] || empty; counts[name] = (counts[name] || 0) + 1; });
-        Object.keys(counts).sort((x, y) => x.localeCompare(y, 'ko')).forEach(name => {
-            const option = document.createElement('option');
-            option.value = name; option.textContent = name + ' (' + counts[name] + ')';
-            select.appendChild(option);
-        });
+        items.forEach(row => { const name = row.dataset[kind] || EMPTY[kind]; counts[name] = (counts[name] || 0) + 1; });
+        options[kind] = Object.keys(counts).sort((x, y) => x.localeCompare(y, 'ko')).map(name => [name, counts[name]]);
+    });
+    const pick = document.getElementById('roPick'), pickList = document.getElementById('roPickList'), pickQ = document.getElementById('roPickQ');
+    let pickKind = 'vendor';
+    function pickCount() {
+        const count = pickList.querySelectorAll('input:checked').length;
+        document.getElementById('roPickCount').textContent = count ? count + WORDS[pickKind][1] + ' 선택' : WORDS[pickKind][0] + ' 전체';
     }
-    fill(vendor, 'vendor', '업체 없음');
-    fill(resin, 'resin', '미분류');
+    function openPick(kind) {
+        pickKind = kind; pickQ.value = ''; pickList.textContent = '';
+        document.getElementById('roPickTitle').textContent = WORDS[kind][0] + ' 고르기';
+        options[kind].forEach(([name, count]) => {
+            const label = document.createElement('label'), box = document.createElement('input');
+            const text = document.createElement('span'), number = document.createElement('span');
+            label.className = 'ro-opt'; label.dataset.name = name.toLowerCase();
+            box.type = 'checkbox'; box.className = 'form-check-input'; box.value = name; box.checked = picked[kind].includes(name);
+            text.className = 'nm'; text.textContent = name; number.className = 'n'; number.textContent = count;
+            label.appendChild(box); label.appendChild(text); label.appendChild(number); pickList.appendChild(label);
+        });
+        pickCount();
+        bootstrap.Modal.getOrCreateInstance(pick).show();
+    }
+    pickList.addEventListener('change', pickCount);
+    pickQ.addEventListener('input', () => {
+        const word = pickQ.value.trim().toLowerCase();
+        pickList.querySelectorAll('.ro-opt').forEach(label => label.classList.toggle('d-none', !!word && !label.dataset.name.includes(word)));
+    });
+    pick.addEventListener('shown.bs.modal', () => pickQ.focus());
+    document.getElementById('roPickClear').addEventListener('click', () => { pickList.querySelectorAll('input').forEach(box => { box.checked = false; }); pickCount(); });
+    document.getElementById('roPickApply').addEventListener('click', () => {
+        picked[pickKind] = Array.from(pickList.querySelectorAll('input:checked')).map(box => box.value);
+        bootstrap.Modal.getOrCreateInstance(pick).hide();
+        apply();
+    });
 
     function matches(row) {
         const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);       // 띄어 쓴 낱말은 모두 들어 있어야 한다
         return words.every(word => row.dataset.search.includes(word))
-            && (!vendor.value || (row.dataset.vendor || '업체 없음') === vendor.value)
-            && (!resin.value || (row.dataset.resin || '미분류') === resin.value)
+            && ['vendor', 'resin'].every(kind => !picked[kind].length || picked[kind].includes(row.dataset[kind] || EMPTY[kind]))
             && (!state || row.dataset.states.split(' ').includes(state));
     }
     function compare(x, y) {
@@ -86,7 +133,7 @@
         body.querySelectorAll('tr.ro-group').forEach(row => row.remove());
         items.forEach(row => row.classList.add('d-none'));
         const key = group.value, empty = key === 'vendor' ? '업체 없음' : '미분류';
-        const filtered = q.value.trim() || vendor.value || resin.value || state;
+        const filtered = q.value.trim() || picked.vendor.length || picked.resin.length || state;
         const total = (rows, name) => kg(rows.reduce((t, row) => t + Number(row.dataset[name]), 0)) + ' kg';
         if (!key) SECTIONS.forEach(([section, label]) => {
             const rows = shown.filter(row => row.dataset.section === section);
@@ -136,12 +183,17 @@
         document.getElementById('roShort').textContent = kg(shown.reduce((t, row) => t + Number(row.dataset.short), 0));
         document.getElementById('roPo').textContent = kg(shown.reduce((t, row) => t + Number(row.dataset.po), 0));
         chips.forEach(chip => chip.classList.toggle('on', chip.dataset.state === state));
-        vendor.classList.toggle('on', !!vendor.value); resin.classList.toggle('on', !!resin.value); group.classList.toggle('on', !!group.value);
+        [[vendor, 'vendor'], [resin, 'resin']].forEach(([button, kind]) => {
+            const list = picked[kind];
+            button.classList.toggle('on', list.length > 0);
+            button.querySelector('.t').textContent = !list.length ? WORDS[kind][0] + ' 전체' : list.length === 1 ? list[0] : WORDS[kind][0] + ' ' + list.length + WORDS[kind][1];
+        });
+        group.classList.toggle('on', !!group.value);
         heads.forEach(th => { th.classList.toggle('sorted', th.dataset.sort === sortKey); th.classList.toggle('asc', th.dataset.sort === sortKey && sortAsc); });
         reset.classList.toggle('d-none', !(filtered || group.value || sortKey));
         // 조건을 주소에 남겨 새로 고치거나 달을 바꿔도 유지하고, 엑셀도 같은 조건으로 받는다
         const params = new URLSearchParams();
-        [['q', q.value.trim()], ['vendor', vendor.value], ['resin', resin.value], ['state', state], ['group', group.value],
+        [['q', q.value.trim()], ['vendor', picked.vendor.join('|')], ['resin', picked.resin.join('|')], ['state', state], ['group', group.value],
          ['sort', sortKey ? sortKey + (sortAsc ? '' : '-') : '']].forEach(([name, value]) => { if (value) params.set(name, value); });
         const month = new URLSearchParams(location.search).get('month');
         const query = (month ? 'month=' + month + (params.toString() ? '&' : '') : '') + params.toString();
@@ -159,16 +211,19 @@
     // 주소에 남아 있던 조건으로 시작한다
     const start = new URLSearchParams(location.search);
     q.value = start.get('q') || '';
-    [[vendor, 'vendor'], [resin, 'resin'], [group, 'group']].forEach(([select, name]) => {
-        const value = start.get(name) || '';
-        if (Array.from(select.options).some(option => option.value === value)) select.value = value;
+    ['vendor', 'resin'].forEach(kind => {
+        const names = options[kind].map(option => option[0]);
+        picked[kind] = (start.get(kind) || '').split('|').filter(name => names.includes(name));
     });
+    if (Array.from(group.options).some(option => option.value === (start.get('group') || ''))) group.value = start.get('group') || '';
     if (chips.some(chip => chip.dataset.state === start.get('state'))) state = start.get('state');
     const sorted = start.get('sort') || '';
     if (heads.some(th => th.dataset.sort === sorted.replace(/-$/, ''))) { sortKey = sorted.replace(/-$/, ''); sortAsc = !sorted.endsWith('-'); }
 
     q.addEventListener('input', apply);
-    [vendor, resin, group].forEach(select => select.addEventListener('change', apply));
+    group.addEventListener('change', apply);
+    vendor.addEventListener('click', () => openPick('vendor'));
+    resin.addEventListener('click', () => openPick('resin'));
     chips.forEach(chip => chip.addEventListener('click', () => { state = chip.dataset.state; apply(); }));
     heads.forEach(th => th.addEventListener('click', () => {
         const key = th.dataset.sort;
@@ -178,8 +233,157 @@
         apply();
     }));
     body.addEventListener('click', event => { if (event.target.closest('tr.ro-sec.fold')) { okOpen = !okOpen; apply(); } });
-    reset.addEventListener('click', () => { q.value = ''; vendor.value = ''; resin.value = ''; group.value = ''; state = ''; sortKey = ''; apply(); });
+    reset.addEventListener('click', () => { q.value = ''; picked.vendor = []; picked.resin = []; group.value = ''; state = ''; sortKey = ''; apply(); });
     apply();
 })();
 </script>
+{% if can_register %}
+{% include '_search_pick_script.html' %}
+<div class="modal fade" id="roOrder" tabindex="-1" aria-labelledby="roOrderTitle" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="roOrderTitle">ERP 발주 등록</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body" id="roOrderBody"></div>
+            <div class="modal-footer">
+                <span class="warn me-auto">등록한 발주는 ERP 화면에서 고칠 수 없습니다. 수량·납기일·단가를 확인해 주세요.</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">닫기</button>
+                <button type="button" class="btn btn-sm btn-primary" id="roOrderSend" disabled>ERP에 발주 등록</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+(function () {
+    const button = document.getElementById('roOrderBtn'), modal = document.getElementById('roOrder');
+    const box = document.getElementById('roOrderBody'), send = document.getElementById('roOrderSend');
+    const DRAFT = "{% url 'material:resin_order_po_draft' %}", SUBMIT = "{% url 'material:resin_order_po_submit' %}", CSRF = '{{ csrf_token }}';
+    let token = '', done = false;
+    const chosen = {};                                   // 최근 발주가 없는 품목에 사람이 고른 거래처 {품번: ERP 거래처코드}
+    const checked = () => Array.from(document.querySelectorAll('.ro-ck:checked')).map(input => input.value);
+    const number = value => Math.round(value).toLocaleString('en-US');
+    function make(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function post(url, data) {
+        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF }, body: JSON.stringify(data) })
+            .then(response => response.json().then(json => ({ ok: response.ok, json })))
+            .catch(() => ({ ok: false, json: { error: '서버에 연결하지 못했습니다' } }));
+    }
+    document.addEventListener('change', event => {
+        if (!event.target.classList.contains('ro-ck')) return;
+        const count = checked().length;
+        button.disabled = !count; button.querySelector('.n').textContent = count || '';
+    });
+    function totals() {
+        box.querySelectorAll('.ov').forEach(card => {
+            let sum = 0;
+            card.querySelectorAll('tbody tr').forEach(row => {
+                const amount = (Number(row.querySelector('.qty').value) || 0) * Number(row.dataset.price);
+                row.querySelector('.amt').textContent = number(amount); sum += amount;
+            });
+            card.querySelector('.sum b').textContent = number(sum);
+        });
+    }
+    function ask() {
+        return post(DRAFT, { parts: checked(), month: '{{ month }}', vendors: chosen })
+            .then(result => { if (result.ok) show(result.json); else box.textContent = result.json.error || '초안을 만들지 못했습니다'; });
+    }
+    function show(plan) {
+        const kept = {};                                 // 거래처를 고르느라 다시 그려도 고쳐 둔 수량·납기일은 지킨다
+        box.querySelectorAll('.ov tbody tr').forEach(row => { kept[row.dataset.part] = [row.querySelector('.qty').value, row.querySelector('.due').value]; });
+        box.textContent = '';
+        plan.vendors.forEach(vendor => {
+            const card = make('div', 'ov'), head = make('div', 'ov-h', vendor.name), table = make('table'), tbody = make('tbody');
+            head.appendChild(make('small', '', vendor.vat_name));
+            const sum = make('span', 'sum', '공급가 합계 '); sum.appendChild(make('b', '', '0')); sum.appendChild(document.createTextNode(' 원')); head.appendChild(sum);
+            const top = make('tr');
+            [['재료품번', ''], ['재료명', ''], ['부족량 kg', 'r'], ['직전 발주', ''], ['발주 수량 kg', 'r'], ['납기일', ''], ['단가 원', 'r'], ['공급가 원', 'r']]
+                .forEach(([text, cls]) => top.appendChild(make('th', cls, text)));
+            const thead = make('thead'); thead.appendChild(top); table.appendChild(thead);
+            vendor.lines.forEach(line => {
+                const row = make('tr'); row.dataset.part = line.part_no; row.dataset.price = line.price; row.dataset.vendor = line.chosen ? vendor.code : '';
+                row.appendChild(make('td', '', line.part_no)).style.fontWeight = '700';
+                row.appendChild(make('td', 'nm', line.name));
+                row.appendChild(make('td', 'r', line.shortage ? number(line.shortage) : '–'));
+                const last = row.appendChild(make('td', '', line.chosen ? '없음 ' : line.last_date.slice(2) + ' '));
+                if (line.chosen) {
+                    const change = make('a', 'mut', '거래처 바꾸기'); change.href = '#';
+                    change.addEventListener('click', event => { event.preventDefault(); delete chosen[line.part_no]; ask(); });
+                    last.appendChild(change);
+                } else { last.appendChild(make('span', 'mut', number(line.last_quantity) + ' kg')); }
+                const qty = make('input', 'form-control qty'); qty.type = 'number'; qty.min = 1; qty.step = {{ pack_kg }}; qty.value = kept[line.part_no] ? kept[line.part_no][0] : line.quantity;
+                row.appendChild(make('td', 'r')).appendChild(qty);
+                const due = make('input', 'form-control due'); due.type = 'date'; due.value = kept[line.part_no] ? kept[line.part_no][1] : line.due;
+                row.appendChild(make('td')).appendChild(due);
+                const price = row.appendChild(make('td', 'r', Number(line.price).toLocaleString('en-US')));
+                if (!Number(line.price)) price.appendChild(make('div', 'mut', line.chosen ? '직전 발주 없음' : '직전 발주에 단가 없음'));
+                row.appendChild(make('td', 'r amt', ''));
+                tbody.appendChild(row);
+            });
+            table.appendChild(tbody); card.appendChild(head); card.appendChild(table); box.appendChild(card);
+        });
+        if (plan.unassigned.length) {
+            const card = make('div', 'ua'), head = make('div', 'ov-h', '거래처를 골라 주세요'), table = make('table'), tbody = make('tbody');
+            head.appendChild(make('small', '', '최근 발주가 없는 품목 · 단가 0으로 등록됩니다 · 고르지 않으면 등록되지 않습니다'));
+            const names = {}; plan.vendor_options.forEach(option => { names[option.code] = option.name; });
+            plan.unassigned.forEach(item => {
+                const row = make('tr'), pick = (code) => { chosen[item.part_no] = code; ask(); };
+                row.appendChild(make('td', '', item.part_no)).style.fontWeight = '700';
+                row.appendChild(make('td', 'nm', item.name));
+                row.appendChild(make('td', 'r', item.shortage ? number(item.shortage) + ' kg' : '–'));
+                const input = make('input', 'form-control vend'); input.type = 'text'; input.setAttribute('aria-label', '거래처'); input.autocomplete = 'off';
+                const cell = row.appendChild(make('td')); cell.appendChild(input);
+                ErpSearchPick.attach(input, { items: plan.vendor_options, emptyText: '찾는 거래처가 없습니다', limit: 30, onPick: option => pick(option.code) });
+                const quick = row.appendChild(make('td'));
+                if (item.suggest && names[item.suggest]) {
+                    const use = make('button', 'btn btn-sm btn-outline-secondary', '주거래처 ' + names[item.suggest]); use.type = 'button';
+                    use.addEventListener('click', () => pick(item.suggest)); quick.appendChild(use);
+                }
+                tbody.appendChild(row);
+            });
+            table.appendChild(tbody); card.appendChild(head); card.appendChild(table); box.appendChild(card);
+        }
+        if (plan.skipped.length) {
+            const skip = make('div', 'skip', plan.vendors.length ? '여기서 등록하지 못하는 품목 (ERP에서 등록)' : '고른 품목은 여기서 등록하지 못합니다 (ERP에서 등록)');
+            plan.skipped.forEach(item => { const line = make('div'); line.appendChild(make('b', '', item.part_no + ' ')); line.appendChild(document.createTextNode(item.reason)); skip.appendChild(line); });
+            box.appendChild(skip);
+        }
+        totals();
+        send.disabled = !plan.vendors.length; send.classList.remove('d-none');
+        token = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^0-9a-z]/gi, '').slice(0, 32);
+    }
+    box.addEventListener('input', event => { if (event.target.classList.contains('qty')) totals(); });
+    button.addEventListener('click', () => {
+        box.textContent = 'ERP에서 직전 발주를 읽는 중입니다…'; send.disabled = true; send.classList.remove('d-none'); done = false;
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+        Object.keys(chosen).forEach(part => delete chosen[part]);
+        ask();
+    });
+    send.addEventListener('click', () => {
+        const cards = box.querySelectorAll('.ov'), lines = [];
+        box.querySelectorAll('.ov tbody tr').forEach(row => lines.push({ part_no: row.dataset.part, quantity: row.querySelector('.qty').value, due: row.querySelector('.due').value, vendor: row.dataset.vendor }));
+        if (!window.confirm('거래처 ' + cards.length + '곳, 품목 ' + lines.length + '건을 ERP에 발주 등록합니다.\n등록한 발주는 ERP 화면에서 고칠 수 없습니다. 등록할까요?')) return;
+        send.disabled = true; send.textContent = '등록하는 중…';
+        post(SUBMIT, { token, lines }).then(result => {
+            send.textContent = 'ERP에 발주 등록';
+            if (!result.ok) { send.disabled = false; window.alert(result.json.error || '등록하지 못했습니다'); return; }
+            box.textContent = ''; send.classList.add('d-none'); done = true;
+            result.json.results.forEach(item => {
+                const line = make('div', 'res ' + (item.status === 'done' ? 'good' : 'bad'));
+                line.appendChild(make('b', '', item.vendor));
+                line.appendChild(make('span', '', item.status === 'done' ? '발주번호 ' + item.po_no : item.message));
+                box.appendChild(line);
+            });
+        });
+    });
+    modal.addEventListener('hidden.bs.modal', () => { if (done) location.reload(); });
+})();
+</script>
+{% endif %}
 {% endblock %}

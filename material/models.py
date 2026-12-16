@@ -2259,3 +2259,27 @@ class ErpPurchaseOrderLine(models.Model):
         verbose_name = "ERP 발주 줄"
         verbose_name_plural = "ERP 발주 줄"
         constraints = [models.UniqueConstraint(fields=['order', 'seq'], name='erp_po_line_once')]
+
+
+class ErpPurchaseOrderRequest(models.Model):
+    """원재료 발주 화면에서 ERP로 보낸 발주 등록 요청. 누가 무엇을 보냈는지 남기고 같은 요청이 두 번 가는 것을 막는다. 단가는 남기지 않는다."""
+    SENDING, DONE, FAILED, UNKNOWN = 'sending', 'done', 'failed', 'unknown'
+    STATUS_CHOICES = [(SENDING, '보내는 중'), (DONE, '등록됨'), (FAILED, '실패'), (UNKNOWN, '확인 필요')]
+
+    token = models.CharField("요청 표", max_length=80, unique=True)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="등록한 사람")
+    created_at = models.DateTimeField("보낸 시각", auto_now_add=True)
+    vendor_code = models.CharField("ERP 거래처코드", max_length=20)
+    vendor_name = models.CharField("거래처", max_length=100, blank=True, default='')
+    lines = models.JSONField("품목(품번·수량·납기)", default=list)
+    status = models.CharField("결과", max_length=10, choices=STATUS_CHOICES, default=SENDING)
+    po_no = models.CharField("발주번호", max_length=20, blank=True, default='')
+    error = models.CharField("오류", max_length=300, blank=True, default='')
+
+    class Meta:
+        verbose_name = "ERP 발주 등록 요청"
+        verbose_name_plural = "ERP 발주 등록 요청"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.vendor_name or self.vendor_code} {self.po_no or self.get_status_display()}"

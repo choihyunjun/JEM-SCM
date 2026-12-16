@@ -2,7 +2,7 @@ from django.urls import path
 from . import views
 from . import erp_recovery
 from . import label_reissue, late_defect, molding_report, receipt_price
-from . import market_price, resin_order, resin_yield
+from . import erp_po_register, market_price, resin_order, resin_yield
 from . import bom_jobs
 from . import customer_shipping
 from . import order_backlog
@@ -187,6 +187,8 @@ urlpatterns = [
     path('planning/market-price/excel/', market_price.market_price_excel, name='market_price_excel'),
     path('planning/resin-order/', resin_order.resin_order, name='resin_order'),
     path('planning/resin-order/excel/', resin_order.resin_order_excel, name='resin_order_excel'),
+    path('planning/resin-order/po/draft/', erp_po_register.po_draft, name='resin_order_po_draft'),
+    path('planning/resin-order/po/submit/', erp_po_register.po_submit, name='resin_order_po_submit'),
     path('molding/', views.molding_utilization, name='molding_utilization'),
     path('molding/erp-sync/', views.molding_erp_sync, name='molding_erp_sync'),
     path('molding/settings/', views.molding_settings, name='molding_settings'),

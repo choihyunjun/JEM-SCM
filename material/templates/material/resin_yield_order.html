@@ -1,13 +1,14 @@
 {% load resin_yield_tags %}
 <div class="ry-filter">
     <input type="text" class="ry-q" id="roQ" placeholder="재료품번 · 재료명 · 업체 · 발주번호" aria-label="검색">
-    <select class="ry-ctl ro-sel" id="roVendor" aria-label="업체"><option value="">업체 전체</option></select>
-    <select class="ry-ctl ro-sel" id="roResin" aria-label="재질"><option value="">재질 전체</option></select>
+    <button type="button" class="ry-ctl ro-pick" id="roVendor"><span class="t">업체 전체</span><i class="bi bi-chevron-down"></i></button>
+    <button type="button" class="ry-ctl ro-pick" id="roResin"><span class="t">재질 전체</span><i class="bi bi-chevron-down"></i></button>
     <select class="ry-ctl ro-sel" id="roGroup" aria-label="묶어 보기">
         <option value="">할 일별로 묶기</option><option value="vendor">업체별로 묶기</option><option value="resin">재질별로 묶기</option>
     </select>
     <button type="button" class="ry-ctl ro-reset d-none" id="roReset"><i class="bi bi-x-lg"></i>조건 지우기</button>
-    <a href="{% url 'material:resin_order_excel' %}?month={{ month }}" data-base="{% url 'material:resin_order_excel' %}?month={{ month }}" id="roExcel" class="ry-ctl" style="margin-left: auto; height: 32px;"><i class="bi bi-download"></i>발주 목록 엑셀</a>
+    {% if can_register %}<button type="button" class="ry-ctl ro-order" id="roOrderBtn" style="margin-left: auto;" disabled><i class="bi bi-send"></i>발주 등록<span class="n"></span></button>{% endif %}
+    <a href="{% url 'material:resin_order_excel' %}?month={{ month }}" data-base="{% url 'material:resin_order_excel' %}?month={{ month }}" id="roExcel" class="ry-ctl" style="{% if not can_register %}margin-left: auto; {% endif %}height: 32px;"><i class="bi bi-download"></i>발주 목록 엑셀</a>
 </div>
 <div class="ry-filter ro-states">
     <span id="roStates" class="d-flex flex-wrap gap-2">
@@ -22,6 +23,7 @@
     <table class="ry-t ry-order">
         <thead>
             <tr>
+                {% if can_register %}<th class="first ck"></th>{% endif %}
                 <th class="first" data-sort="code">재료품번</th>
                 <th data-sort="name">재료명</th>
                 <th data-sort="resin">재질</th>
@@ -44,6 +46,7 @@
                 data-month="{{ r.month_kg|floatformat:"-4u" }}" data-avg="{{ r.average_kg|floatformat:"-4u" }}" data-stock="{{ r.stock_kg|floatformat:"-4u" }}" data-cover="{% if r.cover_months is not None %}{{ r.cover_months|floatformat:"-4u" }}{% endif %}"
                 data-short="{% if r.status != '충분' %}{{ r.short_kg|floatformat:"-4u" }}{% else %}0{% endif %}" data-po="{{ r.po_open_kg|floatformat:"-4u" }}"
                 title="사용량: {{ r.monthly_text }}{% if r.po_text %}&#10;발주: {{ r.po_text }}{% endif %}{% if r.receipt_date %}&#10;최근 입고: {{ r.receipt_date|date:"Y-m-d" }} {{ r.receipt_kg|kg }}kg{% endif %}">
+                {% if can_register %}<td class="first ck" title=""><input type="checkbox" class="form-check-input ro-ck" value="{{ r.material_part_no }}" aria-label="발주할 품목"></td>{% endif %}
                 <td class="first"><span class="pno">{{ r.material_part_no }}</span></td>
                 <td class="nm">{{ r.material_name|truncatechars:34 }}</td>
                 <td><span class="ry-resin" data-r="{{ r.resin }}">{{ r.resin }}</span></td>
@@ -59,9 +62,9 @@
                 <td class="last due{% if r.po_late %} late{% endif %}">{% if r.po_lines %}{% if r.po_due %}{{ r.po_due|date:"y-m-d" }}{% else %}납기 미정{% endif %}{% if r.po_late %} 지남{% endif %}{% if r.po_lines|length > 1 %}<span class="more"> 외 {{ r.po_lines|length|add:"-1" }}건</span>{% endif %}{% else %}–{% endif %}</td>
             </tr>
             {% empty %}
-            <tr><td colspan="13" class="ry-empty">최근 생산출고된 원재료가 없습니다.</td></tr>
+            <tr><td colspan="{% if can_register %}14{% else %}13{% endif %}" class="ry-empty">최근 생산출고된 원재료가 없습니다.</td></tr>
             {% endfor %}
-            <tr class="ry-nomatch d-none"><td colspan="13" class="ry-empty">조건에 맞는 원재료가 없습니다.</td></tr>
+            <tr class="ry-nomatch d-none"><td colspan="{% if can_register %}14{% else %}13{% endif %}" class="ry-empty">조건에 맞는 원재료가 없습니다.</td></tr>
         </tbody>
     </table>
 </div>

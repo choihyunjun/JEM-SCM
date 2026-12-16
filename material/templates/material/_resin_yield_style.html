@@ -143,6 +143,31 @@
     .ry details.ro-foot[open] summary { margin-bottom: 4px; display: block; }
     .ry select.ro-sel { height: 32px; max-width: 220px; padding: 0 28px 0 10px; font-size: .82rem; }
     .ry select.ro-sel.on { border-color: #1f2937; color: var(--ry-ink); font-weight: 600; }
+    .ry .ro-pick { height: 32px; min-height: 0; max-width: 260px; padding: 0 10px; font-size: .82rem; gap: 8px; }
+    .ry .ro-pick .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ry .ro-pick i { font-size: .7rem; }
+    .ry .ro-pick.on { border-color: #1f2937; color: var(--ry-ink); font-weight: 600; }
+    #roPick .ro-opt { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 4px; font-size: .88rem; cursor: pointer; margin: 0; }
+    #roPick .ro-opt:hover { background: #f4f5f7; } #roPick .ro-opt input { margin: 0; flex: none; }
+    #roPick .ro-opt .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #roPick .ro-opt .n { color: #6b7280; font-size: .8rem; font-variant-numeric: tabular-nums; }
+    #roPick .ro-pick-count { font-size: .82rem; color: #6b7280; }
+    .ry .ro-order { height: 32px; min-height: 0; font-size: .82rem; background: #1f2937; border-color: #1f2937; color: #fff; font-weight: 600; }
+    .ry .ro-order:disabled { background: #fff; border-color: #cbd5e1; color: #9ca3af; font-weight: 400; } .ry .ro-order .n { margin-left: 4px; }
+    .ry table.ry-order td.ck, .ry table.ry-order th.ck { width: 34px; padding-right: 0; } .ry table.ry-order td.ck + td.first, .ry table.ry-order th.ck + th.first { padding-left: 8px; }
+    .ry table.ry-order td.ck input { margin: 0; vertical-align: middle; }
+    #roOrder .ov, #roOrder .ua { border: 1px solid #e5e7eb; border-radius: 6px; margin-bottom: 14px; overflow: hidden; }
+    #roOrder .ua { border-style: dashed; border-color: #9ca3af; } #roOrder input.vend { width: 260px; height: 30px; min-height: 0; padding: 0 8px; font-size: .84rem; }
+    #roOrder .ua .btn { height: 30px; min-height: 0; padding: 0 10px; font-size: .8rem; } #roOrder a.mut { text-decoration: underline; }
+    #roOrder .ov-h { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; background: #f8f9fb; border-bottom: 1px solid #e5e7eb; font-weight: 700; font-size: .92rem; }
+    #roOrder .ov-h small { font-weight: 400; color: #6b7280; } #roOrder .ov-h .sum { margin-left: auto; font-weight: 400; font-size: .82rem; color: #6b7280; } #roOrder .ov-h .sum b { color: #1f2937; }
+    #roOrder table { width: 100%; font-size: .84rem; } #roOrder th { font-size: .75rem; font-weight: 600; color: #6b7280; padding: 7px 10px; white-space: nowrap; }
+    #roOrder td { padding: 6px 10px; border-top: 1px solid #f1f2f4; vertical-align: middle; white-space: nowrap; } #roOrder .r { text-align: right; font-variant-numeric: tabular-nums; }
+    #roOrder td.nm { max-width: 220px; overflow: hidden; text-overflow: ellipsis; } #roOrder td .mut { color: #6b7280; font-size: .78rem; }
+    #roOrder input.qty { width: 92px; text-align: right; } #roOrder input.due { width: 140px; } #roOrder input.qty, #roOrder input.due { height: 30px; min-height: 0; padding: 0 8px; font-size: .84rem; }
+    #roOrder .skip { font-size: .82rem; color: #6b7280; } #roOrder .skip b { color: #1f2937; font-weight: 600; }
+    #roOrder .res { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid #f1f2f4; font-size: .88rem; } #roOrder .res b { min-width: 160px; }
+    #roOrder .res.bad span { color: #b91c1c; } #roOrder .res.good span { font-weight: 700; }
+    #roOrder .warn { font-size: .8rem; color: #6b7280; }
     .ry .ro-reset { height: 32px; font-size: .8rem; }
     .ry .ro-states { padding-top: 10px; padding-bottom: 10px; }
     .ry .ro-states .ry-chip .n { margin-left: 4px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .75; }

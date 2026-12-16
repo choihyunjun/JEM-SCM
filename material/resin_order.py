@@ -23,7 +23,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from orders.decorators import wms_permission_required
-from . import erp_purchase_orders
+from . import erp_po_register, erp_purchase_orders
 from orders.models import Part
 from .models import MaterialStock, MaterialTransaction, ResinType, Warehouse
 from .quantities import stock_total
@@ -196,18 +196,19 @@ SORT_KEYS = {'code': 'material_part_no', 'name': 'material_name', 'resin': 'resi
 def filter_rows(rows, params):
     """화면에서 고른 조건(검색어·업체·재질·상태·정렬)을 엑셀에도 똑같이 건다. (걸러진 행, 조건 설명)을 돌려준다."""
     words = (params.get('q') or '').lower().split()
-    vendor, resin, state = (params.get('vendor') or '').strip(), (params.get('resin') or '').strip(), params.get('state') or ''
+    vendors, resins = ([name.strip() for name in (params.get(key) or '').split('|') if name.strip()] for key in ('vendor', 'resin'))
+    state = params.get('state') or ''
     notes = []
     if words:
         rows = [r for r in rows if all(word in ' '.join((r['material_part_no'], r['material_name'], r['resin'], r['vendor'], r['po_text'])).lower()
                                        for word in words)]
         notes.append('검색 ' + ' '.join(words))
-    if vendor:
-        rows = [r for r in rows if (r['vendor'] or '업체 없음') == vendor]
-        notes.append('업체 ' + vendor)
-    if resin:
-        rows = [r for r in rows if (r['resin'] or '미분류') == resin]
-        notes.append('재질 ' + resin)
+    if vendors:
+        rows = [r for r in rows if (r['vendor'] or '업체 없음') in vendors]
+        notes.append('업체 ' + ', '.join(vendors))
+    if resins:
+        rows = [r for r in rows if (r['resin'] or '미분류') in resins]
+        notes.append('재질 ' + ', '.join(resins))
     if state in STATE_LABELS:
         rows = [r for r in rows if state in r['states'].split()]
         notes.append(STATE_LABELS[state])
@@ -228,6 +229,7 @@ def resin_order(request):
     year, month = _month_param(request)
     return render(request, 'material/resin_order.html', {
         'order': build_order_report(year, month), 'month': f'{year}-{month:02d}', 'mon': month,
+        'can_register': erp_po_register.can_register(request.user), 'pack_kg': erp_po_register.PACK_KG,
     })
 
 
