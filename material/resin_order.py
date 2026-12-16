@@ -12,6 +12,7 @@
 - 원단위 중량 관리의 다른 탭(품번별·재질별 등)은 그대로 성형 마스터 중량으로 계산한다
 - 발주 잔량: ERP에서 받아 둔 발주(erp_purchase_orders) 중 아직 덜 들어온 수량. 부족량을 발주 잔량이 채우면 '발주됨'으로 보고
   발주 필요에서 뺀다. 판정(재고 없음·부족·충분) 자체는 재고만으로 한다
+- 사급·판매 품목: 거래처로 나간 출고(ERP 출고)는 사내 사용량에 넣지 않고, 화면 아래 묶음에 따로 보여 준다(build_supply_rows)
 - 최근 입고: SCM에 받아 둔 입고 기록(ERP 입고·SCM 입고·수동 입고) 중 가장 늦은 날과 그날 들어온 양
 """
 from datetime import datetime
@@ -27,6 +28,7 @@ from . import erp_po_register, erp_purchase_orders
 from orders.models import Part
 from .models import MaterialStock, MaterialTransaction, ResinType, Warehouse
 from .quantities import stock_total
+from .stock_reconciliation import SCM_ONLY_WAREHOUSE_CODES
 from .resin_yield import _month_param, resin_of
 
 STOCK_WAREHOUSES = ('3200', '3000', '2000')
@@ -58,7 +60,7 @@ def average_months(year, month, today=None):
     return months[::-1]
 
 
-def issued_kg(year, month):
+def issued_kg(year, month, kind=None):
     """그 달(한국 시각)에 ERP 생산출고로 나간 원재료별 양. {재료품번: kg}
 
     출고 기록은 수량이 음수이고, 출고 취소는 양수로 들어오므로 그대로 더해 부호만 뒤집는다.
@@ -67,7 +69,7 @@ def issued_kg(year, month):
     start = timezone.make_aware(datetime(year, month, 1))
     end = timezone.make_aware(datetime(*_next(year, month), 1))
     rows = (MaterialTransaction.objects
-            .filter(transaction_type=ISSUE_TYPE, date__gte=start, date__lt=end,
+            .filter(transaction_type=kind or ISSUE_TYPE, date__gte=start, date__lt=end,
                     part__part_no__startswith=MATERIAL_PREFIX)
             .values('part__part_no').annotate(qty=Sum('quantity')))
     used = {}
@@ -92,6 +94,78 @@ def last_receipts(codes):
         if found[code][0] == day:
             found[code][1] += float(quantity)
     return {code: (day, round(kg, 4)) for code, (day, kg) in found.items()}
+
+
+SUPPLY_TYPE = 'OUT_ERP'     # ERP 출고: 거래처로 나간 것 (사급·판매)
+SUPPLY_MONTHS = 6           # 거래처 출고는 들쭉날쭉해서 여섯 달을 보고, 그중 몇 달 나갔는지를 같이 보여 준다
+
+
+def build_supply_rows(year, month, today, in_house):
+    """사급·판매 품목: 최근 여섯 달(끝난 달)이나 이 달에 거래처로 출고된 원재료. 화면의 같은 표에 그리려고 사내 품목과 같은 칸 이름을 쓴다.
+
+    사내 사용과 거의 겹치지 않고 다음 달에도 나갈지 알 수 없어서 부족 판정은 하지 않는다(사용자 결정, 2026-12-16).
+    재고는 SCM 전용 창고를 뺀 모든 창고를 더한다. 출고가 4200·9500 같은 다른 창고에서 나가기 때문이다.
+    """
+    current = (year, month)
+    while current >= (today.year, today.month):
+        current = _previous(*current)
+    months = [current]
+    while len(months) < SUPPLY_MONTHS:
+        months.append(_previous(*months[-1]))
+    months = months[::-1]
+    shipped = {ym: issued_kg(*ym, kind=SUPPLY_TYPE) for ym in dict.fromkeys(months + [(year, month)])}
+    codes = sorted({code for used in shipped.values() for code in used})
+    parts = {p.part_no.strip().upper(): p for p in Part.objects.filter(part_no__in=codes).select_related('vendor')}
+    resins = {code.strip().upper(): resin for code, resin in ResinType.objects.values_list('material_part_no', 'resin_type')}
+    stocks = {}
+    for row in (MaterialStock.objects.filter(part__part_no__in=codes).exclude(warehouse__code__in=SCM_ONLY_WAREHOUSE_CODES)
+                .values('part__part_no', 'warehouse__code', 'warehouse__name').annotate(qty=Sum('quantity'))):
+        kg = float(stock_total(row['qty']))
+        if kg:
+            stocks.setdefault(row['part__part_no'].strip().upper(), []).append({'code': row['warehouse__code'], 'name': row['warehouse__name'], 'kg': kg})
+    orders = erp_purchase_orders.open_orders(codes, today)
+    receipts = last_receipts(codes)
+    rows = []
+    for code in codes:
+        monthly = [shipped[ym].get(code, 0.0) for ym in months]
+        month_kg = shipped[(year, month)].get(code, 0.0)
+        average = sum(monthly) / SUPPLY_MONTHS
+        places = sorted(stocks.get(code, []), key=lambda p: p['code'])
+        stock = sum(p['kg'] for p in places)
+        part = parts.get(code)
+        name = part.part_name if part else ''
+        po_lines = orders.get(code, [])
+        for po_line in po_lines:
+            po_line['late'] = bool(po_line['due_date'] and po_line['due_date'] < today)
+        po_open = round(sum(line['remaining'] for line in po_lines), 4)
+        late = any(l['late'] for l in po_lines)
+        receipt = receipts.get(code)
+        full = (average or month_kg) * BAR_MONTHS
+        bar_stock = round(min(max(stock, 0.0) / full, 1) * 100, 1) if full else (100.0 if stock > 0 else 0.0)
+        rows.append({
+            'material_part_no': code, 'material_name': name, 'resin': resin_of(code, name, '', resins),
+            'vendor': part.vendor.name if part and part.vendor else '',
+            'month_kg': month_kg, 'monthly': monthly, 'average_kg': average,
+            'monthly_text': ' · '.join(f'{m}월 {kg:,.1f}kg' for (_, m), kg in zip(months, monthly)),
+            'out_months': sum(kg > 0 for kg in monthly), 'shared': code in in_house,
+            'by_warehouse': [], 'stock_places': places, 'stock_kg': stock,
+            'cover_months': stock / average if average else None,
+            'short_kg': 0.0, 'gap_kg': 0.0, 'status': ENOUGH, 'need': False, 'ordered': False,
+            'section': 'supply', 'verdict': 'supply',
+            'states': ' '.join(['supply'] + (['po'] if po_open > 0 else []) + (['late'] if late else [])),
+            'po_open_kg': po_open, 'po_lines': po_lines,
+            'po_qty_kg': round(sum(l['quantity'] for l in po_lines), 4), 'po_received_kg': round(sum(l['received'] for l in po_lines), 4),
+            'po_due': next((l['due_date'] for l in po_lines if l['due_date']), None),
+            'po_text': ' / '.join(f"{l['po_no']} {l['po_date']:%m-%d} 발주 {l['remaining']:,.0f}kg"
+                                  + (f" (납기 {l['due_date']:%Y-%m-%d}{' 지남' if l['late'] else ''})" if l['due_date'] else '')
+                                  for l in po_lines),
+            'po_late_kg': round(sum(l['remaining'] for l in po_lines if l['late']), 4), 'po_late': late,
+            'receipt_date': receipt[0] if receipt else None, 'receipt_kg': receipt[1] if receipt else None,
+            'bar_stock': bar_stock,
+            'bar_po': round(min((max(stock, 0.0) + po_open) / full, 1) * 100 - bar_stock, 1) if full else 0.0,
+        })
+    rows.sort(key=lambda r: (-r['out_months'], -r['average_kg'], r['material_part_no']))
+    return rows
 
 
 def build_order_report(year, month, today=None):
@@ -167,8 +241,12 @@ def build_order_report(year, month, today=None):
         r['bar_stock'] = round(min(stock / full, 1) * 100, 1) if full else (100.0 if stock else 0.0)
         r['bar_po'] = round(min((stock + r['po_open_kg']) / full, 1) * 100 - r['bar_stock'], 1) if full else 0.0
         r['stock_places'] = [{'code': wh, 'name': names.get(wh, ''), 'kg': kg} for wh, kg in zip(STOCK_WAREHOUSES, r['by_warehouse'])]
+    supply = build_supply_rows(year, month, today, {r['material_part_no'] for r in rows})
+    shipping = {r['material_part_no'] for r in supply}
+    for r in rows:
+        r['ships'] = r['material_part_no'] in shipping        # 거래처로도 나가는 품목 (그 양은 사용량에 넣지 않았다)
     return {
-        'rows': rows,
+        'rows': rows, 'supply_rows': supply, 'screen_rows': rows + supply, 'supply_months': SUPPLY_MONTHS,
         'months': [{'year': y, 'month': m, 'label': f'{m}월'} for y, m in months],
         'month_open': (year, month) >= (today.year, today.month),      # 선택한 달이 아직 진행 중 → '집계 중'
         'warehouses': [{'code': wh, 'name': names.get(wh, '')} for wh in STOCK_WAREHOUSES],

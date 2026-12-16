@@ -209,6 +209,27 @@ class OrderPageTests(TestCase):
         self.assertEqual(row[1], '부족 · 발주됨')
         self.assertNotIn('ZR1', [r[2] for r in build_workbook(report, 2026, 12)['발주 필요'].iter_rows(min_row=4, values_only=True)])
 
+    def test_materials_shipped_to_other_companies_are_listed_apart_and_never_judged(self):
+        other = Warehouse.objects.create(code='4200', name='4공장 자재창고')
+        scm_only = Warehouse.objects.create(code='8100', name='수입검사 대기')
+        part = Part.objects.create(part_no='ZR9', part_name='사급 재료')
+        MaterialStock.objects.create(part=part, warehouse=other, quantity=40)
+        MaterialStock.objects.create(part=part, warehouse=scm_only, quantity=999)      # SCM 전용 창고는 세지 않는다
+        for month, kg in ((7, 600), (9, 300), (12, 50)):
+            self.move(part, 'OUT_ERP', -kg, datetime(2026, month, 5, 10, 0))
+        self.move(Part.objects.get(part_no='ZR1'), 'OUT_ERP', -30, datetime(2026, 11, 5, 10, 0))
+        report, rows = self.rows()
+        self.assertEqual([r['material_part_no'] for r in report['rows']], ['ZR2', 'ZR1', 'ZR3'])        # 사내 품목과 판정은 그대로
+        self.assertEqual((rows['ZR1']['month_kg'], rows['ZR1']['average_kg'], rows['ZR1']['ships'], rows['ZR3']['ships']), (0, 100, True, False))
+        supply = {r['material_part_no']: r for r in report['supply_rows']}
+        self.assertEqual([r['material_part_no'] for r in report['supply_rows']], ['ZR9', 'ZR1'])        # 자주 나간 것부터
+        nine = supply['ZR9']
+        self.assertEqual((nine['month_kg'], nine['average_kg'], nine['out_months'], nine['stock_kg'], nine['shared']), (50, 150, 2, 40, False))
+        self.assertEqual([(p['code'], p['kg']) for p in nine['stock_places']], [('4200', 40)])
+        self.assertEqual((nine['status'], nine['need'], nine['section'], nine['states']), ('충분', False, 'supply', 'supply'))
+        self.assertEqual((supply['ZR1']['shared'], supply['ZR1']['out_months'], supply['ZR1']['stock_kg']), (True, 1, 60))
+        self.assertEqual(len(report['screen_rows']), 5)
+
     def test_states_tell_which_filter_buttons_a_row_belongs_to(self):
         self.po('PO1', 'ZR1', 1000, 950)                 # 부족 40, 잔량 50 → 발주됨
         self.po('PO2', 'ZR2', 30, due=date(2026, 12, 1))  # 재고 없음, 잔량 30 < 부족 100, 납기 지남

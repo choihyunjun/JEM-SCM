@@ -49,8 +49,12 @@
     const chips = Array.from(document.querySelectorAll('#roStates .ry-chip')), heads = Array.from(root.querySelectorAll('th[data-sort]'));
     const NUMBERS = ['month', 'avg', 'stock', 'cover', 'short', 'po'];
     const columns = items.length ? items[0].children.length : 13;
-    const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것']];
-    let okOpen = false;                                   // 충분한 것은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
+    const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것'], ['supply', '사급 · 판매 품목']];
+    const opened = { ok: false, supply: false };          // 충분한 것과 사급·판매 품목은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
+    chips.forEach(chip => {                               // 단추의 건수는 표에 있는 줄로 센다
+        const key = chip.dataset.state;
+        chip.querySelector('.n').textContent = items.filter(row => !key || row.dataset.states.split(' ').includes(key)).length;
+    });
     const tip = document.createElement('div'); tip.className = 'ro-tip d-none'; document.body.appendChild(tip);   // 현재고에 마우스를 올리면 창고별 재고
     body.addEventListener('mouseover', event => {
         const cell = event.target.closest('td.stk'), places = cell && cell.querySelector('.wh');
@@ -138,22 +142,23 @@
         if (!key) SECTIONS.forEach(([section, label]) => {
             const rows = shown.filter(row => row.dataset.section === section);
             if (!rows.length) return;
-            const open = section !== 'ok' || okOpen || !!filtered;
+            const fold = section in opened, open = !fold || opened[section] || !!filtered;
             const head = document.createElement('tr'), cell = document.createElement('td');
-            head.className = 'ro-group ro-sec ' + section + (section === 'ok' && !filtered ? ' fold' : ''); cell.colSpan = columns;
+            head.className = 'ro-group ro-sec ' + section + (fold && !filtered ? ' fold' : ''); head.dataset.section = section; cell.colSpan = columns;
             const late = rows.filter(row => row.dataset.late === '1').length;
             const parts = section === 'todo' ? [['모자란 양 ', total(rows, 'short')]]
                 : section === 'wait' ? [['발주 잔량 ', total(rows, 'po')]].concat(late ? [['납기 지남 ', late + '건']] : []) : [];
             cell.appendChild(document.createTextNode(label));
-            const count = document.createElement('span'); count.className = 'cnt'; count.textContent = rows.length + (section === 'ok' ? '종' : '건'); cell.appendChild(count);
+            const count = document.createElement('span'); count.className = 'cnt'; count.textContent = rows.length + (fold ? '종' : '건'); cell.appendChild(count);
             const sum = document.createElement('span'); sum.className = 'sum';
             parts.forEach(([text, value], i) => {
                 if (i) sum.appendChild(document.createTextNode(' · '));
                 sum.appendChild(document.createTextNode(text));
                 const strong = document.createElement('b'); strong.textContent = value; sum.appendChild(strong);
             });
+            if (section === 'supply') sum.textContent = '거래처로 나간 원재료 · 사용량 칸은 거래처 출고량, 평균은 최근 {{ order.supply_months }}개월 · 현재고는 모든 창고';
             cell.appendChild(sum);
-            if (section === 'ok' && !filtered) { const toggle = document.createElement('span'); toggle.className = 'tg'; toggle.textContent = open ? '접기 ▲' : '펼치기 ▼'; cell.appendChild(toggle); }
+            if (fold && !filtered) { const toggle = document.createElement('span'); toggle.className = 'tg'; toggle.textContent = open ? '접기 ▲' : '펼치기 ▼'; cell.appendChild(toggle); }
             head.appendChild(cell); body.insertBefore(head, none);
             rows.forEach(row => { row.classList.toggle('d-none', !open); body.insertBefore(row, none); });
         });
@@ -232,7 +237,10 @@
         else { sortKey = ''; }                                                                                        // 세 번째 누르면 원래 순서
         apply();
     }));
-    body.addEventListener('click', event => { if (event.target.closest('tr.ro-sec.fold')) { okOpen = !okOpen; apply(); } });
+    body.addEventListener('click', event => {
+        const head = event.target.closest('tr.ro-sec.fold');
+        if (head) { opened[head.dataset.section] = !opened[head.dataset.section]; apply(); }
+    });
     reset.addEventListener('click', () => { q.value = ''; picked.vendor = []; picked.resin = []; group.value = ''; state = ''; sortKey = ''; apply(); });
     apply();
 })();
