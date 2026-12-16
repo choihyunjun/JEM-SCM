@@ -123,6 +123,8 @@ def build_order_report(year, month, today=None):
         name = part.part_name if part else ''
         short = max(basis - stock, 0.0)
         po_lines = orders.get(code, [])
+        for po_line in po_lines:                                              # 납기가 지났는데 아직 덜 들어온 발주
+            po_line['late'] = bool(po_line['due_date'] and po_line['due_date'] < today)
         po_open = round(sum(line['remaining'] for line in po_lines), 4)
         ordered = status != ENOUGH and po_open > 0 and po_open >= short       # 부족한 만큼은 이미 발주가 나가 있다
         receipt = receipts.get(code)
@@ -137,7 +139,10 @@ def build_order_report(year, month, today=None):
             'status': status, 'need': status != ENOUGH and not ordered, 'ordered': ordered,
             'po_open_kg': po_open, 'po_lines': po_lines, 'po_due': next((l['due_date'] for l in po_lines if l['due_date']), None),
             'po_text': ' / '.join(f"{l['po_no']} {l['po_date']:%m-%d} 발주 {l['remaining']:,.0f}kg"
-                                  + (f" (납기 {l['due_date']:%Y-%m-%d})" if l['due_date'] else '') for l in po_lines),
+                                  + (f" (납기 {l['due_date']:%Y-%m-%d}{' 지남' if l['late'] else ''})" if l['due_date'] else '')
+                                  for l in po_lines),
+            'po_late_kg': round(sum(l['remaining'] for l in po_lines if l['late']), 4),
+            'po_late': any(l['late'] for l in po_lines),
             'receipt_date': receipt[0] if receipt else None, 'receipt_kg': receipt[1] if receipt else None,
         })
     rows.sort(key=lambda r: (STATUS_ORDER[r['status']],
@@ -152,6 +157,7 @@ def build_order_report(year, month, today=None):
         'short_count': sum(r['status'] == SHORT for r in rows),
         'need_count': sum(r['need'] for r in rows),
         'ordered_count': sum(r['ordered'] for r in rows),
+        'late_count': sum(r['po_late'] for r in rows),
         'po_synced_at': erp_purchase_orders.last_synced(),
         'short_kg': sum(r['short_kg'] for r in rows),
         'checked_at': timezone.localtime().strftime('%Y-%m-%d %H:%M'),
@@ -212,7 +218,7 @@ def build_workbook(order, year, month):
             values = (['●' if r['need'] else '', r['status'] + (' · 발주됨' if r['ordered'] else ''), r['material_part_no'], r['material_name'], r['resin'],
                        r['vendor'], r['month_kg']] + r['monthly'] + [r['average_kg']] + r['by_warehouse']
                       + [r['stock_kg'], r['cover_months'] if r['cover_months'] is not None else '-', r['short_kg'],
-                         r['po_open_kg'], f"{r['po_due']:%Y-%m-%d}" if r['po_due'] else '', r['po_text'],
+                         r['po_open_kg'], (f"{r['po_due']:%Y-%m-%d}" + (' 지남' if r['po_late'] else '')) if r['po_due'] else '', r['po_text'],
                          f"{r['receipt_date']:%Y-%m-%d}" if r['receipt_date'] else '', r['receipt_kg'] if r['receipt_kg'] is not None else ''])
             fill = fill_empty if r['status'] == EMPTY else fill_short if r['status'] == SHORT else None
             values = [round(v, 2) if isinstance(v, float) else v for v in values]

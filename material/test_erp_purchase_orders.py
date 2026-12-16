@@ -160,6 +160,22 @@ class OrderPageTests(TestCase):
         self.po('PO-OLD', 'ZR1', 1000, day=date(2025, 6, 1))
         self.assertEqual(self.rows()[1]['ZR1']['po_open_kg'], 0)
 
+    def test_order_past_its_due_date_is_marked_late(self):
+        from .resin_order import build_workbook, resin_order
+        self.po('PO-LATE', 'ZR3', 225, due=date(2026, 12, 7))        # 납기 12-07, 오늘 12-16, 아직 안 들어옴
+        self.po('PO-LATE', 'ZR3', 1000, due=date(2027, 1, 6))
+        self.po('PO-TODAY', 'ZR1', 100, due=TODAY)                   # 납기가 오늘이면 아직 지난 것이 아니다
+        self.po('PO-NODUE', 'ZR2', 100, due=None)
+        report, rows = self.rows()
+        self.assertEqual((rows['ZR3']['po_late'], rows['ZR3']['po_late_kg'], rows['ZR3']['po_due']), (True, 225, date(2026, 12, 7)))
+        self.assertEqual([l['late'] for l in rows['ZR3']['po_lines']], [True, False])
+        self.assertIn('납기 2026-12-07 지남', rows['ZR3']['po_text'])
+        self.assertEqual((rows['ZR1']['po_late'], rows['ZR2']['po_late'], report['late_count']), (False, False, 1))
+        sheet = build_workbook(report, 2026, 12)['전체 원재료']
+        heads = [c.value for c in sheet[3]]
+        row = next(r for r in sheet.iter_rows(min_row=4, values_only=True) if r[2] == 'ZR3')
+        self.assertEqual(row[heads.index('입고 예정일')], '2026-12-07 지남')
+
     def test_last_receipt_is_the_latest_day_with_its_total(self):
         part = Part.objects.get(part_no='ZR1')
         self.move(part, 'IN_ERP', 1000, datetime(2026, 11, 3, 9, 0))
@@ -180,6 +196,7 @@ class OrderPageTests(TestCase):
         self.assertIn('발주 잔량', html)
         self.assertIn('PO2612000067', html)              # 행에 마우스를 올리면 보이는 발주 내역
         self.assertIn('발주됨', html)
+        self.assertNotIn('납기 지난 발주', html)           # 지난 발주가 없으면 요약에 나오지 않는다
         self.assertNotIn('ERP 발주를 아직 받지 않았습니다', html)
         report, _ = self.rows()
         sheet = build_workbook(report, 2026, 12)['전체 원재료']
