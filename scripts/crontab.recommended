@@ -26,3 +26,5 @@ PY=/var/www/scm_project/venv/bin/python
 7 7-20 * * * cd $P && $PY manage.py sync_erp_master --changes >> /var/log/scm_master_sync.log 2>&1
 # 생산현장지원(성형 가동률·금형 MT) — 기존 그대로 유지
 0 23 * * * cd $P && $PY manage.py sync_erp_daily >> /var/log/erp_sync.log 2>&1
+# 운영 DB 매일 자동 백업 (압축 사본, 최근 7일 치 보관. 위치: /var/backups/scm_project/daily)
+30 4 * * * bash $P/scripts/db_backup.sh >> /var/log/scm_db_backup.log 2>&1
