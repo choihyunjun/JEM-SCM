@@ -149,7 +149,15 @@ def build_order_report(year, month, today=None):
         r['states'] = ' '.join(key for key, on in (
             ('need', r['need']), ('empty', r['status'] == EMPTY), ('short', r['status'] == SHORT),
             ('ordered', r['ordered']), ('po', r['po_open_kg'] > 0), ('late', r['po_late'])) if on)
-    rows.sort(key=lambda r: (STATUS_ORDER[r['status']],
+        po = r['po_open_kg']                         # 화면 묶음: 발주해야 할 것 → 발주 나가 있는 것 → 충분한 것
+        if r['need']:
+            r['section'], r['verdict'] = 'todo', 'order' if not po else 'late_short' if r['po_late'] else 'more'
+        elif po:
+            r['section'], r['verdict'] = 'wait', 'late' if r['po_late'] else 'filled' if r['ordered'] else 'coming'
+        else:
+            r['section'], r['verdict'] = 'ok', 'fine'
+        r['gap_kg'] = max(r['short_kg'] - po, 0.0)   # 발주해 둔 것이 다 들어와도 모자란 양
+    rows.sort(key=lambda r: (SECTION_ORDER[r['section']], r['section'] == 'wait' and not r['po_late'], STATUS_ORDER[r['status']],
                              r['cover_months'] if r['cover_months'] is not None else 0, -r['average_kg']))
     names = dict(Warehouse.objects.filter(code__in=STOCK_WAREHOUSES).values_list('code', 'name'))
     for r in rows:                                   # 막대: 평균 한 달 사용량의 두 배를 끝으로 잡고 재고·발주 잔량이 어디까지 차는지
@@ -176,6 +184,7 @@ def build_order_report(year, month, today=None):
     }
 
 
+SECTION_ORDER = {'todo': 0, 'wait': 1, 'ok': 2}
 BAR_MONTHS = 2          # 막대 오른쪽 끝 = 평균 두 달 치
 
 STATE_LABELS = {'need': '발주 필요', 'empty': '재고 없음', 'short': '부족', 'ordered': '발주됨', 'po': '발주 잔량 있음', 'late': '납기 지남'}

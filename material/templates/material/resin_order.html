@@ -27,8 +27,10 @@
     const q = document.getElementById('roQ'), vendor = document.getElementById('roVendor'), resin = document.getElementById('roResin');
     const group = document.getElementById('roGroup'), reset = document.getElementById('roReset'), excel = document.getElementById('roExcel');
     const chips = Array.from(document.querySelectorAll('#roStates .ry-chip')), heads = Array.from(root.querySelectorAll('th[data-sort]'));
-    const NUMBERS = ['month', 'avg', 'stock', 'cover', 'short', 'po', 'rank'];
-    const columns = items.length ? items[0].children.length : 16;
+    const NUMBERS = ['avg', 'stock', 'short', 'po'];
+    const columns = items.length ? items[0].children.length : 10;
+    const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것']];
+    let okOpen = false;                                   // 충분한 것은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
     const tip = document.createElement('div'); tip.className = 'ro-tip d-none'; document.body.appendChild(tip);   // 현재고에 마우스를 올리면 창고별 재고
     body.addEventListener('mouseover', event => {
         const cell = event.target.closest('td.stk'), places = cell && cell.querySelector('.wh');
@@ -84,9 +86,33 @@
         body.querySelectorAll('tr.ro-group').forEach(row => row.remove());
         items.forEach(row => row.classList.add('d-none'));
         const key = group.value, empty = key === 'vendor' ? '업체 없음' : '미분류';
+        const filtered = q.value.trim() || vendor.value || resin.value || state;
+        const total = (rows, name) => kg(rows.reduce((t, row) => t + Number(row.dataset[name]), 0)) + ' kg';
+        if (!key) SECTIONS.forEach(([section, label]) => {
+            const rows = shown.filter(row => row.dataset.section === section);
+            if (!rows.length) return;
+            const open = section !== 'ok' || okOpen || !!filtered;
+            const head = document.createElement('tr'), cell = document.createElement('td');
+            head.className = 'ro-group ro-sec ' + section + (section === 'ok' && !filtered ? ' fold' : ''); cell.colSpan = columns;
+            const late = rows.filter(row => row.dataset.late === '1').length;
+            const parts = section === 'todo' ? [['모자란 양 ', total(rows, 'short')]]
+                : section === 'wait' ? [['발주 잔량 ', total(rows, 'po')]].concat(late ? [['납기 지남 ', late + '건']] : []) : [];
+            cell.appendChild(document.createTextNode(label));
+            const count = document.createElement('span'); count.className = 'cnt'; count.textContent = rows.length + (section === 'ok' ? '종' : '건'); cell.appendChild(count);
+            const sum = document.createElement('span'); sum.className = 'sum';
+            parts.forEach(([text, value], i) => {
+                if (i) sum.appendChild(document.createTextNode(' · '));
+                sum.appendChild(document.createTextNode(text));
+                const strong = document.createElement('b'); strong.textContent = value; sum.appendChild(strong);
+            });
+            cell.appendChild(sum);
+            if (section === 'ok' && !filtered) { const toggle = document.createElement('span'); toggle.className = 'tg'; toggle.textContent = open ? '접기 ▲' : '펼치기 ▼'; cell.appendChild(toggle); }
+            head.appendChild(cell); body.insertBefore(head, none);
+            rows.forEach(row => { row.classList.toggle('d-none', !open); body.insertBefore(row, none); });
+        });
         const sets = {};
         shown.forEach(row => { const name = key ? (row.dataset[key] || empty) : ''; (sets[name] = sets[name] || []).push(row); });
-        Object.keys(sets).sort((x, y) => x.localeCompare(y, 'ko')).forEach(name => {
+        if (key) Object.keys(sets).sort((x, y) => x.localeCompare(y, 'ko')).forEach(name => {
             const rows = sets[name];
             if (key) {
                 const head = document.createElement('tr'), cell = document.createElement('td');
@@ -112,7 +138,6 @@
         chips.forEach(chip => chip.classList.toggle('on', chip.dataset.state === state));
         vendor.classList.toggle('on', !!vendor.value); resin.classList.toggle('on', !!resin.value); group.classList.toggle('on', !!group.value);
         heads.forEach(th => { th.classList.toggle('sorted', th.dataset.sort === sortKey); th.classList.toggle('asc', th.dataset.sort === sortKey && sortAsc); });
-        const filtered = q.value.trim() || vendor.value || resin.value || state;
         reset.classList.toggle('d-none', !(filtered || group.value || sortKey));
         // 조건을 주소에 남겨 새로 고치거나 달을 바꿔도 유지하고, 엑셀도 같은 조건으로 받는다
         const params = new URLSearchParams();
@@ -147,11 +172,12 @@
     chips.forEach(chip => chip.addEventListener('click', () => { state = chip.dataset.state; apply(); }));
     heads.forEach(th => th.addEventListener('click', () => {
         const key = th.dataset.sort;
-        if (sortKey !== key) { sortKey = key; sortAsc = !NUMBERS.includes(key) || key === 'cover' || key === 'rank'; }   // 숫자는 큰 것부터, 글자·재고 개월수는 작은 것부터
-        else if (sortAsc === (!NUMBERS.includes(key) || key === 'cover' || key === 'rank')) { sortAsc = !sortAsc; }
+        if (sortKey !== key) { sortKey = key; sortAsc = !NUMBERS.includes(key) || key === 'stock'; }   // 숫자는 큰 것부터, 글자·현재고는 작은 것부터
+        else if (sortAsc === (!NUMBERS.includes(key) || key === 'stock')) { sortAsc = !sortAsc; }
         else { sortKey = ''; }                                                                                        // 세 번째 누르면 원래 순서
         apply();
     }));
+    body.addEventListener('click', event => { if (event.target.closest('tr.ro-sec.fold')) { okOpen = !okOpen; apply(); } });
     reset.addEventListener('click', () => { q.value = ''; vendor.value = ''; resin.value = ''; group.value = ''; state = ''; sortKey = ''; apply(); });
     apply();
 })();

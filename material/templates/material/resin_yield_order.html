@@ -4,7 +4,7 @@
     <select class="ry-ctl ro-sel" id="roVendor" aria-label="업체"><option value="">업체 전체</option></select>
     <select class="ry-ctl ro-sel" id="roResin" aria-label="재질"><option value="">재질 전체</option></select>
     <select class="ry-ctl ro-sel" id="roGroup" aria-label="묶어 보기">
-        <option value="">묶지 않음</option><option value="vendor">업체별로 묶기</option><option value="resin">재질별로 묶기</option>
+        <option value="">할 일별로 묶기</option><option value="vendor">업체별로 묶기</option><option value="resin">재질별로 묶기</option>
     </select>
     <button type="button" class="ry-ctl ro-reset d-none" id="roReset"><i class="bi bi-x-lg"></i>조건 지우기</button>
     <a href="{% url 'material:resin_order_excel' %}?month={{ month }}" data-base="{% url 'material:resin_order_excel' %}?month={{ month }}" id="roExcel" class="ry-ctl" style="margin-left: auto; height: 32px;"><i class="bi bi-download"></i>발주 목록 엑셀</a>
@@ -13,67 +13,51 @@
     <span id="roStates" class="d-flex flex-wrap gap-2">
         <button type="button" class="ry-chip on" data-state="">전체 <span class="n">{{ order.rows|length }}</span></button>
         <button type="button" class="ry-chip" data-state="need">발주 필요 <span class="n">{{ order.need_count }}</span></button>
-        <button type="button" class="ry-chip" data-state="empty">재고 없음 <span class="n">{{ order.empty_count }}</span></button>
-        <button type="button" class="ry-chip" data-state="short">부족 <span class="n">{{ order.short_count }}</span></button>
-        <button type="button" class="ry-chip" data-state="ordered">발주됨 <span class="n">{{ order.ordered_count }}</span></button>
-        <button type="button" class="ry-chip" data-state="po">발주 잔량 있음 <span class="n">{{ order.po_count }}</span></button>
+        <button type="button" class="ry-chip" data-state="po">발주 나가 있음 <span class="n">{{ order.po_count }}</span></button>
         <button type="button" class="ry-chip" data-state="late">납기 지남 <span class="n">{{ order.late_count }}</span></button>
     </span>
-    <span class="ry-order-sum" style="margin-left: auto;"><b id="roShown">{{ order.rows|length }}</b>건 · 부족량 합계 <b id="roShort">{{ order.short_kg|kg }}</b> kg · 발주 잔량 합계 <b id="roPo">{{ order.po_kg|kg }}</b> kg</span>
+    <span class="ry-order-sum" style="margin-left: auto;"><b id="roShown">{{ order.rows|length }}</b>종<span class="d-none"><b id="roShort"></b><b id="roPo"></b></span></span>
 </div>
 <div class="ry-scroll">
     <table class="ry-t ry-order">
         <thead>
-            <tr class="ro-h1">
-                <th class="first" rowspan="2" data-sort="rank">상태</th>
-                <th rowspan="2" data-sort="code">재료품번</th>
-                <th rowspan="2" data-sort="name">재료명</th>
-                <th rowspan="2" data-sort="resin">재질</th>
-                <th rowspan="2" data-sort="vendor">업체</th>
-                <th class="grp g" colspan="2">사용량 <span class="hs">kg</span></th>
-                <th class="grp g" colspan="4">재고 <span class="hs">kg · {{ order.checked_at|slice:"5:" }}</span></th>
-                <th class="grp g" colspan="2">ERP 발주 <span class="hs">{% if order.po_synced_at %}{{ order.po_synced_at|date:"m-d H:i" }}{% else %}받지 않음{% endif %}</span></th>
-                <th class="g last" rowspan="2" data-sort="receipt">최근 입고</th>
-            </tr>
-            <tr class="ro-h2">
-                <th class="r g" data-sort="month">{{ mon }}월{% if order.month_open %}<span class="hs"> 집계 중</span>{% endif %}</th>
-                <th class="r" data-sort="avg">3개월 평균<div class="hs">{% for m in order.months %}{{ m.label }}{% if not forloop.last %}·{% endif %}{% endfor %}</div></th>
-                <th class="r g" data-sort="stock">현재고</th>
-                <th class="barh"><div class="ro-barhead"><span class="a">0</span><span class="b">평균 한 달 치</span><span class="c">두 달 치 이상</span></div></th>
-                <th class="r" data-sort="cover">버티는 기간</th>
-                <th class="r" data-sort="short">부족량</th>
-                <th class="g" data-sort="po">발주 여부</th>
-                <th>납기</th>
+            <tr>
+                <th class="first" data-sort="code">재료품번</th>
+                <th data-sort="name">재료명</th>
+                <th data-sort="resin">재질</th>
+                <th data-sort="vendor">업체</th>
+                <th class="g" data-sort="short">결론</th>
+                <th class="r g" data-sort="avg">3개월 평균<div class="hs">{% for m in order.months %}{{ m.label }}{% if not forloop.last %}·{% endif %}{% endfor %} kg</div></th>
+                <th class="r" data-sort="stock">현재고<div class="hs">{{ order.checked_at|slice:"5:" }} kg</div></th>
+                <th class="barh"><div class="ro-barhead"><span class="a">0</span><span class="b">한 달 치</span><span class="c">두 달 치 이상</span></div></th>
+                <th class="r g" data-sort="po">발주해 둔 양<div class="hs">ERP {% if order.po_synced_at %}{{ order.po_synced_at|date:"m-d H:i" }}{% else %}받지 않음{% endif %} kg</div></th>
+                <th class="last">납기</th>
             </tr>
         </thead>
         <tbody>
             {% for r in order.rows %}
-            <tr class="ry-item" data-need="{% if r.need %}1{% else %}0{% endif %}" data-search="{{ r.material_part_no|lower }} {{ r.material_name|lower }} {{ r.resin|lower }} {{ r.vendor|lower }} {{ r.po_text|lower }}"
+            <tr class="ry-item" data-section="{{ r.section }}" data-need="{% if r.need %}1{% else %}0{% endif %}" data-late="{% if r.po_late %}1{% else %}0{% endif %}" data-search="{{ r.material_part_no|lower }} {{ r.material_name|lower }} {{ r.resin|lower }} {{ r.vendor|lower }} {{ r.po_text|lower }}"
                 data-states="{{ r.states }}" data-rank="{{ forloop.counter }}" data-code="{{ r.material_part_no }}" data-name="{{ r.material_name }}" data-resin="{{ r.resin }}" data-vendor="{{ r.vendor }}"
-                data-month="{{ r.month_kg|floatformat:"-4u" }}" data-avg="{{ r.average_kg|floatformat:"-4u" }}" data-stock="{{ r.stock_kg|floatformat:"-4u" }}" data-cover="{% if r.cover_months is not None %}{{ r.cover_months|floatformat:"-4u" }}{% endif %}"
-                data-short="{% if r.status != '충분' %}{{ r.short_kg|floatformat:"-4u" }}{% else %}0{% endif %}" data-po="{{ r.po_open_kg|floatformat:"-4u" }}" data-receipt="{{ r.receipt_date|date:"Y-m-d" }}"
-                title="{{ r.monthly_text }}{% if r.po_text %}&#10;발주: {{ r.po_text }}{% endif %}">
-                <td class="first st">{% if r.status == '재고 없음' %}<span class="tag bad">재고 없음</span>{% elif r.status == '부족' %}<span class="tag warn">부족</span>{% else %}<span class="tag ok">충분</span>{% endif %}{% if r.ordered %}<span class="tag done">발주됨</span>{% endif %}</td>
-                <td><span class="pno">{{ r.material_part_no }}</span></td>
+                data-avg="{{ r.average_kg|floatformat:"-4u" }}" data-stock="{{ r.stock_kg|floatformat:"-4u" }}"
+                data-short="{% if r.status != '충분' %}{{ r.short_kg|floatformat:"-4u" }}{% else %}0{% endif %}" data-po="{{ r.po_open_kg|floatformat:"-4u" }}"
+                title="사용량: {{ r.monthly_text }} · {{ mon }}월 {{ r.month_kg|kg }}kg{% if order.month_open %} 집계 중{% endif %}{% if r.po_text %}&#10;발주: {{ r.po_text }}{% endif %}{% if r.receipt_date %}&#10;최근 입고: {{ r.receipt_date|date:"Y-m-d" }} {{ r.receipt_kg|kg }}kg{% endif %}">
+                <td class="first"><span class="pno">{{ r.material_part_no }}</span></td>
                 <td class="nm">{{ r.material_name|truncatechars:34 }}</td>
                 <td><span class="ry-resin" data-r="{{ r.resin }}">{{ r.resin }}</span></td>
                 <td class="pnm vd">{{ r.vendor|default:"–"|truncatechars:16 }}</td>
-                <td class="r g">{{ r.month_kg|kg }}</td>
-                <td class="r"><b>{{ r.average_kg|kg }}</b></td>
-                <td class="r g stk{% if r.stock_kg < 0 %} neg{% endif %}" title=""><b>{{ r.stock_kg|kg }}</b><span class="wh d-none">{% for p in r.stock_places %}<span class="row"><span>{{ p.code }} {{ p.name }}</span><b>{{ p.kg|kg }}</b></span>{% endfor %}<span class="row sum"><span>합계</span><b>{{ r.stock_kg|kg }}</b></span></span></td>
-                <td class="barc"><div class="ro-bar"><i class="s{% if r.status != '충분' %} low{% endif %}" style="width: {{ r.bar_stock|floatformat:"1u" }}%"></i><i class="p" style="left: {{ r.bar_stock|floatformat:"1u" }}%; width: {{ r.bar_po|floatformat:"1u" }}%"></i><i class="m"></i></div></td>
-                <td class="r{% if r.status != '충분' %} low{% endif %}">{% if r.cover_months is not None %}{% if r.cover_months < 0 %}0{% else %}{{ r.cover_months|pct }}{% endif %}<span class="more">개월</span>{% else %}–{% endif %}</td>
-                <td class="r">{% if r.status != '충분' %}<b class="need">{{ r.short_kg|kg }}</b>{% else %}–{% endif %}</td>
-                <td class="g po">{% if r.po_lines %}<b>{{ r.po_open_kg|kg }}</b><span class="more"> kg</span>{% elif r.status != '충분' %}<b class="need">발주 없음</b>{% else %}–{% endif %}</td>
-                <td class="due{% if r.po_late %} late{% endif %}">{% if r.po_lines %}{% if r.po_due %}{{ r.po_due|date:"y-m-d" }}{% else %}납기 미정{% endif %}{% if r.po_late %} 지남{% endif %}{% if r.po_lines|length > 1 %}<span class="more"> 외 {{ r.po_lines|length|add:"-1" }}건</span>{% endif %}{% else %}–{% endif %}</td>
-                <td class="g last rc">{% if r.receipt_date %}{{ r.receipt_date|date:"y-m-d" }}<span class="more"> {{ r.receipt_kg|kg }}</span>{% else %}–{% endif %}</td>
+                <td class="g vt">{% if r.verdict == 'order' %}<span class="v act">{{ r.short_kg|kg }} kg 모자람 · 발주 필요</span>{% elif r.verdict == 'more' %}<span class="v act">발주해도 {{ r.gap_kg|kg }} kg 모자람</span>{% elif r.verdict == 'late_short' %}<span class="v act">{{ r.short_kg|kg }} kg 모자람 · 발주 납기 지남</span>{% elif r.verdict == 'late' %}<span class="v act">발주 납기 지남</span>{% elif r.verdict == 'filled' %}<span class="v fill">발주로 채워짐</span>{% elif r.verdict == 'coming' %}<span class="v calm">입고 예정</span>{% elif r.cover_months is not None %}<span class="v calm">{{ r.cover_months|pct }}개월 치 있음</span>{% else %}<span class="v calm">–</span>{% endif %}</td>
+                <td class="r g"><b>{{ r.average_kg|kg }}</b></td>
+                <td class="r stk" title=""><b>{{ r.stock_kg|kg }}</b><span class="wh d-none">{% for p in r.stock_places %}<span class="row"><span>{{ p.code }} {{ p.name }}</span><b>{{ p.kg|kg }}</b></span>{% endfor %}<span class="row sum"><span>합계</span><b>{{ r.stock_kg|kg }}</b></span></span></td>
+                <td class="barc"><div class="ro-bar"><i class="s" style="width: {{ r.bar_stock|floatformat:"1u" }}%"></i><i class="p" style="left: {{ r.bar_stock|floatformat:"1u" }}%; width: {{ r.bar_po|floatformat:"1u" }}%"></i><i class="m"></i></div></td>
+                <td class="r g po">{% if r.po_lines %}<b>{{ r.po_open_kg|kg }}</b>{% elif r.status != '충분' %}<span class="nopo">없음</span>{% else %}–{% endif %}</td>
+                <td class="last due{% if r.po_late %} late{% endif %}">{% if r.po_lines %}{% if r.po_due %}{{ r.po_due|date:"y-m-d" }}{% else %}납기 미정{% endif %}{% if r.po_late %} 지남{% endif %}{% if r.po_lines|length > 1 %}<span class="more"> 외 {{ r.po_lines|length|add:"-1" }}건</span>{% endif %}{% else %}–{% endif %}</td>
             </tr>
             {% empty %}
-            <tr><td colspan="14" class="ry-empty">최근 생산출고된 원재료가 없습니다.</td></tr>
+            <tr><td colspan="10" class="ry-empty">최근 생산출고된 원재료가 없습니다.</td></tr>
             {% endfor %}
-            <tr class="ry-nomatch d-none"><td colspan="14" class="ry-empty">조건에 맞는 원재료가 없습니다.</td></tr>
+            <tr class="ry-nomatch d-none"><td colspan="10" class="ry-empty">조건에 맞는 원재료가 없습니다.</td></tr>
         </tbody>
     </table>
 </div>
-<div class="ro-legend"><span><em class="s"></em>재고</span><span><em class="s low"></em>재고 · 한 달 치 미만</span><span><em class="p"></em>발주해 둔 양</span><span><em class="m"></em>3개월 평균 한 달 사용량</span></div>
-<details class="ry-foot ro-foot"><summary>계산 기준</summary>사용량 = ERP 생산출고 실적(실제로 현장에 나간 양) · 3개월 평균 = 끝난 달 3개({% for m in order.months %}{{ m.label }}{% if not forloop.last %}·{% endif %}{% endfor %}) 사용량 ÷ 3, 진행 중인 달은 제외 · 재고 = {% for w in order.warehouses %}{{ w.code }}{% if not forloop.last %}+{% endif %}{% endfor %} 창고 현재고({{ order.checked_at }}) · 재고가 평균 한 달 사용량보다 적으면 부족, 부족량 = 평균 − 재고 · 발주 잔량 = ERP 발주 중 아직 안 들어온 양({% if order.po_synced_at %}{{ order.po_synced_at|date:"Y-m-d H:i" }} ERP 기준{% else %}ERP 발주를 아직 받지 않았습니다{% endif %}), 부족량을 채우면 '발주됨'으로 보고 발주 필요에서 뺍니다 · 빨간 '지남' = 납기일이 지났는데 아직 덜 들어온 발주가 있음 · 막대 = 왼쪽 끝 0에서 오른쪽 끝 평균 두 달 치까지, 세로선이 평균 한 달 치 · 최근 입고 = 마지막 입고일과 그날 들어온 양 · 행에 마우스를 올리면 달별 사용량과 발주 내역이, 현재고에 올리면 창고별 재고가 보입니다</details>
+<div class="ro-legend"><span><em class="s"></em>재고</span><span><em class="p"></em>발주해 둔 양</span><span><em class="m"></em>3개월 평균 한 달 사용량</span></div>
+<details class="ry-foot ro-foot"><summary>계산 기준</summary>사용량 = ERP 생산출고 실적(실제로 현장에 나간 양) · 3개월 평균 = 끝난 달 3개({% for m in order.months %}{{ m.label }}{% if not forloop.last %}·{% endif %}{% endfor %}) 사용량 ÷ 3, 진행 중인 달은 제외 · 재고 = {% for w in order.warehouses %}{{ w.code }}{% if not forloop.last %}+{% endif %}{% endfor %} 창고 현재고({{ order.checked_at }}) · 재고가 평균 한 달 사용량보다 적으면 부족, 부족량 = 평균 − 재고 · 발주 잔량 = ERP 발주 중 아직 안 들어온 양({% if order.po_synced_at %}{{ order.po_synced_at|date:"Y-m-d H:i" }} ERP 기준{% else %}ERP 발주를 아직 받지 않았습니다{% endif %}), 발주해 둔 양이 부족량을 채우면 발주해야 할 것에서 뺍니다 · 빨간 '지남' = 납기일이 지났는데 아직 덜 들어온 발주가 있음 · 막대 = 왼쪽 끝 0에서 오른쪽 끝 평균 두 달 치까지, 세로선이 평균 한 달 치 · 행에 마우스를 올리면 달별 사용량·발주 내역·최근 입고가, 현재고에 올리면 창고별 재고가 보입니다</details>

@@ -195,7 +195,7 @@ class OrderPageTests(TestCase):
         html = resin_order(request).content.decode()
         self.assertIn('발주 잔량', html)
         self.assertIn('PO2612000067', html)              # 행에 마우스를 올리면 보이는 발주 내역
-        self.assertIn('발주됨', html)
+        self.assertIn('발주로 채워짐', html)
         self.assertIn('data-states="short ordered po"', html)   # 상태 단추가 거르는 기준
         self.assertIn('id="roVendor"', html)
         self.assertIn('data-state="late"', html)
@@ -216,6 +216,10 @@ class OrderPageTests(TestCase):
         self.assertEqual(rows['ZR1']['states'], 'short ordered po')
         self.assertEqual(rows['ZR2']['states'], 'need empty po late')
         self.assertEqual(rows['ZR3']['states'], '')
+        # 화면 묶음과 결론: 발주해야 할 것(납기 지난 발주가 있어도 모자람) → 발주 나가 있는 것 → 충분한 것
+        self.assertEqual([(r['material_part_no'], r['section'], r['verdict']) for r in report['rows']],
+                         [('ZR2', 'todo', 'late_short'), ('ZR1', 'wait', 'filled'), ('ZR3', 'ok', 'fine')])
+        self.assertEqual(rows['ZR2']['gap_kg'], 70)        # 발주 30이 다 들어와도 70 모자람
         self.assertEqual((report['po_count'], report['po_kg'], report['short_kg']), (2, 80, 140))
 
     def test_excel_filter_follows_the_conditions_chosen_on_screen(self):
