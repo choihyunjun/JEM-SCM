@@ -5,73 +5,188 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>JEM 직원 계정 신청</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
     <style>
-        body { background-color: #f4f6f9; display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 24px 12px; }
-        .login-card { width: 480px; max-width: 100%; padding: 36px 40px; border-radius: 10px; background: white; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-        .btn-scm { background-color: #b71c1c; color: white; }
-        .btn-scm:hover { background-color: #8e0000; color: white; }
-        .form-label { font-size: 0.88rem; margin-bottom: 0.25rem; }
-        .field-error { font-size: 0.8rem; color: #b91c1c; margin-top: 3px; }
+        :root { --su-brand: #8b0000; --su-brand-dark: #6e0000; --su-ink: #1f2329; --su-muted: #69717b; --su-line: #d5d9df; }
+        body { background: #eef0f3; color: var(--su-ink); display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 32px 16px; }
+        .su { display: grid; grid-template-columns: 300px minmax(0, 1fr); width: 880px; max-width: 100%; background: #fff; border: 1px solid var(--su-line); border-radius: 6px; overflow: hidden; box-shadow: 0 12px 32px rgba(31, 35, 41, .10); }
+        /* 왼쪽: 안내 */
+        .su-side { background: var(--su-brand); color: #fff; padding: 40px 32px; display: flex; flex-direction: column; }
+        .su-mark { font-size: 1.7rem; font-weight: 800; letter-spacing: .02em; line-height: 1; }
+        .su-mark small { display: block; margin-top: 8px; font-size: .8rem; font-weight: 400; letter-spacing: 0; color: rgba(255, 255, 255, .75); }
+        .su-side h1 { margin: 56px 0 8px; font-size: 1.35rem; font-weight: 700; }
+        .su-steps { list-style: none; margin: 28px 0 0; padding: 0; counter-reset: step; }
+        .su-steps li { position: relative; padding: 0 0 26px 38px; font-size: .92rem; counter-increment: step; }
+        .su-steps li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 24px; height: 24px; border: 1px solid rgba(255, 255, 255, .55); border-radius: 50%; font-size: .76rem; font-weight: 600; text-align: center; line-height: 22px; }
+        .su-steps li:not(:last-child)::after { content: ''; position: absolute; left: 11.5px; top: 26px; bottom: 2px; width: 1px; background: rgba(255, 255, 255, .3); }
+        .su-steps b { display: block; font-weight: 600; }
+        /* 오른쪽: 신청서 */
+        .su-form { padding: 36px 40px 32px; }
+        .su-form h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: .8rem; font-weight: 700; color: var(--su-muted); }
+        .su-form h2::after { content: ''; flex: 1; height: 1px; background: #e6e9ed; }
+        .su-form h2:not(:first-of-type) { margin-top: 26px; }
+        .form-label { font-size: .84rem; font-weight: 600; margin-bottom: 5px; } .form-label .opt { font-weight: 400; color: var(--su-muted); }
+        .form-control { height: 40px; border-color: var(--su-line); border-radius: 4px; font-size: .92rem; }
+        .form-control:focus { border-color: var(--su-brand); box-shadow: 0 0 0 3px rgba(139, 0, 0, .12); }
+        .field-error { font-size: .8rem; color: #b91c1c; margin-top: 4px; } .field-hint { font-size: .78rem; color: var(--su-muted); margin-top: 4px; }
+        .su-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--su-line); border-radius: 4px; background: #fff; font-size: .92rem; color: var(--su-ink); text-align: left; }
+        .su-pick:hover { border-color: #aab0b9; } .su-pick:focus-visible { outline: 0; border-color: var(--su-brand); box-shadow: 0 0 0 3px rgba(139, 0, 0, .12); }
+        .su-pick.empty span { color: #8a919b; } .su-pick.is-invalid { border-color: #dc3545; } .su-pick i { color: var(--su-muted); }
+        .btn-su { height: 44px; background: var(--su-brand); border-color: var(--su-brand); color: #fff; font-weight: 700; border-radius: 4px; }
+        .btn-su:hover, .btn-su:focus { background: var(--su-brand-dark); border-color: var(--su-brand-dark); color: #fff; }
+        .su-back { display: block; margin-top: 16px; font-size: .84rem; color: var(--su-muted); text-align: center; }
         .trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+        /* 소속 고르는 창 */
+        .su-modal .modal-content { border-radius: 6px; border: 0; } .su-modal .modal-header { padding: 16px 20px 12px; border-bottom: 0; } .su-modal .modal-title { font-size: 1rem; font-weight: 700; }
+        .su-modal .modal-body { padding: 0 20px 20px; }
+        .su-search { position: relative; } .su-search i { position: absolute; left: 12px; top: 11px; color: var(--su-muted); } .su-search input { padding-left: 36px; }
+        .su-list { margin: 10px 0 0; padding: 0; list-style: none; max-height: 300px; overflow-y: auto; border: 1px solid #e6e9ed; border-radius: 4px; }
+        .su-list button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid #eef0f3; background: #fff; font-size: .92rem; text-align: left; color: var(--su-ink); }
+        .su-list li:last-child button { border-bottom: 0; } .su-list button:hover, .su-list button.top { background: #f6f1f1; } .su-list button.on { font-weight: 700; color: var(--su-brand); }
+        .su-list button i { visibility: hidden; } .su-list button.on i { visibility: visible; }
+        .su-none { padding: 18px 14px; font-size: .86rem; color: var(--su-muted); border: 1px solid #e6e9ed; border-radius: 4px; margin-top: 10px; }
+        .su-own { margin-top: 14px; padding-top: 14px; border-top: 1px solid #e6e9ed; } .su-own label { font-size: .8rem; color: var(--su-muted); margin-bottom: 5px; }
+        .su-own div { display: flex; gap: 8px; } .su-own .btn { height: 40px; border-radius: 4px; white-space: nowrap; font-size: .88rem; }
+        @media (max-width: 760px) {
+            .su { grid-template-columns: 1fr; } .su-side { padding: 24px; } .su-side h1 { margin-top: 20px; } .su-steps { display: none; } .su-form { padding: 24px 20px; }
+        }
     </style>
 </head>
 <body>
-    <div class="login-card">
-        <h3 class="mb-1 fw-bold text-center" style="color: #b71c1c;">JEM</h3>
-        <p class="text-muted mb-4 text-center">직원 계정 신청</p>
+    <main class="su">
+        <aside class="su-side">
+            <div class="su-mark">JEM<small>진영전기 업무 포털</small></div>
+            <h1>직원 계정 신청</h1>
+            <ol class="su-steps">
+                <li><b>가입 신청</b></li>
+                <li><b>관리자 승인</b></li>
+                <li><b>이용 가능</b></li>
+            </ol>
+        </aside>
 
-        {% if errors.form %}<div class="alert alert-danger small py-2 mb-3">{{ errors.form }}</div>{% endif %}
+        <section class="su-form">
+            {% if errors.form %}<div class="alert alert-danger small py-2 mb-3">{{ errors.form }}</div>{% endif %}
+            <form method="post" novalidate>
+                {% csrf_token %}
+                <div class="trap" aria-hidden="true"><input type="text" name="website" tabindex="-1" autocomplete="off"></div>
 
-        <form method="post" novalidate>
-            {% csrf_token %}
-            <div class="trap" aria-hidden="true"><input type="text" name="website" tabindex="-1" autocomplete="off"></div>
-            <div class="mb-3">
-                <label class="form-label" for="suUser">아이디</label>
-                <input type="text" name="username" id="suUser" class="form-control {% if errors.username %}is-invalid{% endif %}" value="{{ values.username }}" maxlength="30" autocomplete="username" required>
-                {% if errors.username %}<div class="field-error">{{ errors.username }}</div>{% endif %}
+                <h2>로그인 정보</h2>
+                <div class="mb-3">
+                    <label class="form-label" for="suUser">아이디</label>
+                    <input type="text" name="username" id="suUser" class="form-control {% if errors.username %}is-invalid{% endif %}" value="{{ values.username }}" maxlength="30" autocomplete="username" required>
+                    {% if errors.username %}<div class="field-error">{{ errors.username }}</div>{% else %}<div class="field-hint">영문·숫자 4~30자</div>{% endif %}
+                </div>
+                <div class="row g-3">
+                    <div class="col-sm-6">
+                        <label class="form-label" for="suPass">비밀번호</label>
+                        <input type="password" name="password" id="suPass" class="form-control {% if errors.password %}is-invalid{% endif %}" autocomplete="new-password" required>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label" for="suPass2">비밀번호 확인</label>
+                        <input type="password" name="password2" id="suPass2" class="form-control {% if errors.password2 %}is-invalid{% endif %}" autocomplete="new-password" required>
+                    </div>
+                </div>
+                {% if errors.password %}<div class="field-error">{{ errors.password }}</div>{% elif errors.password2 %}<div class="field-error">{{ errors.password2 }}</div>{% else %}<div class="field-hint">8자 이상, 숫자만으로는 만들 수 없습니다</div>{% endif %}
+
+                <h2>소속</h2>
+                <div class="row g-3">
+                    <div class="col-sm-6">
+                        <label class="form-label" for="suName">이름</label>
+                        <input type="text" name="name" id="suName" class="form-control {% if errors.name %}is-invalid{% endif %}" value="{{ values.name }}" maxlength="50" autocomplete="name" required>
+                        {% if errors.name %}<div class="field-error">{{ errors.name }}</div>{% endif %}
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label" for="suNo">사번 <span class="opt">(선택)</span></label>
+                        <input type="text" name="employee_no" id="suNo" class="form-control" value="{{ values.employee_no }}" maxlength="30">
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label" id="suDeptLabel">부서</label>
+                        <input type="hidden" name="department" id="suDept" value="{{ values.department }}">
+                        <button type="button" class="su-pick{% if not values.department %} empty{% endif %}{% if errors.department %} is-invalid{% endif %}" id="suDeptPick" aria-labelledby="suDeptLabel suDeptText" data-bs-toggle="modal" data-bs-target="#suDeptModal">
+                            <span id="suDeptText">{{ values.department|default:"부서 선택" }}</span><i class="bi bi-search"></i>
+                        </button>
+                        {% if errors.department %}<div class="field-error">{{ errors.department }}</div>{% endif %}
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label" for="suPos">직급 <span class="opt">(선택)</span></label>
+                        <input type="text" name="position" id="suPos" class="form-control" value="{{ values.position }}" maxlength="30">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label" for="suMail">메일</label>
+                        <input type="email" name="email" id="suMail" class="form-control {% if errors.email %}is-invalid{% endif %}" value="{{ values.email }}" autocomplete="email" required>
+                        {% if errors.email %}<div class="field-error">{{ errors.email }}</div>{% else %}<div class="field-hint">승인 결과를 이 주소로 알려 드립니다</div>{% endif %}
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-su w-100 mt-4">계정 신청</button>
+            </form>
+            <a href="{% url 'login' %}" class="su-back">로그인으로 돌아가기</a>
+        </section>
+    </main>
+
+    <div class="modal fade su-modal" id="suDeptModal" tabindex="-1" aria-labelledby="suDeptTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered" style="max-width: 420px;">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" id="suDeptTitle">부서 선택</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
+                <div class="modal-body">
+                    <div class="su-search"><i class="bi bi-search"></i><input type="text" class="form-control" id="suDeptQ" placeholder="부서 이름 검색" autocomplete="off" aria-label="부서 이름 검색"></div>
+                    <ul class="su-list" id="suDeptList">
+                        {% for name in departments %}<li><button type="button" data-name="{{ name }}">{{ name }}<i class="bi bi-check-lg"></i></button></li>{% endfor %}
+                    </ul>
+                    <div class="su-none d-none" id="suDeptNone">맞는 부서가 없습니다. 아래에 직접 적어 주세요.</div>
+                    <div class="su-own">
+                        <label for="suDeptOwn">목록에 없으면 직접 입력</label>
+                        <div><input type="text" class="form-control" id="suDeptOwn" maxlength="50" autocomplete="off"><button type="button" class="btn btn-outline-secondary" id="suDeptOwnOk">이 이름으로</button></div>
+                    </div>
+                </div>
             </div>
-            <div class="row g-2 mb-3">
-                <div class="col-6">
-                    <label class="form-label" for="suPass">비밀번호</label>
-                    <input type="password" name="password" id="suPass" class="form-control {% if errors.password %}is-invalid{% endif %}" autocomplete="new-password" required>
-                </div>
-                <div class="col-6">
-                    <label class="form-label" for="suPass2">비밀번호 확인</label>
-                    <input type="password" name="password2" id="suPass2" class="form-control {% if errors.password2 %}is-invalid{% endif %}" autocomplete="new-password" required>
-                </div>
-                {% if errors.password %}<div class="field-error">{{ errors.password }}</div>{% endif %}
-                {% if errors.password2 %}<div class="field-error">{{ errors.password2 }}</div>{% endif %}
-            </div>
-            <div class="row g-2 mb-3">
-                <div class="col-6">
-                    <label class="form-label" for="suName">이름</label>
-                    <input type="text" name="name" id="suName" class="form-control {% if errors.name %}is-invalid{% endif %}" value="{{ values.name }}" maxlength="50" required>
-                    {% if errors.name %}<div class="field-error">{{ errors.name }}</div>{% endif %}
-                </div>
-                <div class="col-6">
-                    <label class="form-label" for="suNo">사번 <span class="text-muted">(선택)</span></label>
-                    <input type="text" name="employee_no" id="suNo" class="form-control" value="{{ values.employee_no }}" maxlength="30">
-                </div>
-            </div>
-            <div class="row g-2 mb-3">
-                <div class="col-6">
-                    <label class="form-label" for="suDept">부서</label>
-                    <input type="text" name="department" id="suDept" class="form-control {% if errors.department %}is-invalid{% endif %}" value="{{ values.department }}" maxlength="50" required>
-                    {% if errors.department %}<div class="field-error">{{ errors.department }}</div>{% endif %}
-                </div>
-                <div class="col-6">
-                    <label class="form-label" for="suPos">직급 <span class="text-muted">(선택)</span></label>
-                    <input type="text" name="position" id="suPos" class="form-control" value="{{ values.position }}" maxlength="30">
-                </div>
-            </div>
-            <div class="mb-4">
-                <label class="form-label" for="suMail">메일</label>
-                <input type="email" name="email" id="suMail" class="form-control {% if errors.email %}is-invalid{% endif %}" value="{{ values.email }}" autocomplete="email" required>
-                {% if errors.email %}<div class="field-error">{{ errors.email }}</div>{% endif %}
-            </div>
-            <button type="submit" class="btn btn-scm w-100 py-2 fw-bold">신청</button>
-        </form>
-        <div class="mt-3 small text-center"><a href="{% url 'login' %}" class="text-muted">로그인으로 돌아가기</a></div>
+        </div>
     </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+    (function () {
+        const modal = document.getElementById('suDeptModal'), q = document.getElementById('suDeptQ'), own = document.getElementById('suDeptOwn');
+        const value = document.getElementById('suDept'), pick = document.getElementById('suDeptPick'), text = document.getElementById('suDeptText');
+        const items = Array.from(document.querySelectorAll('#suDeptList button')), none = document.getElementById('suDeptNone'), list = document.getElementById('suDeptList');
+        function shown() { return items.filter(item => !item.parentElement.classList.contains('d-none')); }
+        function filter() {
+            const word = q.value.trim().toLowerCase().replace(/\s+/g, '');
+            items.forEach(item => {
+                item.parentElement.classList.toggle('d-none', !item.dataset.name.toLowerCase().replace(/\s+/g, '').includes(word));
+                item.classList.remove('top');
+            });
+            const left = shown();
+            if (word && left.length) left[0].classList.add('top');      // Enter로 고를 맨 위 항목
+            list.classList.toggle('d-none', !left.length); none.classList.toggle('d-none', left.length > 0);
+            if (!left.length) own.value = q.value.trim();
+        }
+        function choose(name) {
+            name = name.trim().slice(0, 50);
+            if (!name) return;
+            value.value = name; text.textContent = name;
+            pick.classList.remove('empty', 'is-invalid');
+            bootstrap.Modal.getInstance(modal).hide();
+        }
+        items.forEach(item => item.addEventListener('click', () => choose(item.dataset.name)));
+        q.addEventListener('input', filter);
+        q.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            const left = shown();
+            if (left.length) choose(left[0].dataset.name); else choose(q.value);
+        });
+        document.getElementById('suDeptOwnOk').addEventListener('click', () => choose(own.value));
+        own.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); choose(own.value); } });
+        modal.addEventListener('show.bs.modal', () => {
+            q.value = ''; own.value = '';
+            items.forEach(item => item.classList.toggle('on', item.dataset.name === value.value));
+            if (value.value && !items.some(item => item.dataset.name === value.value)) own.value = value.value;
+            filter();
+        });
+        modal.addEventListener('shown.bs.modal', () => q.focus());
+        modal.addEventListener('hidden.bs.modal', () => pick.focus());
+    })();
+    </script>
 </body>
 </html>

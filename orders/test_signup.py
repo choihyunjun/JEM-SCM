@@ -25,6 +25,16 @@ class SignupTests(TestCase):
         self.assertIn(reverse('signup'), self.client.get(reverse('login')).content.decode())
         self.assertEqual(self.client.get(reverse('signup')).status_code, 200)
 
+    def test_department_is_picked_from_the_team_list(self):
+        page = self.client.get(reverse('signup')).content.decode()
+        for team in ('관리팀', '생산1팀', '생산2팀', '성형팀', 'SMT조립팀', 'PRESS팀'):
+            self.assertIn(f'data-name="{team}"', page)
+        self.assertNotIn('PRESS직접', page)                                    # 팀으로 끝나는 것만 싣는다
+        self.apply(department='새로 생긴 부서')                                # 목록에 없으면 직접 적은 이름으로 받는다
+        self.assertEqual(SignupRequest.objects.get().department, '새로 생긴 부서')
+        again = self.client.post(reverse('signup'), {'username': 'other', 'department': ''}).content.decode()
+        self.assertIn('부서를 골라 주세요.', again)
+
     def test_request_cannot_log_in_until_approved(self):
         self.assertRedirects(self.apply(), reverse('signup_done'))
         asked = SignupRequest.objects.get()
