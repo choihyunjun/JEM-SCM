@@ -361,7 +361,7 @@ def _month_param(request):
         return today.year, today.month
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def resin_yield(request):
     year, month = _month_param(request)
     report = build_report(year, month, refresh=request.GET.get('refresh') == '1')
@@ -372,7 +372,7 @@ def resin_yield(request):
     })
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def resin_yield_excel(request):
     from .resin_yield_excel import build_workbook
 

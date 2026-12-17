@@ -160,7 +160,7 @@ def _day(text):
 
 
 @login_required
-@staff_only(as_json=True)
+@staff_only(as_json=True, perm='can_portal_molding')
 def molding_part_production(request):
     """품번별 생산 탭이 부르는 자료(JSON). from/to는 YYYY-MM-DD."""
     start, end = _day(request.GET.get('from')), _day(request.GET.get('to'))

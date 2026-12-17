@@ -411,6 +411,12 @@ class UserProfile(models.Model):
     can_budget_view = models.BooleanField(default=False, verbose_name="예산 조회")
     can_budget_edit = models.BooleanField(default=False, verbose_name="예산 입력")
 
+    # 업무포털 팀별 메뉴 (예전에는 숨은 칸 can_wms_stock_view 하나로 열렸다)
+    can_portal_common = models.BooleanField(default=False, verbose_name="업무포털 현장공통")
+    can_portal_molding = models.BooleanField(default=False, verbose_name="업무포털 성형팀")
+    can_portal_mold = models.BooleanField(default=False, verbose_name="업무포털 금형팀")
+    can_portal_planning = models.BooleanField(default=False, verbose_name="업무포털 생산기획팀")
+
     # ========== QMS 권한 (View/Edit 분리) ==========
     # 4M 변경점 관리
     can_qms_4m_view = models.BooleanField(default=False, verbose_name="4M 조회")

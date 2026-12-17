@@ -13,6 +13,7 @@
 """
 import json
 
+from orders.decorators import staff_only
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
@@ -704,6 +705,7 @@ def build_molding_report(ctx):
 
 
 @login_required
+@staff_only(perm='can_portal_molding')
 def molding_analytics_report(request):
     """[생산현장] 성형 가동률 종합보고서 엑셀 내려받기 (내부 직원 전용)."""
     from orders.access import vendor_identity

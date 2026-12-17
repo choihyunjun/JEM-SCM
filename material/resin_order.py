@@ -302,7 +302,7 @@ def filter_rows(rows, params):
     return rows, ' · '.join(notes)
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_planning')
 def resin_order(request):
     """원재료 발주 화면. SCM에 받아 둔 기록(생산출고·입고·ERP 발주)만 읽고 ERP는 부르지 않는다."""
     year, month = _month_param(request)
@@ -312,7 +312,7 @@ def resin_order(request):
     })
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_planning')
 def resin_order_excel(request):
     year, month = _month_param(request)
     order = build_order_report(year, month)

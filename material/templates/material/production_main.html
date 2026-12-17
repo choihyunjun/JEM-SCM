@@ -75,6 +75,7 @@
 
 <!-- 현황 요약 -->
 <div class="row g-3 mb-4">
+    {% if user|has_perm:'can_portal_molding' %}
     <div class="col-md-4">
         <div class="summary-card">
             <div class="summary-label"><i class="bi bi-gear me-1"></i>당월 설비가동률</div>
@@ -82,6 +83,8 @@
             <div class="summary-sub">{{ year }}년 {{ month }}월 기준</div>
         </div>
     </div>
+    {% endif %}
+    {% if user|has_perm:'can_portal_mold' %}
     <div class="col-md-4">
         <div class="summary-card">
             <div class="summary-label"><i class="bi bi-wrench me-1"></i>등록 금형</div>
@@ -96,11 +99,13 @@
             <div class="summary-sub">MT주기 도달 건</div>
         </div>
     </div>
+    {% endif %}
 </div>
 
 <!-- 바로가기 -->
 <div class="section-title"><i class="bi bi-grid me-2"></i>바로가기</div>
 <div class="row g-3 mb-4">
+    {% if user|has_perm:'can_portal_common' %}
     <!-- 현장 지원 -->
     <div class="col-md-4 col-lg-3">
         <a href="{% url 'material:process_tag_form' %}" class="shortcut-card position-relative">
@@ -130,6 +135,8 @@
         </a>
     </div>
 
+    {% endif %}
+    {% if user|has_perm:'can_portal_molding' %}
     <!-- 성형팀 -->
     <div class="col-md-4 col-lg-3">
         <a href="{% url 'material:molding_utilization' %}" class="shortcut-card position-relative">
@@ -162,6 +169,8 @@
         </a>
     </div>
 
+    {% endif %}
+    {% if user|has_perm:'can_portal_mold' %}
     <!-- 금형팀 -->
     <div class="col-md-4 col-lg-3">
         <a href="{% url 'material:mold_mt_dashboard' %}" class="shortcut-card position-relative">
@@ -177,6 +186,8 @@
         </a>
     </div>
 
+    {% endif %}
+    {% if user|has_perm:'can_portal_planning' %}
     <!-- 생산기획팀 -->
     <div class="col-md-4 col-lg-3">
         <a href="{% url 'material:market_price' %}" class="shortcut-card position-relative">
@@ -188,6 +199,7 @@
             <div class="shortcut-desc">환율 / 금·은 / 동 시세</div>
         </a>
     </div>
+    {% endif %}
     {% if user|has_perm:'can_wms_customer_ship_view' or user|has_perm:'can_wms_customer_ship_edit' %}
     <div class="col-md-4 col-lg-3">
         <a href="{% url 'material:customer_shipping' %}" class="shortcut-card position-relative">
@@ -197,6 +209,18 @@
             </div>
             <div class="shortcut-title">경신출하관리</div>
             <div class="shortcut-desc">출하리스트 / 출하 현황 / 해외출하</div>
+        </a>
+    </div>
+    {% endif %}
+    {% if user|has_perm:'can_budget_view' or user|has_perm:'can_budget_edit' %}
+    <div class="col-md-4 col-lg-3">
+        <a href="{% url 'material:budget' %}" class="shortcut-card position-relative">
+            <span class="shortcut-badge" style="background:#f0fff4;color:#38a169;">경영관리</span>
+            <div class="shortcut-icon" style="background:#f0fff4;color:#38a169;">
+                <i class="bi bi-cash-coin"></i>
+            </div>
+            <div class="shortcut-title">예산 관리</div>
+            <div class="shortcut-desc">예산 장부 / 월별 실적 / 사용 내역</div>
         </a>
     </div>
     {% endif %}

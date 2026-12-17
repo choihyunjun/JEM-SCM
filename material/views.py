@@ -28,6 +28,7 @@ from orders.models import Part, Vendor, Inventory as OldInventory, Demand, Inven
 # WMS 권한 체크 데코레이터
 # =============================================================================
 
+from orders.access import PORTAL_PERMISSIONS
 from orders.decorators import staff_only
 
 
@@ -1858,13 +1859,13 @@ def incoming_history(request):
 # 3. 현장 지원 (태그 발행)
 # =============================================================================
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_common')
 def process_tag_form(request):
     """현품표 발행 입력 폼"""
     return render(request, 'material/process_tag_form.html', {})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_common')
 def process_tag_print(request):
     """현품표 실제 출력 뷰"""
     from .models import ProcessTag
@@ -2240,7 +2241,7 @@ import json
 # 같은 현품표를 연달아 읽었을 때 다시 처리하지 않는 시간(초)
 TAG_RESCAN_BLOCK_SECONDS = 10
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_process_tag_scan(request):
     """
     현품표 QR 스캔 시 호출되는 API
@@ -2768,7 +2769,7 @@ def api_process_tag_scan(request):
         }, status=500)
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_label_lookup(request, label_id):
     """PDA로 찍은 라벨 번호 → 품번·수량·LOT·위치 (QR에는 번호만 들어 있다)."""
     from .labels import lookup, scan_id
@@ -2778,7 +2779,7 @@ def api_label_lookup(request, label_id):
     return JsonResponse({'success': True, 'label': info})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_process_tag_info(request, tag_id):
     """
     현품표 정보 조회 API (GET)
@@ -2824,7 +2825,7 @@ def api_process_tag_info(request, tag_id):
     })
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_scan_history_by_part(request):
     """
     품번별 투입(스캔) 이력 조회 API - 현장(3000) 투입 건만 표시
@@ -2969,7 +2970,7 @@ def api_scan_history_by_part(request):
     return JsonResponse({'success': True, 'part_no': part_no, 'items': items})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_process_tag_cancel_scan(request):
     """
     투입(스캔) 취소 API
@@ -3401,7 +3402,7 @@ def transfer_history(request):
     })
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_common')
 def stock_check(request):
     """[현장] 재고 실사 (수동)"""
     warehouses = Warehouse.objects.filter(is_active=True)
@@ -3410,7 +3411,7 @@ def stock_check(request):
     })
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_common')
 def stock_check_result(request):
     """[관리] 재고 실사 결과"""
     warehouse_id = request.GET.get('warehouse')
@@ -3845,7 +3846,7 @@ def stock_move(request):
             messages.error(request, f"오류 발생: {str(e)}")
             return redirect('material:stock_move')
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_part_exists(request):
     part_no = (request.GET.get('part_no') or '').strip()
     exists = Part.objects.filter(part_no=part_no).exists()
@@ -5635,7 +5636,7 @@ def bom_register_demand(request):
 from .models import InventoryCheckSession, InventoryCheckSessionItem, ProcessTag
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_portal_common')
 def inventory_check_list(request):
     """재고조사 목록"""
     qs = InventoryCheckSession.objects.select_related('warehouse', 'created_by').all()
@@ -5833,7 +5834,7 @@ def inventory_check_complete(request, pk):
     return redirect('material:inventory_check_scan', pk=check.pk)
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_portal_common')
 def inventory_check_result(request, pk):
     """재고조사 결과 - 품목별 집계"""
     from django.db.models import Sum, Count
@@ -7713,7 +7714,7 @@ def production_lot_item_delete(request, item_id):
     return redirect('material:production_lot_item_list')
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_raw_material_labels(request):
     """
     수입검사 건의 발행된 라벨 목록 조회 API
@@ -7906,7 +7907,7 @@ def pallet_label_print(request):
     return render(request, 'material/pallet_label_print.html', context)
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_loss_excel(request):
     """유실 사유별 상세 엑셀 다운로드"""
     from .models import MoldingDailyRecord, MoldingLossDetail
@@ -7995,7 +7996,7 @@ def molding_loss_excel(request):
     return response
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_molding_cavity(request):
     """성형 마스터에서 품번의 캐비티수 조회 (금형 등록 시 cv_count 자동입력용)"""
     from .models import MoldingMaster
@@ -8008,7 +8009,7 @@ def api_molding_cavity(request):
     return JsonResponse({'success': True, 'cavity': mm.cavity})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_molding_master_lookup(request):
     """성형 마스터 등록용 품번 자동완성 정보 조회
     - 기존 MoldingMaster 동일 품번 있으면 그 정보 반환
@@ -8050,7 +8051,7 @@ def api_molding_master_lookup(request):
     return JsonResponse({'success': False, 'error': '품번을 찾을 수 없습니다.'})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_part_search(request):
     """
     품목 검색 API - 품번/품명으로 검색
@@ -8107,7 +8108,7 @@ def api_part_search(request):
     return JsonResponse({'results': results})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
 def api_labels_for_lot(request):
     """
     [API] 특정 품번+LOT의 사용 가능 라벨 목록 반환
@@ -9106,7 +9107,7 @@ def api_check_open_orders(request):
 # =============================================================================
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_utilization(request):
     """성형 가동률 대시보드"""
     from .models import (MoldingMachine, MoldingDailyRecord, MoldingERPSyncLog,
@@ -9307,7 +9308,7 @@ def molding_utilization(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_erp_sync(request):
     """ERP 생산입고 데이터로 성형 가동 현황 동기화"""
     from .models import MoldingMachine, MoldingDailyRecord, MoldingERPSyncLog, MoldingWorkSetting
@@ -9457,7 +9458,7 @@ def molding_erp_sync(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_settings(request):
     """성형 가동률 근무시간 설정"""
     from .models import MoldingWorkSetting
@@ -9479,7 +9480,7 @@ def molding_settings(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def api_molding_save_input(request):
     """성형 가동률 수동 입력 저장 (GET: 조회, POST: 저장)"""
     from .models import MoldingDailyRecord, MoldingLossDetail, MOLDING_LOSS_CATEGORIES
@@ -9564,7 +9565,7 @@ def api_molding_save_input(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def api_molding_machines(request):
     """성형기 마스터 CRUD API"""
     from .models import MoldingMachine
@@ -9632,7 +9633,7 @@ def api_molding_machines(request):
 # 생산현장관리 메인 페이지
 # =============================================================================
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@staff_only()
 def production_main(request):
     """생산현장관리 메인 페이지 - 바로가기 + 현황 요약"""
     from .models import MoldMaster, MoldingMachine, MoldingDailyRecord, MoldingWorkSetting
@@ -9693,7 +9694,7 @@ def production_main(request):
 # 성형 가동률 분석 대시보드 (상세)
 # =============================================================================
 @login_required
-@staff_only()
+@staff_only(perm='can_portal_molding')
 def molding_analytics(request):
     """성형 가동률 분석 대시보드 (6가지 차트 + KPI)"""
     now = timezone.localtime()
@@ -10174,7 +10175,7 @@ def _molding_analytics_context(year, month):
 # =============================================================================
 
 @login_required
-@staff_only(as_json=True)
+@staff_only(as_json=True, perm='can_portal_molding')
 def molding_ai_analysis(request):
     """성형 가동률 AI 분석 — Claude Haiku로 전월 대비 코멘트 생성"""
     from django.http import JsonResponse
@@ -10385,7 +10386,7 @@ def molding_ai_analysis(request):
 # 성형 마스터 (Molding Master)
 # =============================================================================
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_master_list(request):
     """성형 마스터 목록 조회"""
     from .models import MoldingMaster, MoldingMachine
@@ -10433,7 +10434,7 @@ def molding_master_list(request):
     return render(request, 'material/molding_master_list.html', context)
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_master_save(request):
     """성형 마스터 저장 (생성/수정)"""
     from .models import MoldingMaster, MoldingMachine
@@ -10511,7 +10512,7 @@ def molding_master_save(request):
     return redirect('material:molding_master_list')
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_master_delete(request):
     """성형 마스터 삭제"""
     from .models import MoldingMaster
@@ -10531,7 +10532,7 @@ def molding_master_delete(request):
     return redirect('material:molding_master_list')
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_master_upload(request):
     """성형 마스터 엑셀 업로드"""
     from .models import MoldingMaster, MoldingMachine
@@ -10665,7 +10666,7 @@ def molding_master_upload(request):
     return redirect('material:molding_master_list')
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def molding_master_excel(request):
     """성형 마스터 엑셀 다운로드"""
     from .models import MoldingMaster
@@ -10726,7 +10727,7 @@ def molding_master_excel(request):
     return response
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_molding')
 def api_molding_master_detail(request, pk):
     """성형 마스터 상세 JSON API"""
     from .models import MoldingMaster
@@ -10763,7 +10764,7 @@ def api_molding_master_detail(request, pk):
 # =============================================================================
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_dashboard(request):
     """금형 MT 대시보드 - 금형 유지보수/MT 현황"""
     import json as _json
@@ -10927,7 +10928,7 @@ def mold_mt_dashboard(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_upload(request):
     """금형 마스터 엑셀 업로드 (신규 양식: 기종/부품번호/금형명/등급/보증수량/누적숏트/이전MT/MT기준)"""
     from .models import MoldMaster as MoldMasterModel
@@ -10990,7 +10991,7 @@ def mold_mt_upload(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_add(request):
     """금형 수기 등록"""
     from .models import MoldMaster as MoldMasterModel
@@ -11027,7 +11028,7 @@ def mold_mt_add(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_excel(request):
     """금형 마스터 엑셀 다운로드"""
     from .models import MoldMaster as MoldMasterModel, MoldShotRecord
@@ -11110,7 +11111,7 @@ def mold_mt_excel(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_complete(request):
     """MT 완료 처리"""
     from .models import MoldMaster as MoldMasterModel, MoldMTLog
@@ -11154,7 +11155,7 @@ def mold_mt_complete(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_settings(request):
     """MT 기준 설정 CRUD (구분별 숏트수) - MoldMTSetting을 구분별로 재활용"""
     from .models import MoldMTSetting
@@ -11212,7 +11213,7 @@ def mold_mt_settings(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def api_mold_mt_detail(request, pk):
     """금형 MT 상세 JSON API"""
     from .models import MoldMaster as MoldMasterModel
@@ -11258,7 +11259,7 @@ def api_mold_mt_detail(request, pk):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def api_mold_mt_edit(request, pk):
     """금형 마스터 수정 API"""
     from .models import MoldMaster as MoldMasterModel
@@ -11322,7 +11323,7 @@ def _recalc_mold_mt_logs(mold):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_log_recalc(request, pk):
     """MT 이력 누적숏트 보정 API (C/V수 정정 등으로 월별 숏트를 이미 재동기화한 뒤 사용)"""
     from .models import MoldMaster as MoldMasterModel
@@ -11340,7 +11341,7 @@ def mold_mt_log_recalc(request, pk):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_log_delete(request, log_id):
     """MT 이력 개별 삭제 (월 단위 재계산으로 값이 겹치는 중복 항목 정리용)"""
     from .models import MoldMTLog
@@ -11361,7 +11362,7 @@ def mold_mt_log_delete(request, log_id):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_full_resync(request, pk):
     """이 금형만 골라서 최초 숏트 이력 시점부터 지금까지 ERP 생산실적을 한 번에 재조회하고,
     월별 숏트 + MT 이력 누적숏트를 한 번의 클릭으로 전부 재계산한다.
@@ -11432,7 +11433,7 @@ def mold_mt_full_resync(request, pk):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_mt_erp_sync(request):
     """ERP 생산실적 데이터로 금형 숏트수 동기화 (양품+불량 포함)"""
     from .models import MoldMaster as MoldMasterModel, MoldShotRecord
@@ -11511,7 +11512,7 @@ def mold_mt_erp_sync(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def api_mold_from_molding_diff(request):
     """성형 마스터 vs 금형 MT 비교 — 미등록 품번 목록 + MT기준설정 등급 반환"""
     from .models import MoldingMaster, MoldMaster as MoldMasterModel, MoldMTSetting
@@ -11548,7 +11549,7 @@ def api_mold_from_molding_diff(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def api_mold_bulk_add_from_molding(request):
     """성형 마스터 → 금형 MT 일괄 등록 후 2026/01 ~ 현재월 ERP 숏트수 동기화"""
     from .models import MoldMaster as MoldMasterModel, MoldShotRecord
@@ -11691,7 +11692,7 @@ def _send_repair_notification(event_type, obj):
 # 금형 수리 의뢰 / 이력
 # =============================================================================
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_repair_list(request):
     """금형 수리 의뢰 목록"""
     from .models import MoldRepairRequest, MOLD_REPAIR_STATUS
@@ -11735,7 +11736,7 @@ def mold_repair_list(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_repair_create(request):
     """금형 수리 의뢰 등록"""
     from .models import MoldRepairRequest, MoldMaster
@@ -11779,7 +11780,7 @@ def mold_repair_create(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_repair_history_create(request):
     """금형 수리 이력 직접 등록 (의뢰 단계 건너뛰고 완료 상태로)"""
     from .models import MoldRepairRequest, MoldMaster
@@ -11860,7 +11861,7 @@ def mold_repair_history_create(request):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_repair_update(request, pk):
     """금형 수리 의뢰 수정 (접수/수리/완료 처리 포함)"""
     from .models import MoldRepairRequest
@@ -11958,7 +11959,7 @@ def mold_repair_update(request, pk):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_repair_delete(request, pk):
     """금형 수리 의뢰 삭제"""
     from .models import MoldRepairRequest
@@ -11973,7 +11974,7 @@ def mold_repair_delete(request, pk):
 
 
 @login_required
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_mold')
 def mold_repair_detail(request, pk):
     """금형 수리 의뢰 상세 JSON"""
     from .models import MoldRepairRequest

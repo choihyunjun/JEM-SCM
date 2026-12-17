@@ -260,7 +260,7 @@ def _json(request):
 
 
 @require_POST
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_planning')
 def po_draft(request):
     if not can_register(request.user):
         return JsonResponse({'error': '발주 등록 권한이 없습니다'}, status=403)
@@ -280,7 +280,7 @@ def po_draft(request):
 
 
 @require_POST
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_planning')
 def po_submit(request):
     if not can_register(request.user):
         return JsonResponse({'error': '발주 등록 권한이 없습니다'}, status=403)

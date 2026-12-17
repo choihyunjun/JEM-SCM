@@ -23,6 +23,7 @@ class LoginOnlyGapTests(TestCase):
     def setUp(self):
         self.vendor = person('gap_vendor', 'VENDOR', 'VENDOR')
         self.staff = person('gap_staff')
+        self.molder = person('gap_molder', can_portal_molding=True)
         owner = Vendor.objects.create(name='시험업체', code='V-GAP')
         Part.objects.create(part_no='GAP-001', part_name='시험품', part_group='사출', vendor=owner)
 
@@ -35,8 +36,8 @@ class LoginOnlyGapTests(TestCase):
                                 {'from': '2026-12-01', 'to': '2026-12-02'})
         self.assertEqual(parts.status_code, 403)
 
-    def test_staff_still_opens_molding_analytics(self):
-        self.client.force_login(self.staff)
+    def test_molding_staff_still_opens_molding_analytics(self):
+        self.client.force_login(self.molder)
         self.assertEqual(self.client.get(reverse('material:molding_analytics')).status_code, 200)
         parts = self.client.get(reverse('material:molding_part_production'),
                                 {'from': '2026-12-01', 'to': '2026-12-02'})
@@ -67,3 +68,46 @@ class LoginOnlyGapTests(TestCase):
         reviewer = person('gap_vendor_4m', 'VENDOR', 'VENDOR', can_qms_4m_edit=True)
         self.client.force_login(reviewer)
         self.assertTrue(self.client.get(url, {'q': '홍길동'}).json()['results'])
+
+
+class PortalTeamPermissionTests(TestCase):
+    """업무포털은 팀별 칸으로 열린다. 예전 숨은 칸(재고 조회)만으로는 더 열리지 않는다."""
+
+    PAGES = {
+        'can_portal_common': 'material:process_tag_form',
+        'can_portal_molding': 'material:molding_master_list',
+        'can_portal_mold': 'material:mold_repair_list',
+        'can_portal_planning': 'material:market_price',
+    }
+
+    def test_first_page_opens_for_any_internal_staff_and_shows_only_own_menus(self):
+        self.client.force_login(person('portal_budget', can_budget_view=True))
+        page = self.client.get(reverse('material:production_main'))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, reverse('material:budget'))
+        for name in self.PAGES.values():
+            self.assertNotContains(page, 'href="%s"' % reverse(name))
+        self.client.force_login(person('portal_vendor', 'VENDOR', 'VENDOR'))
+        self.assertEqual(self.client.get(reverse('material:production_main')).status_code, 302)
+
+    def test_each_team_box_opens_only_its_own_menus(self):
+        for field, own in self.PAGES.items():
+            self.client.force_login(person('portal_' + field, **{field: True}))
+            for other_field, name in self.PAGES.items():
+                code = self.client.get(reverse(name)).status_code
+                self.assertEqual(code, 200 if other_field == field else 302, (field, name))
+            page = self.client.get(reverse('material:production_main'))
+            self.assertContains(page, 'href="%s"' % reverse(own))
+
+    def test_old_hidden_box_alone_no_longer_opens_the_portal_menus(self):
+        self.client.force_login(person('portal_old', can_wms_stock_view=True))
+        for name in self.PAGES.values():
+            self.assertEqual(self.client.get(reverse(name)).status_code, 302, name)
+
+    def test_permission_screen_lists_the_four_boxes(self):
+        admin = User.objects.create_superuser('portal_admin', password='x')
+        target = person('portal_target')
+        self.client.force_login(admin)
+        page = self.client.get(reverse('user_permission_manage'), {'user_id': target.pk})
+        for field in self.PAGES:
+            self.assertContains(page, field)

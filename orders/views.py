@@ -3525,6 +3525,12 @@ def user_permission_manage(request):
             ('can_wms_transfer_request', '📩 재료 이동 요청'),
             ('can_wms_purchase_approve', '✅ 발주요청 승인/상태관리'),
         ],
+        '업무포털 — 팀별 메뉴': [
+            ('can_portal_common', '🛠️ 현장공통 (공정 현품표·재고 조사)'),
+            ('can_portal_molding', '⚙️ 성형팀 (가동률·성형 마스터·원단위 중량)'),
+            ('can_portal_mold', '🔧 금형팀 (금형 유지보수·수리 의뢰)'),
+            ('can_portal_planning', '📈 생산기획팀 (시세·환율·원재료 발주)'),
+        ],
         '업무포털 — 경신출하관리 (생산기획팀)': [
             ('can_wms_customer_ship_view', '📋 경신출하 조회'),
             ('can_wms_customer_ship_edit', '✏️ 납품 내역 올리기/기준정보 수정'),

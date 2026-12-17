@@ -11,6 +11,7 @@ LEGACY_PERMISSIONS = {
     'can_view_reports': 'can_scm_report',
     'can_access_scm_admin': 'can_scm_admin',
 }
+PORTAL_PERMISSIONS = ('can_portal_common', 'can_portal_molding', 'can_portal_mold', 'can_portal_planning')
 VENDOR_BLOCKED = {
     'can_scm_order_edit', 'can_scm_incoming_edit', 'can_scm_admin', 'can_scm_report',
 }

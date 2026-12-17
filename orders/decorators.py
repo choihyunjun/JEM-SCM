@@ -73,8 +73,8 @@ def qms_permission_required(*permissions):
     return permission_required(*permissions, redirect_url='home', message='QMS 접근 권한이 없습니다.')
 
 
-def staff_only(as_json=False):
-    """내부 직원 전용. 협력사 계정은 막는다(화면은 발주 목록으로, 자료 요청은 403)."""
+def staff_only(as_json=False, perm=None):
+    """내부 직원 전용. 협력사 계정은 막는다(화면은 발주 목록으로, 자료 요청은 403). perm을 주면 그 권한 칸도 본다."""
     def decorator(view_func):
         @wraps(view_func)
         def _wrapped_view(request, *args, **kwargs):
@@ -82,12 +82,13 @@ def staff_only(as_json=False):
             user = request.user
             if not user.is_authenticated:
                 return redirect('login')
-            if user.is_superuser or not vendor_identity(user)[0]:
+            from .access import has_permission
+            if user.is_superuser or (not vendor_identity(user)[0] and (not perm or has_permission(user, perm))):
                 return view_func(request, *args, **kwargs)
             if as_json:
                 from django.http import JsonResponse
-                return JsonResponse({'success': False, 'error': '내부 직원만 볼 수 있습니다.'}, status=403)
-            messages.error(request, '내부 직원만 볼 수 있는 화면입니다.')
+                return JsonResponse({'success': False, 'error': '이 메뉴를 볼 권한이 없습니다.'}, status=403)
+            messages.error(request, '이 메뉴를 볼 권한이 없습니다.')
             return redirect('order_list')
         return _wrapped_view
     return decorator

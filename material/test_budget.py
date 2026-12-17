@@ -42,7 +42,7 @@ def workbook(rows=ROWS, year=27):
 def person(username, **perms):
     user = User.objects.create_user(username, password='x')
     profile, _ = UserProfile.objects.get_or_create(user=user)
-    profile.account_type = 'INTERNAL'
+    profile.role, profile.account_type = 'STAFF', 'INTERNAL'
     profile.department = '생산기획팀'                     # 시험용 엑셀의 예산관리팀('생산기획')과 같은 팀
     for name, value in perms.items():
         setattr(profile, name, value)

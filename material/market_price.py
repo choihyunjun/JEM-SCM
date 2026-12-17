@@ -513,7 +513,7 @@ def page_context(period):
     }
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_planning')
 @require_http_methods(['GET', 'POST'])
 def market_price(request):
     period = _period(request)
@@ -530,7 +530,7 @@ def market_price(request):
     return render(request, 'material/market_price.html', {**page_context(period), 'manual_items': MANUAL_ITEMS})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_portal_planning')
 def market_price_excel(request):
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side

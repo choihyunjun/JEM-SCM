@@ -33,7 +33,7 @@
                             </div>
 
                             {# 현장공통 #}
-                            {% if user|has_perm:'can_wms_field_view' or user|has_perm:'can_wms_stock_view' %}
+                            {% if user|has_perm:'can_portal_common' %}
                             <a class="nav-link collapsed {% if request.resolver_match.url_name in 'process_tag_form,stock_check,stock_check_result' %}active{% endif %}"
                                href="#" data-bs-toggle="collapse" data-bs-target="#collapseSupport"
                                aria-expanded="{% if request.resolver_match.url_name in 'process_tag_form,stock_check,stock_check_result' %}true{% else %}false{% endif %}">
@@ -52,7 +52,7 @@
                             {% endif %}
 
                             {# 성형팀 #}
-                            {% if user|has_perm:'can_wms_stock_view' %}
+                            {% if user|has_perm:'can_portal_molding' %}
                             <a class="nav-link collapsed {% if request.resolver_match.url_name|in_list:'molding_utilization,molding_analytics,molding_master_list,resin_yield' %}active{% endif %}"
                                href="#" data-bs-toggle="collapse" data-bs-target="#collapseMolding"
                                aria-expanded="{% if request.resolver_match.url_name|in_list:'molding_utilization,molding_analytics,molding_master_list,resin_yield' %}true{% else %}false{% endif %}">
@@ -72,7 +72,7 @@
                             {% endif %}
 
                             {# 금형팀 #}
-                            {% if user|has_perm:'can_wms_stock_view' %}
+                            {% if user|has_perm:'can_portal_mold' %}
                             <a class="nav-link collapsed {% if request.resolver_match.url_name|in_list:'mold_mt_dashboard,mold_repair_list' %}active{% endif %}"
                                href="#" data-bs-toggle="collapse" data-bs-target="#collapseMold"
                                aria-expanded="{% if request.resolver_match.url_name|in_list:'mold_mt_dashboard,mold_repair_list' %}true{% else %}false{% endif %}">
@@ -90,7 +90,7 @@
                             {% endif %}
 
                             {# 생산기획팀 (메뉴마다 권한이 달라서, 하나라도 볼 수 있으면 묶음을 보인다) #}
-                            {% if user|has_perm:'can_wms_stock_view' or user|has_perm:'can_wms_customer_ship_view' or user|has_perm:'can_wms_customer_ship_edit' %}
+                            {% if user|has_perm:'can_portal_planning' or user|has_perm:'can_wms_customer_ship_view' or user|has_perm:'can_wms_customer_ship_edit' %}
                             <a class="nav-link collapsed {% if request.resolver_match.url_name in 'market_price,customer_shipping,customer_shipping_labels,resin_order' %}active{% endif %}"
                                href="#" data-bs-toggle="collapse" data-bs-target="#collapsePlanning"
                                aria-expanded="{% if request.resolver_match.url_name in 'market_price,customer_shipping,customer_shipping_labels,resin_order' %}true{% else %}false{% endif %}">
@@ -101,9 +101,9 @@
                             <div class="collapse {% if request.resolver_match.url_name in 'market_price,customer_shipping,customer_shipping_labels,resin_order' %}show{% endif %}"
                                  id="collapsePlanning" data-bs-parent="#sidenavAccordion">
                                 <nav class="sb-sidenav-menu-nested nav">
-                                    {% if user|has_perm:'can_wms_stock_view' %}<a class="nav-link {% if request.resolver_match.url_name == 'market_price' %}active{% endif %}" href="{% url 'material:market_price' %}">시세·환율 조회</a>{% endif %}
+                                    {% if user|has_perm:'can_portal_planning' %}<a class="nav-link {% if request.resolver_match.url_name == 'market_price' %}active{% endif %}" href="{% url 'material:market_price' %}">시세·환율 조회</a>{% endif %}
                                     {% if user|has_perm:'can_wms_customer_ship_view' or user|has_perm:'can_wms_customer_ship_edit' %}<a class="nav-link {% if request.resolver_match.url_name in 'customer_shipping,customer_shipping_labels' %}active{% endif %}" href="{% url 'material:customer_shipping' %}">경신출하관리</a>{% endif %}
-                                    {% if user|has_perm:'can_wms_stock_view' %}<a class="nav-link {% if request.resolver_match.url_name == 'resin_order' %}active{% endif %}" href="{% url 'material:resin_order' %}">원재료 발주</a>{% endif %}
+                                    {% if user|has_perm:'can_portal_planning' %}<a class="nav-link {% if request.resolver_match.url_name == 'resin_order' %}active{% endif %}" href="{% url 'material:resin_order' %}">원재료 발주</a>{% endif %}
                                 </nav>
                             </div>
                             {% endif %}

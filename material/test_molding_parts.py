@@ -15,6 +15,7 @@ class MoldingPartProductionTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('staff', password='x')
         self.user.profile.role, self.user.profile.account_type = 'STAFF', 'INTERNAL'
+        self.user.profile.can_portal_molding = True
         self.user.profile.save()
         self.client.force_login(self.user)
         self.m1 = MoldingMachine.objects.create(code='M101', tonnage=110)
