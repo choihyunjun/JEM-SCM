@@ -145,14 +145,68 @@ def status_of(budget, target, used):
     return ''
 
 
-def _sum(rows):
+def money(value):
+    """화면에 적는 금액. 음수는 회계 장부처럼 △를 붙인다."""
+    return f'△{-value:,}' if value < 0 else f'{value:,}'
+
+
+def _thousand(value):
+    """월별 표는 천원 단위. 0은 줄표."""
+    value = int(round(value / 1000))
+    return '–' if value == 0 else (f'△{-value:,}' if value < 0 else f'{value:,}')
+
+
+def base_month(year, today=None):
+    """실적을 견줄 기준월: 지난 해는 12, 올해는 이번 달, 아직 오지 않은 해는 0."""
+    today = today or timezone.localdate()
+    return 12 if year < today.year else today.month if year == today.year else 0
+
+
+def _cells(plan, used, month_now):
+    """월별 표의 열두 칸. 기준월까지와 실적이 있는 달만 실적·차이를 적는다."""
+    cells = []
+    for index in range(12):
+        done = index < month_now or used[index] != 0
+        cells.append({
+            'plan': _thousand(plan[index]), 'used': _thousand(used[index]) if done else '·',
+            'gap': _thousand(plan[index] - used[index]) if done else '·',
+            'done': done, 'over': done and used[index] > plan[index], 'now': index + 1 == month_now,
+        })
+    return cells
+
+
+def _texts(row):
+    row['rate'] = round(row['used'] * 100 / row['working'], 1) if row['working'] > 0 else None
+    row['left_text'] = money(row['left'])
+    row['k'] = {name: _thousand(row[name]) for name in ('budget', 'used', 'left')}      # 월별 표는 천원 단위
+    return row
+
+
+def _sum(rows, month_now=0):
     total = {name: sum(row[name] for row in rows) for name in ('budget', 'target', 'working', 'used', 'left')}
-    total['rate'] = round(total['used'] * 100 / total['working']) if total['working'] > 0 else None
-    return total
+    plan = [sum(row['months'][index]['plan'] for row in rows) for index in range(12)]
+    used = [sum(row['months'][index]['used'] for row in rows) for index in range(12)]
+    total['cells'] = _cells(plan, used, month_now)
+    total['blank'] = all(row['blank'] for row in rows)
+    return _texts(total)
 
 
-def build_report(year, team=''):
-    """그 해 예산 현황. 줄마다 기초 예산·절감 목표·실행 예산·사용·남은 예산·상태와 월별 계획/사용."""
+def _groups(rows, month_now):
+    """계정별로 묶고 소계를 붙인다 (엑셀 순서 유지)."""
+    groups = []
+    for row in rows:
+        name = row['line'].account_name
+        if not groups or groups[-1]['account'] != name:
+            groups.append({'account': name, 'rows': []})
+        groups[-1]['rows'].append(row)
+    for group in groups:
+        group['sub'] = _sum(group['rows'], month_now)
+    return groups
+
+
+def build_report(year, team='', today=None):
+    """그 해 예산 현황. 줄마다 기초 예산·절감 목표·실행 예산·집행액·잔액·상태와 월별 예산/실적."""
+    month_now = base_month(year, today)
     lines = BudgetLine.objects.filter(year=year)
     if team:
         lines = lines.filter(team=team)
@@ -166,16 +220,22 @@ def build_report(year, team=''):
         used_by_month = monthly.get(line.pk, [0] * 12)
         budget, used = sum(plan), sum(used_by_month)
         working = budget - line.saving_target
-        rows.append({
+        rows.append(_texts({
             'line': line, 'budget': budget, 'target': line.saving_target, 'working': working, 'used': used,
             'left': working - used, 'status': status_of(budget, line.saving_target, used),
             'months': [{'month': index + 1, 'plan': plan[index], 'used': used_by_month[index]} for index in range(12)],
+            'cells': _cells(plan, used_by_month, month_now),
             'blank': budget == 0 and used == 0,
-        })
+        }))
     managed = [row for row in rows if not row['line'].excluded]
     excluded = [row for row in rows if row['line'].excluded]
+    total, excluded_total = _sum(managed, month_now), _sum(excluded, month_now)
+    sections = [{'title': '', 'groups': _groups(managed, month_now), 'total': total, 'label': '합계'}]
+    if excluded:
+        sections.append({'title': '예산관리 제외 항목', 'groups': _groups(excluded, month_now), 'total': excluded_total, 'label': '제외 항목 합계'})
     return {
-        'managed': managed, 'excluded': excluded, 'total': _sum(managed), 'excluded_total': _sum(excluded),
+        'managed': managed, 'excluded': excluded, 'total': total, 'excluded_total': excluded_total,
+        'sections': sections, 'month_now': month_now, 'months': list(range(1, 13)),
         'blank_count': sum(1 for row in rows if row['blank']),
         'alerts': sum(1 for row in managed if row['status'] in (OVER, MISSED)),
     }
@@ -223,7 +283,7 @@ def budget(request):
     return render(request, 'material/budget.html', {
         'year': year, 'years': years, 'teams': teams, 'team': team, 'report': report, 'spends': spends,
         'spend_total': spends.aggregate(total=Sum('amount'))['total'] or 0,
-        'tab': 'spend' if request.GET.get('tab') == 'spend' else '',
+        'tab': request.GET.get('tab') if request.GET.get('tab') in ('month', 'spend') else '',
         'can_edit': has_permission(request.user, EDIT),
         'default_day': (today if today.year == year else date(year, 1, 1)).isoformat(),
         'has_lines': bool(report['managed'] or report['excluded']),
