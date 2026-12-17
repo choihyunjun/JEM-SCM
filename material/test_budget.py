@@ -92,7 +92,7 @@ class BudgetTests(TestCase):
         self.assertEqual((row['budget'], row['target'], row['working'], row['used'], row['left']),
                          (3600000, 600000, 3000000, 1000000, 2000000))
         self.assertEqual(row['status'], WITHIN)
-        self.assertEqual(row['months'][2], {'month': 3, 'plan': 300000, 'used': 1000000})
+        self.assertEqual(row['months'][2], {'month': 3, 'plan': 300000, 'used': 1000000, 'gap': -700000, 'gap_text': '△700,000'})    # 예산 잔액 = 월 예산 − 집행액
         self.assertEqual(BudgetSpend.objects.get().user, self.editor)
 
         self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-04-01', 'amount': '2500000'})

@@ -233,6 +233,8 @@ def _cells(plan, used, month_now):
 def _texts(row):
     row['rate'] = round(row['used'] * 100 / row['working'], 1) if row['working'] > 0 else None
     row['left_text'] = money(row['left'])
+    row['gap_total'] = row['plan_total'] - row['used']                        # 펼친 표의 예산 잔액 합계 (월별 예산 − 집행액)
+    row['gap_total_text'] = money(row['gap_total'])
     row['k'] = {'plan': _thousand(row['plan_total'], '0'), 'used': _thousand(row['used']), 'target': _thousand(row['target']),      # 월별 표는 천원 단위
                 'left': _thousand(row['left'], '0'), 'gap': _thousand(row['plan_total'] - row['used'], '0')}
     return row
@@ -297,7 +299,9 @@ def build_report(year, team='', today=None, teams=None):
             'left': 0 if closed else working - used, 'status': status,
             'closed': closed, 'saved': saved, 'closable': max(budget - used, 0), 'lump': lump,
             'target_note': target_note(line), 'target_short': '일시납' if lump else target_note(line), 'plan_total': sum(plan),
-            'months': [{'month': index + 1, 'plan': plan[index], 'used': used_by_month[index]} for index in range(12)],
+            'months': [{'month': index + 1, 'plan': plan[index], 'used': used_by_month[index],
+                        'gap': plan[index] - used_by_month[index], 'gap_text': money(plan[index] - used_by_month[index])}
+                       for index in range(12)],
             'cells': _cells(plan, used_by_month, month_now), 'spends': spent.get(line.pk, []),
             'blank': budget == 0 and used == 0,
             'search': ' '.join([line.account_no, line.account_name, line.item_no, line.item_name, line.detail1, line.detail2]).lower(),

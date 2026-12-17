@@ -25,6 +25,7 @@
             <tr class="mh"><th>월별 실적</th>{% for m in r.months %}<th>{{ m.month }}월</th>{% endfor %}<th>합계</th></tr>
             <tr><td>{% if r.lump %}일시납 예산{% else %}기초 예산{% endif %}</td>{% for m in r.months %}<td>{% if m.plan %}{{ m.plan|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.plan_total|intcomma }}</td></tr>
             <tr><td>집행액</td>{% for m in r.months %}<td{% if m.used > m.plan %} class="neg"{% endif %}>{% if m.used %}{{ m.used|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.used|intcomma }}</td></tr>
+            <tr class="gap"><td>예산 잔액</td>{% for m in r.months %}<td{% if m.gap < 0 %} class="neg"{% endif %}>{% if m.plan or m.used %}{{ m.gap_text }}{% else %}–{% endif %}</td>{% endfor %}<td class="b{% if r.gap_total < 0 %} neg{% endif %}">{{ r.gap_total_text }}</td></tr>
         </table>
         {% if r.spends %}
         <table class="sp">
