@@ -1,0 +1,19 @@
+{% comment %}월별 실적 표의 한 항목: 예산·실적·차이 세 줄. 보기 방식에 따라 서식이 줄을 가린다. 이름 칸(k)은 보이는 첫 줄에만 나온다.{% endcomment %}
+<tr class="{{ cls }} r-plan"{% if search %} data-search="{{ search }}"{% endif %}>
+    {% if span2 %}<td colspan="2"><span class="k">{{ c1 }}</span></td>{% else %}<td><span class="k">{{ c1 }}</span></td><td class="nm" title="{{ c2 }}"><span class="k">{{ c2 }}</span></td>{% endif %}
+    <td class="kind">예산</td>
+    {% for cell in d.cells %}<td class="n{% if cell.now %} now{% endif %}">{{ cell.plan }}</td>{% endfor %}
+    <td class="n ys b">{{ d.k.budget }}</td><td class="n"><span class="k">{{ d.k.target }}</span></td><td class="n b{% if d.left < 0 %} neg{% endif %}"><span class="k">{{ d.k.left }}</span></td>
+</tr>
+<tr class="{{ cls }} r-used"{% if search %} data-search="{{ search }}"{% endif %}>
+    {% if span2 %}<td colspan="2"><span class="k">{{ c1 }}</span></td>{% else %}<td><span class="k">{{ c1 }}</span></td><td class="nm" title="{{ c2 }}"><span class="k">{{ c2 }}</span></td>{% endif %}
+    <td class="kind">실적</td>
+    {% for cell in d.cells %}<td class="n b{% if cell.now %} now{% endif %}{% if cell.over %} neg{% endif %}">{{ cell.used }}</td>{% endfor %}
+    <td class="n ys b">{{ d.k.used }}</td><td class="n"><span class="k">{{ d.k.target }}</span></td><td class="n b{% if d.left < 0 %} neg{% endif %}"><span class="k">{{ d.k.left }}</span></td>
+</tr>
+<tr class="{{ cls }} r-gap"{% if search %} data-search="{{ search }}"{% endif %}>
+    {% if span2 %}<td colspan="2"><span class="k">{{ c1 }}</span></td>{% else %}<td><span class="k">{{ c1 }}</span></td><td class="nm" title="{{ c2 }}"><span class="k">{{ c2 }}</span></td>{% endif %}
+    <td class="kind">차이</td>
+    {% for cell in d.cells %}<td class="n{% if cell.now %} now{% endif %}{% if cell.over %} neg b{% endif %}">{{ cell.gap }}</td>{% endfor %}
+    <td class="n ys b">{{ d.k.gap }}</td><td class="n"><span class="k">{{ d.k.target }}</span></td><td class="n b{% if d.left < 0 %} neg{% endif %}"><span class="k">{{ d.k.left }}</span></td>
+</tr>

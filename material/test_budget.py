@@ -109,6 +109,39 @@ class BudgetTests(TestCase):
         self.client.post(reverse('material:budget_spend_delete', args=[spend.pk]))
         self.assertEqual(self.row('일반소모품')['used'], 2700000)
 
+    def test_entered_spending_can_be_corrected_and_removed_from_the_ledger(self):
+        self.upload()
+        line = self.line('일반소모품')
+        url = reverse('material:budget_spend')
+        self.client.post(url, {'line': line.pk, 'used_on': '2027-01-05', 'amount': '500,000', 'note': '잘못 넣음'})
+        spend = BudgetSpend.objects.get()
+        page = self.client.get(self.url, {'year': 2027, 'open': line.pk})
+        self.assertContains(page, f'data-spend="{spend.pk}"')                 # 장부의 펼친 줄에 그 줄의 사용 내역과 수정 단추
+        self.assertEqual(self.row('일반소모품')['spends'], [spend])
+
+        response = self.client.post(url, {'spend': spend.pk, 'used_on': '2027-02-10', 'amount': '50,000', 'note': '토너'})
+        self.assertRedirects(response, f'{self.url}?year=2027&open={line.pk}')  # 고친 줄을 펼친 채로 돌아온다
+        spend.refresh_from_db()
+        self.assertEqual((spend.used_on.isoformat(), spend.amount, spend.note, spend.user), ('2027-02-10', 50000, '토너', self.editor))
+        self.assertEqual((BudgetSpend.objects.count(), self.row('일반소모품')['used']), (1, 50000))
+
+        self.client.post(url, {'spend': spend.pk, 'used_on': '2026-02-10', 'amount': '70,000'})     # 다른 해 날짜로는 못 고친다
+        self.client.post(url, {'spend': spend.pk, 'used_on': '2027-02-10', 'amount': ''})
+        spend.refresh_from_db()
+        self.assertEqual(spend.amount, 50000)
+
+        self.client.force_login(self.viewer)                                   # 조회만 되는 사람은 고치지도 지우지도 못한다
+        self.client.post(url, {'spend': spend.pk, 'used_on': '2027-02-10', 'amount': '1'})
+        self.client.post(reverse('material:budget_spend_delete', args=[spend.pk]), {'tab': ''})
+        spend.refresh_from_db()
+        self.assertEqual(spend.amount, 50000)
+        self.assertNotContains(self.client.get(self.url, {'year': 2027}), 'data-spend=')
+
+        self.client.force_login(self.editor)
+        response = self.client.post(reverse('material:budget_spend_delete', args=[spend.pk]), {'tab': ''})
+        self.assertRedirects(response, f'{self.url}?year=2027&open={line.pk}')
+        self.assertFalse(BudgetSpend.objects.exists())
+
     def test_status_rules(self):
         self.assertEqual(status_of(100, 0, 100), '')            # 목표가 없으면 예산 안에서는 상태를 적지 않는다
         self.assertEqual(status_of(100, 0, 101), OVER)

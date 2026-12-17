@@ -21,5 +21,20 @@
             <tr><td>기초 예산</td>{% for m in r.months %}<td>{% if m.plan %}{{ m.plan|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.budget|intcomma }}</td></tr>
             <tr><td>집행액</td>{% for m in r.months %}<td{% if m.used > m.plan %} class="neg"{% endif %}>{% if m.used %}{{ m.used|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.used|intcomma }}</td></tr>
         </table>
+        {% if r.spends %}
+        <table class="sp">
+            <tr><th>사용 내역 {{ r.spends|length }}건</th><th>내용</th><th>금액</th><th>입력</th>{% if can_edit %}<th></th>{% endif %}</tr>
+            {% for s in r.spends %}
+            <tr>
+                <td>{{ s.used_on|date:"Y-m-d" }}</td><td class="note">{{ s.note|default:"–" }}</td><td class="b">{{ s.amount|intcomma }}</td>
+                <td class="who">{% if s.user %}{{ s.user.profile.display_name|default:s.user.username }}{% endif %}</td>
+                {% if can_edit %}<td class="do">
+                    <button type="button" class="bg-btn bg-edit" data-spend="{{ s.pk }}" data-day="{{ s.used_on|date:'Y-m-d' }}" data-amount="{{ s.amount }}" data-note="{{ s.note }}" data-tab="">수정</button>
+                    <form method="post" action="{% url 'material:budget_spend_delete' s.pk %}" class="d-inline" onsubmit="return confirm('이 사용 내역을 지울까요?');">{% csrf_token %}<input type="hidden" name="tab" value=""><button type="submit" class="bg-btn">지우기</button></form>
+                </td>{% endif %}
+            </tr>
+            {% endfor %}
+        </table>
+        {% else %}<div class="nospend">넣은 사용 내역이 없습니다.</div>{% endif %}
     </td>
 </tr>

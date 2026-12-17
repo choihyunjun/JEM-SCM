@@ -150,10 +150,10 @@ def money(value):
     return f'△{-value:,}' if value < 0 else f'{value:,}'
 
 
-def _thousand(value):
-    """월별 표는 천원 단위. 0은 줄표."""
+def _thousand(value, zero=''):
+    """월별 표는 천원 단위. 0은 빈칸(zero로 바꿀 수 있다)."""
     value = int(round(value / 1000))
-    return '–' if value == 0 else (f'△{-value:,}' if value < 0 else f'{value:,}')
+    return zero if value == 0 else (f'△{-value:,}' if value < 0 else f'{value:,}')
 
 
 def base_month(year, today=None):
@@ -168,8 +168,8 @@ def _cells(plan, used, month_now):
     for index in range(12):
         done = index < month_now or used[index] != 0
         cells.append({
-            'plan': _thousand(plan[index]), 'used': _thousand(used[index]) if done else '·',
-            'gap': _thousand(plan[index] - used[index]) if done else '·',
+            'plan': _thousand(plan[index]), 'used': _thousand(used[index]) if done else '',
+            'gap': _thousand(plan[index] - used[index]) if done else '',
             'done': done, 'over': done and used[index] > plan[index], 'now': index + 1 == month_now,
         })
     return cells
@@ -178,7 +178,8 @@ def _cells(plan, used, month_now):
 def _texts(row):
     row['rate'] = round(row['used'] * 100 / row['working'], 1) if row['working'] > 0 else None
     row['left_text'] = money(row['left'])
-    row['k'] = {name: _thousand(row[name]) for name in ('budget', 'used', 'left')}      # 월별 표는 천원 단위
+    row['k'] = {'budget': _thousand(row['budget'], '0'), 'used': _thousand(row['used']), 'target': _thousand(row['target']),      # 월별 표는 천원 단위
+                'left': _thousand(row['left'], '0'), 'gap': _thousand(row['budget'] - row['used'], '0')}
     return row
 
 
@@ -201,6 +202,7 @@ def _groups(rows, month_now):
         groups[-1]['rows'].append(row)
     for group in groups:
         group['sub'] = _sum(group['rows'], month_now)
+        group['sub_label'] = f"{group['account']} 소계"
     return groups
 
 
@@ -211,9 +213,10 @@ def build_report(year, team='', today=None):
     if team:
         lines = lines.filter(team=team)
     lines = list(lines.order_by('excluded', 'team', 'seq', 'id'))
-    monthly = {}
-    for line_id, used_on, amount in BudgetSpend.objects.filter(line__in=lines).values_list('line_id', 'used_on', 'amount'):
-        monthly.setdefault(line_id, [0] * 12)[used_on.month - 1] += amount
+    monthly, spent = {}, {}
+    for spend in BudgetSpend.objects.filter(line__in=lines).select_related('user', 'user__profile').order_by('used_on', 'id'):
+        monthly.setdefault(spend.line_id, [0] * 12)[spend.used_on.month - 1] += spend.amount
+        spent.setdefault(spend.line_id, []).append(spend)
     rows = []
     for line in lines:
         plan = (list(line.plan) + [0] * 12)[:12]
@@ -224,8 +227,9 @@ def build_report(year, team='', today=None):
             'line': line, 'budget': budget, 'target': line.saving_target, 'working': working, 'used': used,
             'left': working - used, 'status': status_of(budget, line.saving_target, used),
             'months': [{'month': index + 1, 'plan': plan[index], 'used': used_by_month[index]} for index in range(12)],
-            'cells': _cells(plan, used_by_month, month_now),
+            'cells': _cells(plan, used_by_month, month_now), 'spends': spent.get(line.pk, []),
             'blank': budget == 0 and used == 0,
+            'search': ' '.join([line.account_no, line.account_name, line.item_no, line.item_name, line.detail1, line.detail2]).lower(),
         }))
     managed = [row for row in rows if not row['line'].excluded]
     excluded = [row for row in rows if row['line'].excluded]
@@ -258,8 +262,11 @@ def _pick_year(request, years):
     return min(years, key=lambda value: (abs(value - this_year), -value))
 
 
-def _back(year, tab=''):
-    return redirect(f"{reverse('material:budget')}?year={year}" + (f'&tab={tab}' if tab else ''))
+def _back(year, tab='', open_line=None):
+    """예산 화면으로 돌아간다. open_line을 주면 장부에서 그 줄을 펼쳐 보여 준다."""
+    tab = tab if tab in ('month', 'spend') else ''
+    return redirect(f"{reverse('material:budget')}?year={year}" + (f'&tab={tab}' if tab else '')
+                    + (f'&open={open_line}' if open_line and not tab else ''))
 
 
 def _amount(text):
@@ -287,6 +294,7 @@ def budget(request):
         'can_edit': has_permission(request.user, EDIT),
         'default_day': (today if today.year == year else date(year, 1, 1)).isoformat(),
         'has_lines': bool(report['managed'] or report['excluded']),
+        'open_line': request.GET.get('open', ''),
     })
 
 
@@ -317,31 +325,39 @@ def budget_upload(request):
 @require_POST
 @wms_permission_required(EDIT)
 def budget_spend(request):
-    line = get_object_or_404(BudgetLine, pk=request.POST.get('line'))
+    """사용 금액을 넣는다. spend(이미 넣은 내역 번호)가 오면 그 내역을 고친다."""
+    spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=request.POST['spend']) if request.POST.get('spend') else None
+    line = spend.line if spend else get_object_or_404(BudgetLine, pk=request.POST.get('line'))
     amount = _amount(request.POST.get('amount'))
+    note = request.POST.get('note', '').strip()[:200]
     try:
         used_on = datetime.strptime(request.POST.get('used_on', ''), '%Y-%m-%d').date()
     except ValueError:
         used_on = None
+    name = f'{line.item_name} {line.detail1}'.strip()
     if not amount:
         messages.error(request, '사용 금액을 숫자로 넣어 주세요.')
     elif not used_on or used_on.year != line.year:
         messages.error(request, f'사용일은 {line.year}년 날짜여야 합니다.')
+    elif spend:
+        before = spend.amount
+        spend.used_on, spend.amount, spend.note = used_on, amount, note
+        spend.save(update_fields=['used_on', 'amount', 'note'])
+        messages.success(request, f'{name} 사용 내역을 고쳤습니다 ({before:,}원 → {amount:,}원).')
     else:
-        BudgetSpend.objects.create(line=line, used_on=used_on, amount=amount, user=request.user,
-                                   note=request.POST.get('note', '').strip()[:200])
-        messages.success(request, f'{line.item_name} {line.detail1} 사용 {amount:,}원을 넣었습니다.'.replace('  ', ' '))
-    return _back(line.year, request.POST.get('tab', ''))
+        BudgetSpend.objects.create(line=line, used_on=used_on, amount=amount, user=request.user, note=note)
+        messages.success(request, f'{name} 사용 {amount:,}원을 넣었습니다.')
+    return _back(line.year, request.POST.get('tab', ''), line.pk)
 
 
 @require_POST
 @wms_permission_required(EDIT)
 def budget_spend_delete(request, pk):
     spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=pk)
-    year = spend.line.year
+    line = spend.line
     spend.delete()
-    messages.success(request, '사용 내역을 지웠습니다.')
-    return _back(year, 'spend')
+    messages.success(request, f'사용 내역을 지웠습니다 ({spend.amount:,}원).')
+    return _back(line.year, request.POST.get('tab', 'spend'), line.pk)
 
 
 @require_POST
@@ -358,4 +374,4 @@ def budget_target(request):
         line.saving_target = amount
         line.save(update_fields=['saving_target'])
         messages.success(request, f'{line.item_name} {line.detail1} 원가절감 목표를 {amount:,}원으로 정했습니다.'.replace('  ', ' '))
-    return _back(line.year)
+    return _back(line.year, '', line.pk)
