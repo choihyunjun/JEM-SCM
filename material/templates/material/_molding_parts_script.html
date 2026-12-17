@@ -4,53 +4,110 @@ document.addEventListener('DOMContentLoaded', function () {
     const num = value => Number(value || 0).toLocaleString('en-US');
     const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
 
-    // ─── 품목별 생산 점유율 (원형 그래프) ───
+    // ─── 원형 그래프 옆 목록 (이름 · 값 · 비율): 조각이 작아도 숫자로 읽을 수 있게 한다 ───
+    const pctText = value => (value >= 10 ? value.toFixed(0) : value.toFixed(1)) + '%';
+    function fillShareList(list, rows) {
+        list.replaceChildren();
+        rows.forEach(row => {
+            const line = make('div', 'sh-row');
+            const dot = make('span', 'sh-dot'); dot.style.background = row.color;
+            const name = make('span', 'sh-name', row.label);
+            if (row.sub) name.append(make('small', '', row.sub));
+            name.title = row.label + (row.sub ? ' ' + row.sub : '');
+            line.append(dot, name, make('span', 'sh-val', row.value), make('span', 'sh-pct', pctText(row.pct)));
+            list.append(line);
+        });
+    }
+    function splitPlot(canvas) {   // 그래프 칸을 왼쪽 그래프 / 오른쪽 목록으로 나눈다
+        const box = canvas.parentElement, wrap = make('div', 'sh-wrap'), list = make('div', 'sh-list');
+        box.closest('.chart-card').classList.add('sh-card');
+        box.before(wrap); box.classList.add('sh-plot'); wrap.append(box, list);   // 그래프가 자기 칸 크기를 따라 줄어들도록 원래 칸을 그대로 옮긴다
+        return list;
+    }
+    // 2%가 안 되는 조각은 그래프에서 한 조각으로 묶는다 (목록에는 하나씩 그대로 보인다)
+    const SHARE_SMALL = '#cbd5e0', SMALL_PCT = 2;
+    function foldSmall(items) {
+        const total = items.reduce((sum, item) => sum + item.qty, 0);
+        items.forEach(item => { item.pct = total ? item.qty / total * 100 : 0; });
+        let small = items.filter(item => item.pct < SMALL_PCT);
+        if (small.length < 2) small = [];
+        small.forEach(item => { item.color = SHARE_SMALL; });
+        const slices = items.filter(item => !small.includes(item)).map(item => ({ label: item.label, qty: item.qty, color: item.color }));
+        if (small.length) slices.push({ label: `2% 미만 ${small.length}개`, qty: small.reduce((sum, item) => sum + item.qty, 0), color: SHARE_SMALL });
+        return { total, slices };
+    }
+    function setSlices(chart, slices) {
+        chart.data.labels = slices.map(slice => slice.label);
+        chart.data.datasets[0].data = slices.map(slice => slice.qty);
+        chart.data.datasets[0].backgroundColor = slices.map(slice => slice.color);
+    }
+
+    // ─── 품목별 생산 점유율 ───
     const share = {{ part_share_data|safe }};
-    const SHARE_COLORS = ['#3182ce', '#38a169', '#d69e2e', '#e53e3e', '#805ad5', '#dd6b20', '#319795', '#d53f8c', '#2b6cb0', '#a0aec0'];   // 옆의 품목군별 생산수량 그래프와 같은 순서
-    const shareChart = new Chart(document.getElementById('chartShare'), {
-        type: 'pie',
-        data: { labels: [], datasets: [{ data: [], backgroundColor: SHARE_COLORS, borderWidth: 2, borderColor: '#fff', hoverOffset: 8 }] },
+    const SHARE_COLORS = ['#3182ce', '#38a169', '#d69e2e', '#e53e3e', '#805ad5', '#dd6b20', '#319795', '#d53f8c', '#2b6cb0'];   // 옆의 품목군별 생산수량 그래프와 같은 순서
+    const SHARE_OTHER = '#a0aec0';
+    const shareCanvas = document.getElementById('chartShare'), shareList = splitPlot(shareCanvas);
+    let shareTotal = 0;
+    const shareChart = new Chart(shareCanvas, {
+        type: 'doughnut',
+        data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderWidth: 2, borderColor: '#fff', hoverOffset: 6 }] },
         options: {
-            responsive: true, maintainAspectRatio: false,
+            responsive: true, maintainAspectRatio: false, cutout: '58%',
             plugins: {
-                legend: { position: 'right', labels: { padding: 10, font: { size: 11 } } },
+                legend: { display: false },
                 tooltip: { callbacks: {
                     label: function (ctx) {
-                        const total = ctx.dataset.data.reduce((a, b) => a + b, 0), pct = total ? (ctx.parsed / total * 100).toFixed(1) : 0;
                         const name = share.names[ctx.label];
-                        return `${ctx.label}${name ? ' ' + name : ''}: ${num(ctx.parsed)}개 (${pct}%)`;
+                        return `${ctx.label}${name ? ' ' + name : ''}: ${num(ctx.parsed)}개 (${pctText(shareTotal ? ctx.parsed / shareTotal * 100 : 0)})`;
                     }
                 } },
                 datalabels: {
-                    font: { size: 10, weight: 'bold' }, color: '#fff',
-                    formatter: function (value, ctx) {
-                        const total = ctx.dataset.data.reduce((a, b) => a + b, 0), pct = total ? value / total * 100 : 0;
-                        return pct >= 4 ? pct.toFixed(0) + '%' : '';
-                    }
+                    font: { size: 11, weight: 'bold' }, color: '#fff',
+                    formatter: value => { const pct = shareTotal ? value / shareTotal * 100 : 0; return pct >= 6 ? pct.toFixed(0) + '%' : ''; }
                 }
             }
         },
         plugins: [{
-            id: 'shareNoData',
+            id: 'shareCenter',
             afterDraw(chart) {
-                if (chart.data.datasets[0].data.length) return;
-                const { ctx, width, height } = chart;
-                ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#a0aec0';
-                ctx.font = '14px Pretendard, sans-serif'; ctx.fillText('데이터가 없습니다', width / 2, height / 2); ctx.restore();
+                const { ctx, chartArea: area } = chart, x = (area.left + area.right) / 2, y = (area.top + area.bottom) / 2;
+                ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                if (!chart.data.datasets[0].data.length) {
+                    ctx.fillStyle = '#a0aec0'; ctx.font = '14px Pretendard, sans-serif'; ctx.fillText('데이터가 없습니다', x, y);
+                } else {
+                    ctx.fillStyle = '#718096'; ctx.font = '11px Pretendard, sans-serif'; ctx.fillText('생산 합계', x, y - 11);
+                    ctx.fillStyle = '#1a202c'; ctx.font = '600 15px Pretendard, sans-serif'; ctx.fillText(num(shareTotal), x, y + 8);
+                }
+                ctx.restore();
             }
         }]
     });
     function drawShare(kind) {
-        const items = share[kind] || [];
-        shareChart.data.labels = items.map(item => item.label);
-        shareChart.data.datasets[0].data = items.map(item => item.qty);
+        const items = (share[kind] || []).map((item, index) => ({ ...item, color: item.label.startsWith('기타 (') ? SHARE_OTHER : SHARE_COLORS[index % SHARE_COLORS.length] }));
+        const folded = foldSmall(items);
+        shareTotal = folded.total;
+        setSlices(shareChart, folded.slices);
         shareChart.update();
+        fillShareList(shareList, items.map(item => ({ label: item.label, sub: share.names[item.label] || '', value: num(item.qty), pct: item.pct, color: item.color })));
     }
     document.querySelectorAll('#shareKind button').forEach(button => button.addEventListener('click', () => {
         document.querySelectorAll('#shareKind button').forEach(other => other.classList.toggle('active', other === button));
         drawShare(button.dataset.kind);
     }));
     drawShare('group');
+
+    // ─── 유실 사유별 비율: 같은 모양의 목록(시간 · 비율)을 붙인다 ───
+    const lossChart = Chart.getChart('chartLoss');
+    if (lossChart && lossChart.data.datasets[0].data.length) {
+        const data = lossChart.data.datasets[0];
+        const items = lossChart.data.labels.map((label, index) => ({ label: label, qty: data.data[index], color: data.backgroundColor[index] }));
+        const lossList = splitPlot(lossChart.canvas);
+        setSlices(lossChart, foldSmall(items).slices);
+        lossChart.options.plugins.legend.display = false;
+        lossChart.update();
+        lossList.classList.toggle('sh-dense', items.length > 10);
+        fillShareList(lossList, items.map(item => ({ label: item.label, value: (item.qty / 60).toFixed(1) + 'h', pct: item.pct, color: item.color })));
+    }
 
     // ─── 품번별 생산 탭 ───
     const URL_PARTS = "{% url 'material:molding_part_production' %}";

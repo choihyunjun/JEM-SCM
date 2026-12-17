@@ -128,6 +128,21 @@
     .pp-table tr.pp-detail .scroll { max-height: 260px; overflow: auto; }
     .pp-table tfoot td { background: #edf2f7; font-weight: 700; }
 
+    /* 원형 그래프 옆 목록 (이름 · 값 · 비율) */
+    .sh-card { min-width: 0; }
+    .sh-wrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; gap: 24px; height: 280px; }
+    .chart-container.sh-plot { width: auto; min-width: 0; height: 100%; }
+    .sh-list { min-width: 0; max-height: 100%; overflow-y: auto; font-size: 0.8rem; }
+    .sh-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; border-bottom: 1px solid #edf2f7; }
+    .sh-row:last-child { border-bottom: 0; }
+    .sh-dense { font-size: 0.74rem; }
+    .sh-dense .sh-row { padding: 1px 2px; line-height: 1.3; }
+    .sh-dot { flex: 0 0 10px; height: 10px; border-radius: 2px; }
+    .sh-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1a202c; font-weight: 600; }
+    .sh-name small { margin-left: 6px; color: #718096; font-weight: 400; font-size: 0.72rem; }
+    .sh-val { flex: 0 0 auto; color: #4a5568; font-variant-numeric: tabular-nums; text-align: right; }
+    .sh-pct { flex: 0 0 46px; color: #1a202c; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+
     /* No-data state */
     .no-data-overlay {
         position: absolute;
