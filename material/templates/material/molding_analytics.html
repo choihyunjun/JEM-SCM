@@ -108,6 +108,26 @@
         height: 280px;
     }
 
+    /* 품번별 생산 탭 */
+    .pp .pp-bar input[type=date] { width: 150px; } .pp .pp-bar #ppQ { width: 220px; }
+    .pp .pp-bar .btn, .pp .pp-bar .form-control { height: 31px; min-height: 0; }
+    .pp-table th { white-space: nowrap; font-size: 0.78rem; color: #4a5568; }
+    .pp-table th[data-sort] { cursor: pointer; user-select: none; } .pp-table th.sorted::after { content: ' ▼'; font-size: 0.6rem; } .pp-table th.sorted.asc::after { content: ' ▲'; }
+    .pp-table td { vertical-align: middle; white-space: nowrap; } .pp-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+    .pp-table tr.pp-row { cursor: pointer; } .pp-table tr.pp-row.open td { background: #fffbeb; }
+    .pp-table td.nm { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+    .pp-table .pp-mc { display: inline-block; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 6px; margin: 1px 4px 1px 0; font-size: 0.75rem; background: #fff; color: #2d3748; }
+    .pp-table .pp-mc b { font-weight: 600; } .pp-table .pp-mc.off, .pp-off { border-color: #d97706; color: #92400e; }
+    .pp-off { border: 1px solid #d97706; border-radius: 4px; padding: 0 5px; font-size: 0.7rem; }
+    .pp-table .bad { color: #c53030; font-weight: 600; }
+    .pp-table tr.pp-detail > td { background: #f8fafc; padding: 10px 14px; white-space: normal; }
+    .pp-table tr.pp-detail .pp-sub { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.4fr); gap: 14px; }
+    @media (max-width: 1100px) { .pp-table tr.pp-detail .pp-sub { grid-template-columns: 1fr; } }
+    .pp-table tr.pp-detail table { width: 100%; background: #fff; font-size: 0.78rem; margin: 0; }
+    .pp-table tr.pp-detail h6 { font-size: 0.78rem; font-weight: 600; color: #4a5568; margin: 0 0 4px; }
+    .pp-table tr.pp-detail .scroll { max-height: 260px; overflow: auto; }
+    .pp-table tfoot td { background: #edf2f7; font-weight: 700; }
+
     /* No-data state */
     .no-data-overlay {
         position: absolute;
@@ -244,6 +264,11 @@
     <li class="nav-item" role="presentation">
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabMachine" type="button" role="tab">
             <i class="bi bi-cpu me-1"></i>호기별 세부분석
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabParts" type="button" role="tab" id="tabPartsBtn">
+            <i class="bi bi-box-seam me-1"></i>품번별 생산
         </button>
     </li>
 </ul>
@@ -405,6 +430,20 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- 4-1. 품목별 생산 점유율 -->
+    <div class="chart-card">
+        <div class="chart-title d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-pie-chart"></i>품목별 생산 점유율 <small class="text-muted" style="font-size:0.7rem;">생산수량 기준</small></span>
+            <span class="btn-group btn-group-sm" role="group" id="shareKind">
+                <button type="button" class="btn btn-outline-secondary active py-0 px-2" data-kind="group" style="font-size:0.75rem;">품목군</button>
+                <button type="button" class="btn btn-outline-secondary py-0 px-2" data-kind="part" style="font-size:0.75rem;">품번</button>
+            </span>
+        </div>
+        <div class="chart-container">
+            <canvas id="chartShare"></canvas>
         </div>
     </div>
 
@@ -683,6 +722,37 @@
 {% endfor %}
 
 </div><!-- /tabMachine -->
+
+<!-- ═══════════════════ 품번별 생산 탭 ═══════════════════ -->
+<div class="tab-pane fade" id="tabParts" role="tabpanel">
+<div class="chart-card mb-3 pp">
+    <div class="chart-title d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-box-seam"></i>품번별 생산 <small class="text-muted ms-2" style="font-size:0.75rem;" id="ppSummary"></small></span>
+        <span class="btn-group btn-group-sm" role="group" id="ppView">
+            <button type="button" class="btn btn-outline-secondary active" data-view="part">품번 기준</button>
+            <button type="button" class="btn btn-outline-secondary" data-view="machine">호기 기준</button>
+        </span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3 pp-bar">
+        <label class="small fw-bold text-muted mb-0" for="ppFrom">기간</label>
+        <input type="date" id="ppFrom" class="form-control form-control-sm" value="{{ parts_from }}">
+        <span class="text-muted">~</span>
+        <input type="date" id="ppTo" class="form-control form-control-sm" value="{{ parts_to }}">
+        <button type="button" class="btn btn-sm btn-dark" id="ppLoad">조회</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="ppMonth" data-from="{{ parts_from }}" data-to="{{ parts_to }}">{{ month }}월 전체</button>
+        <input type="text" id="ppQ" class="form-control form-control-sm ms-auto" placeholder="품번 · 품명 · 호기" autocomplete="off">
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm table-bordered table-hover mb-0 pp-table" style="font-size:0.82rem;">
+            <thead class="table-light" id="ppHead"></thead>
+            <tbody id="ppBody"></tbody>
+            <tfoot id="ppFoot"></tfoot>
+        </table>
+    </div>
+    <div class="text-center text-muted py-4 d-none" id="ppEmpty" style="font-size:0.85rem;"></div>
+    <div class="text-muted mt-2" style="font-size:0.72rem;">줄을 누르면 호기별·날짜별 수량이 펼쳐집니다 · 생산 = 양품 + 불량 · <span class="pp-off">기준 외</span>는 성형 마스터에 등록된 생산호기가 아닌 호기에서 만든 경우</div>
+</div>
+</div><!-- /tabParts -->
 </div><!-- /tab-content -->
 
 <!-- 호기별 기종 실적 모달 -->
@@ -1415,4 +1485,5 @@ function openMachineModal(code, tonnage) {
     new bootstrap.Modal(document.getElementById('machineModal')).show();
 }
 </script>
+{% include 'material/_molding_parts_script.html' %}
 {% endblock %}

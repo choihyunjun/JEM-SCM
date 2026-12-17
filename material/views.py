@@ -9695,7 +9695,10 @@ def molding_analytics(request):
     now = timezone.localtime()
     year = int(request.GET.get('year', now.year))
     month = int(request.GET.get('month', now.month))
-    return render(request, 'material/molding_analytics.html', _molding_analytics_context(year, month))
+    from . import molding_parts
+    context = _molding_analytics_context(year, month)
+    context.update(molding_parts.month_context(year, month))      # 품목별 점유율 그래프, 품번별 생산 탭의 기본 기간
+    return render(request, 'material/molding_analytics.html', context)
 
 
 def _molding_analytics_context(year, month):

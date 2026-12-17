@@ -10,6 +10,7 @@ from . import shipping_spread
 from . import overseas_orders
 from . import budget
 from . import meetings
+from . import molding_parts
 from . import meeting_files
 from . import meeting_guest
 from . import meeting_items
@@ -200,6 +201,7 @@ urlpatterns = [
     path('molding/analytics/', views.molding_analytics, name='molding_analytics'),
     path('molding/analytics/ai/', views.molding_ai_analysis, name='molding_ai_analysis'),
     path('molding/analytics/report/', molding_report.molding_analytics_report, name='molding_analytics_report'),
+    path('molding/analytics/parts/', molding_parts.molding_part_production, name='molding_part_production'),
 
     # 성형 마스터
     path('molding/master/', views.molding_master_list, name='molding_master_list'),

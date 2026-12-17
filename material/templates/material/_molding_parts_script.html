@@ -1,0 +1,183 @@
+{% comment %}성형 가동률 조회: 차트 탭의 품목별 생산 점유율 그래프와 「품번별 생산」 탭. 자료는 material/molding_parts.py.{% endcomment %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const num = value => Number(value || 0).toLocaleString('en-US');
+    const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
+
+    // ─── 품목별 생산 점유율 (원형 그래프) ───
+    const share = {{ part_share_data|safe }};
+    const SHARE_COLORS = ['#3182ce', '#38a169', '#d69e2e', '#e53e3e', '#805ad5', '#dd6b20', '#319795', '#d53f8c', '#2b6cb0', '#a0aec0'];   // 옆의 품목군별 생산수량 그래프와 같은 순서
+    const shareChart = new Chart(document.getElementById('chartShare'), {
+        type: 'pie',
+        data: { labels: [], datasets: [{ data: [], backgroundColor: SHARE_COLORS, borderWidth: 2, borderColor: '#fff', hoverOffset: 8 }] },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'right', labels: { padding: 10, font: { size: 11 } } },
+                tooltip: { callbacks: {
+                    label: function (ctx) {
+                        const total = ctx.dataset.data.reduce((a, b) => a + b, 0), pct = total ? (ctx.parsed / total * 100).toFixed(1) : 0;
+                        const name = share.names[ctx.label];
+                        return `${ctx.label}${name ? ' ' + name : ''}: ${num(ctx.parsed)}개 (${pct}%)`;
+                    }
+                } },
+                datalabels: {
+                    font: { size: 10, weight: 'bold' }, color: '#fff',
+                    formatter: function (value, ctx) {
+                        const total = ctx.dataset.data.reduce((a, b) => a + b, 0), pct = total ? value / total * 100 : 0;
+                        return pct >= 4 ? pct.toFixed(0) + '%' : '';
+                    }
+                }
+            }
+        },
+        plugins: [{
+            id: 'shareNoData',
+            afterDraw(chart) {
+                if (chart.data.datasets[0].data.length) return;
+                const { ctx, width, height } = chart;
+                ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#a0aec0';
+                ctx.font = '14px Pretendard, sans-serif'; ctx.fillText('데이터가 없습니다', width / 2, height / 2); ctx.restore();
+            }
+        }]
+    });
+    function drawShare(kind) {
+        const items = share[kind] || [];
+        shareChart.data.labels = items.map(item => item.label);
+        shareChart.data.datasets[0].data = items.map(item => item.qty);
+        shareChart.update();
+    }
+    document.querySelectorAll('#shareKind button').forEach(button => button.addEventListener('click', () => {
+        document.querySelectorAll('#shareKind button').forEach(other => other.classList.toggle('active', other === button));
+        drawShare(button.dataset.kind);
+    }));
+    drawShare('group');
+
+    // ─── 품번별 생산 탭 ───
+    const URL_PARTS = "{% url 'material:molding_part_production' %}";
+    const from = document.getElementById('ppFrom'), to = document.getElementById('ppTo'), q = document.getElementById('ppQ');
+    const head = document.getElementById('ppHead'), body = document.getElementById('ppBody'), foot = document.getElementById('ppFoot');
+    const empty = document.getElementById('ppEmpty'), summary = document.getElementById('ppSummary');
+    const COLUMNS = {
+        part: [['part', '품번'], ['name', '품명'], ['', '생산 호기'], ['days', '생산일수', 1], ['total', '생산', 1], ['good', '양품', 1], ['bad', '불량', 1], ['rate', '불량률', 1]],
+        machine: [['code', '호기'], ['ton', '톤수', 1], ['count', '품번 수', 1], ['days', '생산일수', 1], ['total', '생산', 1], ['good', '양품', 1], ['bad', '불량', 1], ['rate', '불량률', 1]],
+    };
+    let data = null, view = 'part', sortKey = '', sortAsc = false, loaded = false;
+    const opened = new Set();
+
+    function numbers(row, item) {
+        row.appendChild(make('td', 'n', item.days + '일'));
+        row.appendChild(make('td', 'n fw-bold', num(item.total)));
+        row.appendChild(make('td', 'n', num(item.good)));
+        row.appendChild(make('td', 'n' + (item.bad ? ' bad' : ''), item.bad ? num(item.bad) : '–'));
+        row.appendChild(make('td', 'n' + (item.rate >= 3 ? ' bad' : ''), item.total ? item.rate.toFixed(2) + '%' : '–'));
+    }
+    function chip(machine) {
+        const el = make('span', 'pp-mc' + (machine.off_master ? ' off' : ''));
+        el.appendChild(make('b', '', machine.code)); el.appendChild(document.createTextNode(' ' + machine.ton + 't · ' + num(machine.total)));
+        if (machine.off_master) el.title = '성형 마스터의 생산호기가 아닙니다';
+        return el;
+    }
+    function subTable(title, heads, rows) {
+        const box = make('div'), table = make('table', 'table table-sm table-bordered'), thead = make('thead', 'table-light'), tr = make('tr'), tbody = make('tbody');
+        heads.forEach(([text, right]) => tr.appendChild(make('th', right ? 'n' : '', text)));
+        thead.appendChild(tr); table.appendChild(thead);
+        rows.forEach(cells => { const line = make('tr'); cells.forEach(([text, cls]) => line.appendChild(make('td', cls || '', text))); tbody.appendChild(line); });
+        table.appendChild(tbody);
+        const scroll = make('div', 'scroll'); scroll.appendChild(table);
+        box.appendChild(make('h6', '', title)); box.appendChild(scroll);
+        return box;
+    }
+    const cellsOf = item => [[item.days + '일', 'n'], [num(item.total), 'n fw-bold'], [num(item.good), 'n'], [item.bad ? num(item.bad) : '–', 'n' + (item.bad ? ' bad' : '')], [item.total ? item.rate.toFixed(2) + '%' : '–', 'n']];
+    const NUMBER_HEADS = [['생산일수', 1], ['생산', 1], ['양품', 1], ['불량', 1], ['불량률', 1]];
+    function detailOf(item) {
+        const sub = make('div', 'pp-sub');
+        if (view === 'part') {
+            sub.appendChild(subTable('호기별' + (item.master.length ? ' (성형 마스터 생산호기: ' + item.master.join(', ') + ')' : ''), [['호기'], ['톤수', 1]].concat(NUMBER_HEADS),
+                item.machines.map(m => [[m.code + (m.off_master ? ' · 기준 외' : ''), m.off_master ? 'bad' : ''], [m.ton + 't', 'n']].concat(cellsOf(m)))));
+            sub.appendChild(subTable('날짜별 ' + item.daily.length + '건', [['날짜'], ['근무'], ['호기'], ['양품', 1], ['불량', 1]],
+                item.daily.map(d => [[d.date], [d.shift], [d.code + ' (' + d.ton + 't)'], [num(d.good), 'n'], [d.bad ? num(d.bad) : '–', 'n' + (d.bad ? ' bad' : '')]])));
+        } else {
+            sub.style.gridTemplateColumns = '1fr';
+            sub.appendChild(subTable('이 호기에서 만든 품번 ' + item.parts.length + '종', [['품번'], ['품명']].concat(NUMBER_HEADS),
+                item.parts.map(p => [[p.part + (p.off_master ? ' · 기준 외' : ''), p.off_master ? 'bad' : ''], [p.name]].concat(cellsOf(p)))));
+        }
+        return sub;
+    }
+    function textOf(item) {
+        return view === 'part' ? [item.part, item.name].concat(item.machines.map(m => m.code + ' ' + m.ton + 't')).join(' ').toLowerCase()
+            : [item.code, item.ton + 't'].concat(item.parts.map(p => p.part + ' ' + p.name)).join(' ').toLowerCase();
+    }
+    function draw() {
+        if (!data) return;
+        const columns = COLUMNS[view], key = view === 'part' ? 'part' : 'code';
+        head.textContent = ''; body.textContent = ''; foot.textContent = '';
+        const headRow = make('tr');
+        columns.forEach(([name, label, right]) => {
+            const th = make('th', (right ? 'n' : '') + (name && name === sortKey ? ' sorted' + (sortAsc ? ' asc' : '') : ''), label);
+            if (name) { th.dataset.sort = name; th.addEventListener('click', () => { sortAsc = sortKey === name ? !sortAsc : false; sortKey = name; draw(); }); }
+            headRow.appendChild(th);
+        });
+        head.appendChild(headRow);
+        const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        let items = (view === 'part' ? data.parts : data.machines.map(m => Object.assign({ count: m.parts.length }, m))).filter(item => { const text = textOf(item); return words.every(word => text.includes(word)); });
+        if (sortKey) items = items.slice().sort((a, b) => {
+            const x = a[sortKey], y = b[sortKey], result = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'ko');
+            return sortAsc ? result : -result;
+        });
+        const sum = { good: 0, bad: 0 };
+        items.forEach(item => {
+            const row = make('tr', 'pp-row' + (opened.has(view + item[key]) ? ' open' : ''));
+            if (view === 'part') {
+                row.appendChild(make('td', 'fw-bold', item.part));
+                const name = make('td', 'nm', item.name); name.title = item.name; row.appendChild(name);
+                const machines = make('td'); machines.style.whiteSpace = 'normal'; item.machines.forEach(m => machines.appendChild(chip(m))); row.appendChild(machines);
+            } else {
+                row.appendChild(make('td', 'fw-bold', item.code));
+                row.appendChild(make('td', 'n', item.ton + 't'));
+                row.appendChild(make('td', 'n', item.count + '종'));
+            }
+            numbers(row, item);
+            const detail = make('tr', 'pp-detail' + (opened.has(view + item[key]) ? '' : ' d-none')), cell = make('td');
+            cell.colSpan = columns.length; detail.appendChild(cell);
+            if (!detail.classList.contains('d-none')) cell.appendChild(detailOf(item));
+            row.addEventListener('click', () => {
+                const open = detail.classList.toggle('d-none') === false;
+                row.classList.toggle('open', open);
+                if (open) { opened.add(view + item[key]); if (!cell.firstChild) cell.appendChild(detailOf(item)); } else opened.delete(view + item[key]);
+            });
+            body.appendChild(row); body.appendChild(detail);
+            sum.good += item.good; sum.bad += item.bad;
+        });
+        if (items.length) {
+            const total = sum.good + sum.bad, row = make('tr');
+            const label = make('td', '', '합계 (' + items.length + (view === 'part' ? '종' : '대') + ')'); label.colSpan = columns.length - 4; row.appendChild(label);
+            row.appendChild(make('td', 'n', num(total))); row.appendChild(make('td', 'n', num(sum.good))); row.appendChild(make('td', 'n', num(sum.bad)));
+            row.appendChild(make('td', 'n', total ? (sum.bad * 100 / total).toFixed(2) + '%' : '–'));
+            foot.appendChild(row);
+        }
+        empty.textContent = data.parts.length ? '맞는 항목이 없습니다.' : '이 기간에 생산 실적이 없습니다.';
+        empty.classList.toggle('d-none', items.length > 0);
+        summary.textContent = data.from + ' ~ ' + data.to + ' · 품번 ' + data.parts.length + '종 · 호기 ' + data.machines.length + '대 · 생산 ' + num(data.total.total) + ' · 불량률 ' + data.total.rate.toFixed(2) + '%';
+    }
+    function load() {
+        loaded = true;
+        empty.textContent = '불러오는 중…'; empty.classList.remove('d-none'); body.textContent = ''; foot.textContent = '';
+        fetch(URL_PARTS + '?from=' + encodeURIComponent(from.value) + '&to=' + encodeURIComponent(to.value), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+            .then(response => response.json().then(json => ({ ok: response.ok, json })))
+            .then(({ ok, json }) => {
+                if (!ok) { data = null; empty.textContent = json.error || '불러오지 못했습니다.'; summary.textContent = ''; return; }
+                data = json; opened.clear(); draw();
+            })
+            .catch(() => { data = null; empty.textContent = '불러오지 못했습니다. 다시 눌러 주세요.'; });
+    }
+    document.getElementById('ppLoad').addEventListener('click', load);
+    [from, to].forEach(input => input.addEventListener('keydown', event => { if (event.key === 'Enter') load(); }));
+    document.getElementById('ppMonth').addEventListener('click', event => { from.value = event.currentTarget.dataset.from; to.value = event.currentTarget.dataset.to; load(); });
+    q.addEventListener('input', draw);
+    document.querySelectorAll('#ppView button').forEach(button => button.addEventListener('click', () => {
+        document.querySelectorAll('#ppView button').forEach(other => other.classList.toggle('active', other === button));
+        view = button.dataset.view; sortKey = ''; sortAsc = false; draw();
+    }));
+    document.getElementById('tabPartsBtn').addEventListener('shown.bs.tab', () => { if (!loaded) load(); });   // 탭을 처음 열 때만 불러온다
+});
+</script>
