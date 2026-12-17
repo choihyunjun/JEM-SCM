@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 
+from orders.decorators import staff_only
 from orders.models import Part
 from .models import MoldingDailyRecord, MoldingMaster, MoldingProductDetail
 
@@ -159,6 +160,7 @@ def _day(text):
 
 
 @login_required
+@staff_only(as_json=True)
 def molding_part_production(request):
     """품번별 생산 탭이 부르는 자료(JSON). from/to는 YYYY-MM-DD."""
     start, end = _day(request.GET.get('from')), _day(request.GET.get('to'))

@@ -14,6 +14,8 @@ from .molding_parts import build_part_production, build_share
 class MoldingPartProductionTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('staff', password='x')
+        self.user.profile.role, self.user.profile.account_type = 'STAFF', 'INTERNAL'
+        self.user.profile.save()
         self.client.force_login(self.user)
         self.m1 = MoldingMachine.objects.create(code='M101', tonnage=110)
         self.m2 = MoldingMachine.objects.create(code='M201', tonnage=250)

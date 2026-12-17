@@ -4447,6 +4447,12 @@ def api_employee_search(request):
     if len(q) < 1:
         return JsonResponse({'results': []})
 
+    # 협력사 계정은 결재선을 지정하는 품질 화면(4M·부적합) 권한이 있을 때만 직원을 찾을 수 있다.
+    from .access import has_permission, vendor_identity
+    if vendor_identity(request.user)[0] and not (
+            has_permission(request.user, 'can_qms_4m_edit') or has_permission(request.user, 'can_qms_nc_edit')):
+        return JsonResponse({'results': []})
+
     # 내부 사용자 검색 (협력사 제외)
     from django.contrib.auth.models import User
     users = User.objects.filter(

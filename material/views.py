@@ -28,6 +28,9 @@ from orders.models import Part, Vendor, Inventory as OldInventory, Demand, Inven
 # WMS 권한 체크 데코레이터
 # =============================================================================
 
+from orders.decorators import staff_only
+
+
 def _get_profile(user):
     """UserProfile을 안전하게 가져온다"""
     try:
@@ -1990,7 +1993,7 @@ def process_tag_print(request):
     return redirect('material:process_tag_form')
 
 
-@login_required
+@wms_permission_required('can_wms_lot_allocation')
 def lot_allocation_print(request):
     """LOT 배분 후 현품표 일괄 출력 (복수 품번×LOT)"""
     if request.method != 'POST':
@@ -9690,6 +9693,7 @@ def production_main(request):
 # 성형 가동률 분석 대시보드 (상세)
 # =============================================================================
 @login_required
+@staff_only()
 def molding_analytics(request):
     """성형 가동률 분석 대시보드 (6가지 차트 + KPI)"""
     now = timezone.localtime()
@@ -10170,6 +10174,7 @@ def _molding_analytics_context(year, month):
 # =============================================================================
 
 @login_required
+@staff_only(as_json=True)
 def molding_ai_analysis(request):
     """성형 가동률 AI 분석 — Claude Haiku로 전월 대비 코멘트 생성"""
     from django.http import JsonResponse
@@ -12452,6 +12457,7 @@ def transfer_request_cancel(request, pk):
 
 
 @login_required
+@wms_permission_required('can_wms_transfer_request')
 def api_transfer_request_stock(request):
     """품번 검색 + 창고별 재고 합계 반환 (신청 화면용)"""
     from django.http import JsonResponse
