@@ -7,8 +7,8 @@
 
 - 답변과 보고는 모두 한국어로, 개발 용어를 풀어서 쓴다. 사용자는 개발자가 아니라 현업 담당자다.
 - 코드 수정이 끝나면 따로 묻지 않고 수정한 파일만 커밋·푸시하고, 서버 배포 명령어와 마이그레이션 필요 여부를 알려 준다.
-  - 기본: `git pull && sudo systemctl restart gunicorn`
-  - 모델 변경 시: `git pull && python manage.py migrate && sudo systemctl restart gunicorn`
+  - 기본: `git pull && sudo systemctl reload gunicorn`
+  - 모델 변경 시: `git pull && python manage.py migrate && sudo systemctl reload gunicorn`
 - 운영 서버 배포는 사용자가 "배포해줘"라고 할 때만 직접 한다. 절차는 아래 [배포](#배포).
 - 디자인을 바꿀 때는 작업 파일만 고쳐 전후 캡처를 `design-preview/<이름>/`에 두고 먼저 보여 준 뒤, 승인받으면 커밋한다.
 - 작업 전 `git status -sb`로 origin보다 뒤처지지 않았는지 확인한다. 작업 폴더는 이 폴더(`main`) 하나다.
@@ -76,9 +76,10 @@
 1. `git pull --ff-only`
 2. 모델이 바뀌었으면 DB 백업 후 `python manage.py migrate`
 3. `python manage.py check_deployment` (테이블·칸·미적용 마이그레이션 점검)
-4. `systemctl restart gunicorn` 후 로그인 화면이 200으로 응답하는지 확인
+4. `systemctl reload gunicorn` 후 로그인 화면이 200으로 응답하는지 확인
 
-재시작 때 로그에 "Worker was sent SIGTERM" 한 줄이 남는 것은 정상이다.
+`reload`는 접속을 끊지 않고 새 코드로 교체한다(2026-12-17 설정). `restart`는 1초쯤 끊겨 그 순간 누른 사람에게 502가 뜨므로, gunicorn 자체나 서비스 설정을 바꿨을 때만 쓴다.
+교체 때 로그에 "Worker was sent SIGTERM" 줄이 남는 것은 정상이다.
 
 ## 저장소 정리 상태
 
