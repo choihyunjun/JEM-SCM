@@ -63,11 +63,17 @@
     .bg .bg-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 6px 16px; border-top: 1px solid var(--bg-line); font-size: .72rem; color: var(--bg-muted); }
     .bg .bg-empty { padding: 40px; text-align: center; color: var(--bg-muted); }
     /* 장부의 눈길 순서: 숫자가 먼저, 단추는 그 줄에 손이 갔을 때만 진하게. 같은 계정이 이어지면 첫 줄만 진하게 */
-    .bg .bg-t td.act .bg-btn, .bg .bg-t td.act .bg-btn.dark { background: #fff; border-color: #e2e8f0; color: #64748b; font-weight: 400; }
-    .bg .bg-t tr.bg-row:hover td.act .bg-btn, .bg .bg-t tr.bg-row.on td.act .bg-btn, .bg .bg-t tr.bg-row:focus-within td.act .bg-btn { border-color: #94a3b8; color: var(--bg-ink); }
-    .bg .bg-t tr.bg-row:hover td.act .bg-btn.dark, .bg .bg-t tr.bg-row.on td.act .bg-btn.dark, .bg .bg-t tr.bg-row:focus-within td.act .bg-btn.dark { background: #1f2937; border-color: #1f2937; color: #fff; font-weight: 600; }
-    .bg .bg-t td.act .bg-btn:hover { background: var(--bg-soft); } .bg .bg-t td.act .bg-btn.dark:hover { background: #000; }
-    .bg .bg-t td.no.head { color: #475569; } .bg .bg-t td.acc.head { font-weight: 600; } .bg .bg-t td.acc.rep { color: #94a3b8; }
+    .bg .bg-t td.act .bg-btn, .bg .bg-t td.act .bg-btn.dark { background: #fff; border-color: #cbd5e1; color: var(--bg-ink); font-weight: 400; }
+    .bg .bg-t td.act .bg-btn:hover, .bg .bg-t td.act .bg-btn.dark:hover { background: #1f2937; border-color: #1f2937; color: #fff; }
+    .bg .bg-t td.no { color: #475569; } .bg .bg-t td.acc { font-weight: 600; }
+    .bg .bg-t tr.bg-row.on td { font-weight: 600; } .bg .bg-t tr.bg-row.on td.act { font-weight: 400; }
+    .bg .bg-t tr.bg-detail > td { box-shadow: inset 3px 0 0 #f59e0b; padding-left: 15px; border-bottom: 2px solid #cbd5e1; }
+    .bg .bg-t tr.bg-detail table.mt { table-layout: fixed; } .bg .bg-t tr.bg-detail table.mt th:first-child { width: 96px; } .bg .bg-t tr.bg-detail table.mt th:last-child { width: 120px; }
+    .bg .bg-t tr.bg-detail table.mt tr.mh th { background: var(--bg-soft); color: #334155; } .bg .bg-t tr.bg-detail table.mt td { border-right: 1px solid #f1f5f9; border-top: 1px solid #f1f5f9; }
+    .bg .bg-t tr.bg-detail table.mt th:last-child, .bg .bg-t tr.bg-detail table.mt td:last-child { background: var(--bg-soft); border-left: 1px solid #e2e8f0; }
+    .bg .bg-tabs .bg-fold { margin-left: auto; align-self: center; display: inline-flex; gap: 4px; padding-right: 10px; }
+    .bg .bg-tabs .bg-fold button { height: 24px; margin: 0; padding: 0 8px; border: 1px solid #cbd5e1; background: #fff; font-size: .74rem; font-weight: 400; color: var(--bg-ink); } .bg .bg-tabs .bg-fold button:first-child { border-left: 1px solid #cbd5e1; }
+    .bg .bg-tabs .bg-fold button:hover { background: var(--bg-soft); }
     /* 월별 표: 항목마다 예산·실적(·차이) 줄 */
     .bg table.bg-m td, .bg table.bg-m th { padding: 5px 7px; } .bg table.bg-m td.nm { max-width: 240px; }
     .bg table.bg-m th.now { background: #fde68a; } .bg table.bg-m td.now { background: #fffbeb; }
@@ -131,6 +137,7 @@
         <button type="button" role="tab" data-tab=""{% if not tab %} class="active"{% endif %}>예산 장부</button>
         <button type="button" role="tab" data-tab="month"{% if tab == 'month' %} class="active"{% endif %}>월별 실적</button>
         <button type="button" role="tab" data-tab="spend"{% if tab == 'spend' %} class="active"{% endif %}>사용 내역<span class="cnt">{{ spends|length }}</span></button>
+        <span class="bg-fold{% if tab %} d-none{% endif %}" id="bgFold"><button type="button" id="bgOpenAll"><i class="bi bi-chevron-double-down"></i> 모두 펴기</button><button type="button" id="bgFoldAll"><i class="bi bi-chevron-double-up"></i> 모두 접기</button></span>
     </div>
 
     {# 예산 장부 #}
@@ -217,7 +224,7 @@
             </table>
         </div>
         {% else %}
-        <div class="bg-empty">아직 넣은 사용 내역이 없습니다.{% if can_edit %} 예산 장부에서 줄마다 [사용 입력]을 누르세요.{% endif %}</div>
+        <div class="bg-empty">아직 입력된 사용 금액이 없습니다.{% if can_edit %} 예산 장부에서 줄마다 [사용 입력]을 누르세요.{% endif %}</div>
         {% endif %}
     </div>
     {% endif %}
@@ -300,10 +307,11 @@
     const root = document.getElementById('bgRoot');
     const comma = value => (Number(value) < 0 ? '△' : '') + Math.abs(Number(value)).toLocaleString('en-US');
     // 탭
-    const tabs = Array.from(document.querySelectorAll('#bgTabs button'));
+    const tabs = Array.from(document.querySelectorAll('#bgTabs button[data-tab]'));
     tabs.forEach(tab => tab.addEventListener('click', () => {
         tabs.forEach(other => other.classList.toggle('active', other === tab));
         root.querySelectorAll('[data-pane]').forEach(pane => pane.classList.toggle('d-none', pane.dataset.pane !== tab.dataset.tab));
+        const fold = document.getElementById('bgFold'); if (fold) fold.classList.toggle('d-none', tab.dataset.tab !== '');
     }));
     // 검색, 금액 없는 줄 숨김 (장부와 월별 표에 같이 적용)
     const q = document.getElementById('bgQ'), blank = document.getElementById('bgBlank');
@@ -351,6 +359,15 @@
         root.classList.remove('bg-mode-used', 'bg-mode-gap');
         if (button.dataset.mode) root.classList.add('bg-mode-' + button.dataset.mode);
     }));
+    // 장부: 한 번에 펴기·접기 (펴기는 지금 보이는 줄만)
+    const setAll = open => root.querySelectorAll('[data-pane=""] tr.bg-row').forEach(row => {
+        const show = open && row.offsetParent !== null;
+        if (open && !show) return;
+        row.nextElementSibling.classList.toggle('d-none', !show); row.classList.toggle('on', show);
+    });
+    const openAll = document.getElementById('bgOpenAll'), foldAll = document.getElementById('bgFoldAll');
+    if (openAll) openAll.addEventListener('click', () => setAll(true));
+    if (foldAll) foldAll.addEventListener('click', () => setAll(false));
     // 장부: 줄을 누르면 아래에 월별 실적, 줄의 단추를 누르면 입력 창
     root.querySelectorAll('[data-pane=""] tr.bg-row').forEach(row => {
         const toggle = () => { row.classList.toggle('on', !row.nextElementSibling.classList.toggle('d-none')); };
