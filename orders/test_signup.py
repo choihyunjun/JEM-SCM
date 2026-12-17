@@ -27,8 +27,9 @@ class SignupTests(TestCase):
 
     def test_department_is_picked_from_the_team_list(self):
         page = self.client.get(reverse('signup')).content.decode()
-        for team in ('관리팀', '생산1팀', '생산2팀', '성형팀', 'SMT조립팀', 'PRESS팀', '회계자금팀', '인사총무팀', '영업팀', '기술연구소', '품질개발팀', '금형팀'):
+        for team in ('생산1팀', '생산2팀', '성형팀', 'SMT조립팀', 'PRESS팀', '회계자금팀', '인사총무팀', '영업팀', '기술연구소', '품질개발팀', '금형팀'):
             self.assertIn(f'data-name="{team}"', page)
+        self.assertNotIn('data-name="관리팀"', page)
         self.assertNotIn('PRESS직접', page)                                    # 팀으로 끝나는 것만 싣는다
         self.apply(department='새로 생긴 부서')                                # 목록에 없으면 직접 적은 이름으로 받는다
         self.assertEqual(SignupRequest.objects.get().department, '새로 생긴 부서')
