@@ -32,7 +32,8 @@ USERNAME = re.compile(r'^[A-Za-z0-9_.-]{4,30}$')
 PER_HOUR = 5                       # 같은 곳(IP)에서 한 시간에 받을 신청 수
 APPROVE_ROLES = (UserProfile.ROLE_STAFF, UserProfile.ROLE_ADMIN)
 # 신청 화면에서 고르는 부서. 목록에 없는 부서는 신청하는 사람이 직접 적을 수 있다.
-DEPARTMENTS = ('관리팀', '생산기획팀', '생산1팀', '생산2팀', '성형팀', '금형팀', 'SMT조립팀', 'PRESS팀', '품질관리팀')
+DEPARTMENTS = ('회계자금팀', '인사총무팀', '영업팀', '기술연구소', '품질개발팀', '품질관리팀', '금형팀', '관리팀', '생산기획팀',
+               '생산1팀', '생산2팀', '성형팀', 'SMT조립팀', 'PRESS팀')
 
 
 def client_ip(request):
