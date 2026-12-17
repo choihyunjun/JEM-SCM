@@ -43,6 +43,7 @@ def person(username, **perms):
     user = User.objects.create_user(username, password='x')
     profile, _ = UserProfile.objects.get_or_create(user=user)
     profile.account_type = 'INTERNAL'
+    profile.department = '생산기획팀'                     # 시험용 엑셀의 예산관리팀('생산기획')과 같은 팀
     for name, value in perms.items():
         setattr(profile, name, value)
     profile.save()
@@ -256,6 +257,43 @@ class BudgetTests(TestCase):
         self.client.post(target, {'line': supplies.pk, 'amount': '0'})
         supplies.refresh_from_db()
         self.assertEqual((supplies.saving_target, supplies.target_kind, supplies.target_rate), (0, '', 0))
+
+    def test_people_see_and_enter_only_their_own_team(self):
+        self.upload()
+        line = self.line('일반소모품')
+        other = person('other', can_budget_view=True, can_budget_edit=True, department='영업팀')
+        nobody = person('nobody', can_budget_view=True, can_budget_edit=True, department='')
+        boss = User.objects.create_superuser('boss', 'boss@example.com', 'x')
+        BudgetLine.objects.create(year=2027, team='영업', account_name='접대비', item_name='접대비', detail1='영업접대', plan=[50000] * 12)
+
+        page = self.client.get(self.url, {'year': 2027})                     # 생산기획팀 사람: 영업 예산은 안 보인다
+        self.assertContains(page, '일반소모품')
+        self.assertNotContains(page, '영업접대')
+        self.assertEqual(page.context['report']['total']['budget'], 300000 * 12 + 100000 * 12)
+        self.assertNotContains(self.client.get(self.url, {'year': 2027, 'team': '영업'}), '영업접대')   # 주소로 팀을 바꿔도 안 된다
+
+        self.client.force_login(other)                                       # 영업팀 사람: 자기 팀만, 남의 줄은 못 건드린다
+        page = self.client.get(self.url, {'year': 2027})
+        self.assertContains(page, '영업접대')
+        self.assertNotContains(page, '일반소모품')
+        refused = self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-02-01', 'amount': '1000'}, follow=True)
+        self.assertContains(refused, '다른 팀 예산입니다')
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '1000'})
+        self.client.post(reverse('material:budget_close'), {'line': line.pk})
+        self.assertContains(self.upload(), '다른 팀 예산이 들어 있는 파일입니다')
+        line.refresh_from_db()
+        self.assertEqual((BudgetSpend.objects.count(), line.saving_target, line.closed_at), (0, 0, None))
+
+        self.client.force_login(nobody)                                      # 부서가 없는 사람: 아무 예산도 안 보인다
+        page = self.client.get(self.url, {'year': 2027})
+        self.assertContains(page, '내 계정에 부서가 없어')
+        self.assertNotContains(page, '일반소모품')
+
+        self.client.force_login(boss)                                        # 관리자: 모든 팀
+        page = self.client.get(self.url, {'year': 2027})
+        self.assertContains(page, '일반소모품')
+        self.assertContains(page, '영업접대')
+        self.assertEqual(page.context['teams'], ['생산기획', '영업'])
 
     def test_only_permitted_people_get_in(self):
         self.upload()

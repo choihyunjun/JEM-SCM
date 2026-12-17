@@ -11,6 +11,8 @@
   마감한 줄은 잔액이 0이고 사용 입력·수정·절감 목표 변경이 막힌다(마감 취소 후 가능). 확정액이 목표에 못 미치면 '절감 미달'.
 - 엑셀의 '예산관리제외항목'(사내소사장 잡급, 외주가공비 등)은 아래에 따로 묶고 위 합계에는 넣지 않는다.
 - 금액은 모두 원 단위 정수다. 엑셀의 소수는 반올림한다.
+- 본인 팀 예산만 보이고 입력된다. 사용자 부서와 엑셀의 '예산관리팀'을 견준다('생산기획팀' = '생산기획').
+  관리자(최고 관리자, '관리자' 권한 묶음)만 모든 팀을 본다.
 """
 import re
 from datetime import date, datetime
@@ -27,6 +29,7 @@ from django.views.decorators.http import require_POST
 
 from orders.access import has_permission
 from orders.decorators import wms_permission_required
+from orders.models import UserProfile
 from .models import BudgetLine, BudgetSpend
 
 VIEW, EDIT = 'can_budget_view', 'can_budget_edit'
@@ -44,6 +47,32 @@ MAX_UPLOAD = 5 * 1024 * 1024
 
 class BudgetFileError(Exception):
     pass
+
+
+OTHER_TEAM_NOTE = '다른 팀 예산입니다. 본인 팀 예산만 다룰 수 있습니다.'
+
+
+def team_key(name):
+    """팀 이름을 견줄 때 쓰는 모양: 띄어쓰기와 끝의 '팀'을 뗀다 ('생산기획팀' = '생산기획')."""
+    name = re.sub(r'\s+', '', name or '')
+    return name[:-1] if name.endswith('팀') else name
+
+
+def sees_all(user):
+    profile = getattr(user, 'profile', None)
+    return bool(user.is_superuser or (profile and profile.role == UserProfile.ROLE_ADMIN))
+
+
+def own_key(user):
+    """이 사람이 다룰 수 있는 팀. None이면 모든 팀(관리자), 빈 글자면 부서가 없어 아무 팀도 아님."""
+    if sees_all(user):
+        return None
+    return team_key(getattr(getattr(user, 'profile', None), 'department', '') or '')
+
+
+def may_touch(user, line):
+    key = own_key(user)
+    return key is None or (key != '' and team_key(line.team) == key)
 
 
 def _text(value):
@@ -232,10 +261,15 @@ def _groups(rows, month_now):
     return groups
 
 
-def build_report(year, team='', today=None):
-    """그 해 예산 현황. 줄마다 기초 예산·절감 목표·실행 예산·집행액·잔액·상태와 월별 예산/실적."""
+def build_report(year, team='', today=None, teams=None):
+    """그 해 예산 현황. 줄마다 기초 예산·절감 목표·실행 예산·집행액·잔액·상태와 월별 예산/실적.
+
+    teams를 주면 그 팀들만 본다(본인 팀만 보는 사람). team은 그 안에서 한 팀을 고른 것.
+    """
     month_now = base_month(year, today)
     lines = BudgetLine.objects.filter(year=year)
+    if teams is not None:
+        lines = lines.filter(team__in=teams)
     if team:
         lines = lines.filter(team=team)
     lines = list(lines.order_by('excluded', 'team', 'seq', 'id'))
@@ -282,8 +316,11 @@ def build_report(year, team='', today=None):
     }
 
 
-def _years():
-    return sorted(set(BudgetLine.objects.values_list('year', flat=True)), reverse=True)
+def _years(user=None):
+    """예산이 있는 연도. user를 주면 그 사람이 볼 수 있는 팀의 연도만."""
+    key = own_key(user) if user is not None else None
+    found = BudgetLine.objects.values_list('year', 'team').distinct()
+    return sorted({year for year, team in found if key is None or (key and team_key(team) == key)}, reverse=True)
 
 
 def _pick_year(request, years):
@@ -317,13 +354,18 @@ def _amount(text):
 
 @wms_permission_required(VIEW, EDIT)
 def budget(request):
-    years = _years()
+    years = _years(request.user)
     year = _pick_year(request, years)
+    key = own_key(request.user)
     teams = sorted(set(BudgetLine.objects.filter(year=year).values_list('team', flat=True)))
+    if key is not None:      # 관리자가 아니면 본인 팀만
+        teams = [name for name in teams if key and team_key(name) == key]
     team = request.GET.get('team', '')
     team = team if team in teams else ''
-    report = build_report(year, team)
+    report = build_report(year, team, teams=None if key is None else teams)
     spends = BudgetSpend.objects.filter(line__year=year).select_related('line', 'user', 'user__profile')
+    if key is not None:
+        spends = spends.filter(line__team__in=teams)
     if team:
         spends = spends.filter(line__team=team)
     today = timezone.localdate()
@@ -335,6 +377,7 @@ def budget(request):
         'default_day': (today if today.year == year else date(year, 1, 1)).isoformat(),
         'has_lines': bool(report['managed'] or report['excluded']),
         'open_line': request.GET.get('open', ''),
+        'own_only': key is not None, 'own_department': getattr(getattr(request.user, 'profile', None), 'department', '') or '',
     })
 
 
@@ -342,7 +385,7 @@ def budget(request):
 @wms_permission_required(EDIT)
 def budget_upload(request):
     file = request.FILES.get('file')
-    year = _pick_year(request, _years())
+    year = _pick_year(request, _years(request.user))
     if not file:
         messages.error(request, '올릴 엑셀 파일을 골라 주세요.')
         return _back(year)
@@ -353,6 +396,10 @@ def budget_upload(request):
         year, rows = parse_budget(file)
     except BudgetFileError as error:
         messages.error(request, str(error))
+        return _back(year)
+    key = own_key(request.user)
+    if key is not None and any(not key or team_key(row['team']) != key for row in rows):
+        messages.error(request, '다른 팀 예산이 들어 있는 파일입니다. 본인 팀 예산만 올릴 수 있습니다.')
         return _back(year)
     done = apply_budget(year, rows)
     note = f"{year}년 예산 {done['made'] + done['changed']}줄을 올렸습니다 (새로 {done['made']}, 바뀜 {done['changed']}, 지움 {done['removed']})."
@@ -368,6 +415,9 @@ def budget_spend(request):
     """사용 금액을 넣는다. spend(이미 넣은 내역 번호)가 오면 그 내역을 고친다."""
     spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=request.POST['spend']) if request.POST.get('spend') else None
     line = spend.line if spend else get_object_or_404(BudgetLine, pk=request.POST.get('line'))
+    if not may_touch(request.user, line):
+        messages.error(request, OTHER_TEAM_NOTE)
+        return _back(line.year)
     if line.closed_at:
         messages.error(request, CLOSED_NOTE)
         return _back(line.year, request.POST.get('tab', ''), line.pk)
@@ -398,6 +448,9 @@ def budget_spend(request):
 def budget_spend_delete(request, pk):
     spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=pk)
     line = spend.line
+    if not may_touch(request.user, line):
+        messages.error(request, OTHER_TEAM_NOTE)
+        return _back(line.year)
     if line.closed_at:
         messages.error(request, CLOSED_NOTE)
         return _back(line.year, request.POST.get('tab', 'spend'), line.pk)
@@ -416,6 +469,9 @@ def budget_target(request):
     budget_sum = sum(line.plan or [])
     name = f'{line.item_name} {line.detail1}'.strip()
     rate, lump, month, error = Decimal(0), 0, 0, ''
+    if not may_touch(request.user, line):
+        messages.error(request, OTHER_TEAM_NOTE)
+        return _back(line.year)
     if line.closed_at:
         error = CLOSED_NOTE
     elif kind == RATE:
@@ -460,6 +516,9 @@ def budget_close(request):
     """경비 마감: 그 줄에서 남은 금액(기초 예산 − 집행액)을 절감 확정액으로 굳힌다. action=open이면 마감 취소."""
     line = get_object_or_404(BudgetLine, pk=request.POST.get('line'))
     name = f'{line.item_name} {line.detail1}'.strip()
+    if not may_touch(request.user, line):
+        messages.error(request, OTHER_TEAM_NOTE)
+        return _back(line.year)
     if request.POST.get('action') == 'open':
         if line.closed_at:
             line.closed_at, line.closed_by, line.saved_amount = None, None, 0

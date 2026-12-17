@@ -116,7 +116,7 @@
     </form>
 
     {% if not has_lines %}
-    <div class="bg-empty">{{ year }}년 예산이 없습니다.{% if can_edit %} 예산 엑셀을 올려 주세요.{% endif %}</div>
+    <div class="bg-empty">{% if own_only and not own_department %}내 계정에 부서가 없어 보여 줄 예산이 없습니다. 관리자에게 부서 등록을 요청해 주세요.{% elif own_only %}{{ own_department }} 예산이 없습니다.{% if can_edit %} 예산 엑셀을 올려 주세요.{% endif %}{% else %}{{ year }}년 예산이 없습니다.{% if can_edit %} 예산 엑셀을 올려 주세요.{% endif %}{% endif %}</div>
     {% else %}
     <dl class="bg-band">
         <div><dt>기초 예산</dt><dd>{{ report.total.budget|intcomma }}</dd></div>
