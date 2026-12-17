@@ -3,11 +3,11 @@
     data-label="{{ r.line.account_name }} › {{ r.line.item_name }}{% if r.line.detail1 %} › {{ r.line.detail1 }}{% endif %}"
     data-search="{{ r.line.account_no }} {{ r.line.account_name|lower }} {{ r.line.item_no }} {{ r.line.item_name|lower }} {{ r.line.detail1|lower }} {{ r.line.detail2|lower }}">
     <td class="c no">{{ r.line.account_no }}</td>
-    <td>{{ r.line.account_name }}</td>
+    <td class="acc">{{ r.line.account_name }}</td>
     <td>{{ r.line.item_name }}</td>
     <td class="nm" title="{{ r.line.detail1 }}{% if r.line.detail2 %} / {{ r.line.detail2 }}{% endif %}">{{ r.line.detail1 }}{% if r.line.detail2 %}<span class="sub"> {{ r.line.detail2 }}</span>{% endif %}</td>
     <td class="n">{{ r.budget|intcomma }}</td>
-    <td class="n"{% if r.target_note %} title="{{ r.target_note }}"{% endif %}>{% if r.target_note %}<span class="sub">{{ r.target_short }} </span>{% endif %}{% if r.target %}{{ r.target|intcomma }}{% endif %}</td>
+    <td class="n{% if r.target %} b{% endif %}"{% if r.target_note %} title="{{ r.target_note }}"{% endif %}>{% if r.target_note %}<span class="sub">{{ r.target_short }} </span>{% endif %}{% if r.target %}{{ r.target|intcomma }}{% endif %}</td>
     <td class="n">{{ r.working|intcomma }}</td>
     <td class="n">{% if r.used %}{{ r.used|intcomma }}{% endif %}</td>
     <td class="n b{% if r.left < 0 %} neg{% endif %}">{{ r.left_text }}</td>

@@ -38,8 +38,8 @@
     .bg .bg-t .n { text-align: right; font-variant-numeric: tabular-nums; } .bg .bg-t .c { text-align: center; } .bg .bg-t .b { font-weight: 600; }
     .bg .bg-t td.no { color: #94a3b8; font-variant-numeric: tabular-nums; } .bg .bg-t td.nm { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
     .bg .bg-t .sub { color: var(--bg-muted); font-size: .74rem; } .bg .bg-t .neg { color: var(--bg-danger); }
-    .bg .bg-t td.st { font-size: .75rem; color: var(--bg-muted); } .bg .bg-t td.st.bad { color: var(--bg-danger); font-weight: 600; } .bg .bg-t td.st.warn { color: var(--bg-warning); font-weight: 600; } .bg .bg-t td.st.ok { color: var(--erp-success, #15803d); font-weight: 600; } .bg .bg-t td.st .n { font-weight: 400; color: var(--bg-ink); } .bg .bg-t td.st { line-height: 1.25; }
-    .bg .bg-t tr.bg-row { cursor: pointer; } .bg .bg-t tr.bg-row:hover td { background: #f8fafc; }
+    .bg .bg-t td.st { font-size: .78rem; color: var(--bg-ink); } .bg .bg-t td.st.bad { color: var(--bg-danger); font-weight: 600; } .bg .bg-t td.st.warn { color: var(--bg-warning); font-weight: 600; } .bg .bg-t td.st.ok { color: var(--erp-success, #15803d); font-weight: 600; } .bg .bg-t td.st .n { font-weight: 400; color: var(--bg-ink); } .bg .bg-t td.st { line-height: 1.25; }
+    .bg .bg-t tr.bg-row { cursor: pointer; } .bg .bg-t tr.bg-row:hover td, .bg .bg-t tr.bg-row:hover td.act { background: #eef2f7; }
     .bg .bg-t tr.bg-row.on td { background: #fffbeb; border-top: 1px solid #f59e0b; border-bottom: 1px solid #f59e0b; }
     .bg .bg-t tr.bg-row:focus-visible { outline: 2px solid #1f2937; outline-offset: -2px; }
     .bg .bg-t tr.bg-row.dim td { color: #94a3b8; }
@@ -62,6 +62,12 @@
     .bg.bg-hide-blank tr.dim, .bg.bg-hide-blank tr.dim + tr.bg-detail { display: none; } .bg.bg-searching tr.subt, .bg.bg-searching tr.tot { display: none; }
     .bg .bg-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 6px 16px; border-top: 1px solid var(--bg-line); font-size: .72rem; color: var(--bg-muted); }
     .bg .bg-empty { padding: 40px; text-align: center; color: var(--bg-muted); }
+    /* 장부의 눈길 순서: 숫자가 먼저, 단추는 그 줄에 손이 갔을 때만 진하게. 같은 계정이 이어지면 첫 줄만 진하게 */
+    .bg .bg-t td.act .bg-btn, .bg .bg-t td.act .bg-btn.dark { background: #fff; border-color: #e2e8f0; color: #64748b; font-weight: 400; }
+    .bg .bg-t tr.bg-row:hover td.act .bg-btn, .bg .bg-t tr.bg-row.on td.act .bg-btn, .bg .bg-t tr.bg-row:focus-within td.act .bg-btn { border-color: #94a3b8; color: var(--bg-ink); }
+    .bg .bg-t tr.bg-row:hover td.act .bg-btn.dark, .bg .bg-t tr.bg-row.on td.act .bg-btn.dark, .bg .bg-t tr.bg-row:focus-within td.act .bg-btn.dark { background: #1f2937; border-color: #1f2937; color: #fff; font-weight: 600; }
+    .bg .bg-t td.act .bg-btn:hover { background: var(--bg-soft); } .bg .bg-t td.act .bg-btn.dark:hover { background: #000; }
+    .bg .bg-t td.no.head { color: #475569; } .bg .bg-t td.acc.head { font-weight: 600; } .bg .bg-t td.acc.rep { color: #94a3b8; }
     /* 월별 표: 항목마다 예산·실적(·차이) 줄 */
     .bg table.bg-m td, .bg table.bg-m th { padding: 5px 7px; } .bg table.bg-m td.nm { max-width: 240px; }
     .bg table.bg-m th.now { background: #fde68a; } .bg table.bg-m td.now { background: #fffbeb; }
@@ -317,8 +323,19 @@
             const hidden = root.classList.contains('bg-hide-blank');
             none.classList.toggle('d-none', Array.from(pane.querySelectorAll('tr.bg-row')).some(row => !row.classList.contains('d-none') && !(hidden && row.classList.contains('dim'))));
         });
+        // 장부: 같은 계정이 이어지면 보이는 첫 줄만 진하게, 나머지는 옅게
+        let before = null;
+        const hideBlank = root.classList.contains('bg-hide-blank');
+        root.querySelectorAll('[data-pane=""] .bg-t > tbody > tr').forEach(row => {
+            if (!row.classList.contains('bg-row')) { if (row.classList.contains('sect') || row.classList.contains('tot')) before = null; return; }
+            if (row.classList.contains('d-none') || (hideBlank && row.classList.contains('dim'))) return;
+            const account = row.children[1], same = account.textContent === before;
+            account.classList.toggle('rep', same); account.classList.toggle('head', !same); row.children[0].classList.toggle('head', !same);
+            before = account.textContent;
+        });
     }
     if (q) {
+        apply();
         q.addEventListener('input', apply);
         q.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
     }
