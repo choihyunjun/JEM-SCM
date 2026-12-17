@@ -9,6 +9,7 @@ from . import order_backlog
 from . import shipping_spread
 from . import overseas_orders
 from . import budget
+from . import budget_links
 from . import meetings
 from . import molding_parts
 from . import meeting_files
@@ -257,6 +258,7 @@ urlpatterns = [
     path('portal/budget/spend/<int:pk>/delete/', budget.budget_spend_delete, name='budget_spend_delete'),
     path('portal/budget/target/', budget.budget_target, name='budget_target'),
     path('portal/budget/close/', budget.budget_close, name='budget_close'),
+    path('portal/budget/links/', budget_links.budget_links, name='budget_links'),
     path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
     path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
     path('portal/meetings/tasks/', meeting_items.meeting_my_tasks, name='meeting_my_tasks'),

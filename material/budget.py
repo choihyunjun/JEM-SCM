@@ -12,6 +12,7 @@
 - 엑셀의 '예산관리제외항목'(사내소사장 잡급, 외주가공비 등)은 아래에 따로 묶고 위 합계에는 넣지 않는다.
 - 금액은 모두 원 단위 정수다. 엑셀의 소수는 반올림한다.
 - 본인 팀 예산만 보이고 입력된다. 사용자 부서와 엑셀의 '예산관리팀'을 견준다('생산기획팀' = '생산기획').
+  이름이 다른 팀은 관리자가 [부서 연결]에서 부서나 사람을 이어 준다(budget_links.py).
   관리자(최고 관리자, '관리자' 권한 묶음)만 모든 팀을 본다.
 """
 import re
@@ -30,7 +31,7 @@ from django.views.decorators.http import require_POST
 from orders.access import has_permission
 from orders.decorators import wms_permission_required
 from orders.models import UserProfile
-from .models import BudgetLine, BudgetSpend
+from .models import BudgetLine, BudgetSpend, BudgetTeamLink
 
 VIEW, EDIT = 'can_budget_view', 'can_budget_edit'
 OVER, MISSED, WITHIN, SAVED = '예산 초과', '절감 미달', '목표 이내', '절감 확정'
@@ -63,16 +64,24 @@ def sees_all(user):
     return bool(user.is_superuser or (profile and profile.role == UserProfile.ROLE_ADMIN))
 
 
-def own_key(user):
-    """이 사람이 다룰 수 있는 팀. None이면 모든 팀(관리자), 빈 글자면 부서가 없어 아무 팀도 아님."""
+def team_filter(user):
+    """이 사람이 다룰 수 있는 팀인지 가리는 함수. None이면 모든 팀(관리자).
+
+    이름이 같은 팀, 관리자가 그 사람 부서에 이어 준 팀, 그 사람에게 직접 이어 준 팀을 본다.
+    """
     if sees_all(user):
         return None
-    return team_key(getattr(getattr(user, 'profile', None), 'department', '') or '')
+    key = team_key(getattr(getattr(user, 'profile', None), 'department', '') or '')
+    linked = set()
+    for link in BudgetTeamLink.objects.prefetch_related('users'):
+        if (key and key in {team_key(name) for name in link.department_list()}) or any(person.pk == user.pk for person in link.users.all()):
+            linked.add(link.team)
+    return lambda team: bool((key and team_key(team) == key) or team in linked)
 
 
 def may_touch(user, line):
-    key = own_key(user)
-    return key is None or (key != '' and team_key(line.team) == key)
+    mine = team_filter(user)
+    return mine is None or mine(line.team)
 
 
 def _text(value):
@@ -322,9 +331,14 @@ def build_report(year, team='', today=None, teams=None):
 
 def _years(user=None):
     """예산이 있는 연도. user를 주면 그 사람이 볼 수 있는 팀의 연도만."""
-    key = own_key(user) if user is not None else None
+    mine = team_filter(user) if user is not None else None
     found = BudgetLine.objects.values_list('year', 'team').distinct()
-    return sorted({year for year, team in found if key is None or (key and team_key(team) == key)}, reverse=True)
+    return sorted({year for year, team in found if mine is None or mine(team)}, reverse=True)
+
+
+def _link_rows():
+    from .budget_links import link_rows       # budget_links가 이 파일을 쓰므로 여기서 부른다
+    return link_rows()
 
 
 def _pick_year(request, years):
@@ -360,15 +374,15 @@ def _amount(text):
 def budget(request):
     years = _years(request.user)
     year = _pick_year(request, years)
-    key = own_key(request.user)
+    mine = team_filter(request.user)
     teams = sorted(set(BudgetLine.objects.filter(year=year).values_list('team', flat=True)))
-    if key is not None:      # 관리자가 아니면 본인 팀만
-        teams = [name for name in teams if key and team_key(name) == key]
+    if mine is not None:      # 관리자가 아니면 본인 팀과 이어 받은 팀만
+        teams = [name for name in teams if mine(name)]
     team = request.GET.get('team', '')
     team = team if team in teams else ''
-    report = build_report(year, team, teams=None if key is None else teams)
+    report = build_report(year, team, teams=None if mine is None else teams)
     spends = BudgetSpend.objects.filter(line__year=year).select_related('line', 'user', 'user__profile')
-    if key is not None:
+    if mine is not None:
         spends = spends.filter(line__team__in=teams)
     if team:
         spends = spends.filter(line__team=team)
@@ -381,7 +395,8 @@ def budget(request):
         'default_day': (today if today.year == year else date(year, 1, 1)).isoformat(),
         'has_lines': bool(report['managed'] or report['excluded']),
         'open_line': request.GET.get('open', ''),
-        'own_only': key is not None, 'own_department': getattr(getattr(request.user, 'profile', None), 'department', '') or '',
+        'link_rows': _link_rows() if mine is None else None,
+        'own_only': mine is not None, 'own_department': getattr(getattr(request.user, 'profile', None), 'department', '') or '',
     })
 
 
@@ -401,8 +416,8 @@ def budget_upload(request):
     except BudgetFileError as error:
         messages.error(request, str(error))
         return _back(year)
-    key = own_key(request.user)
-    if key is not None and any(not key or team_key(row['team']) != key for row in rows):
+    mine = team_filter(request.user)
+    if mine is not None and any(not mine(row['team']) for row in rows):
         messages.error(request, '다른 팀 예산이 들어 있는 파일입니다. 본인 팀 예산만 올릴 수 있습니다.')
         return _back(year)
     done = apply_budget(year, rows)

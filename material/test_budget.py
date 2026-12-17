@@ -314,3 +314,42 @@ class BudgetTests(TestCase):
         self.client.post(reverse('material:budget_upload'), {'file': workbook(rows=ROWS[:1])})
         line.refresh_from_db()
         self.assertEqual((BudgetSpend.objects.count(), line.saving_target, BudgetLine.objects.count()), (0, 0, 4))
+
+    def test_admin_links_a_differently_named_team_to_a_department_or_a_person(self):
+        self.upload()
+        molding = BudgetLine.objects.create(year=2027, team='생산2(성형)', account_name='수선비', item_name='수선비', detail1='성형기수리', plan=[70000] * 12)
+        molder = person('molder', can_budget_view=True, can_budget_edit=True, department='성형팀')
+        chief = person('chief', can_budget_view=True, can_budget_edit=True, department='임원실')
+        boss = User.objects.create_superuser('boss2', 'boss2@example.com', 'x')
+        links = reverse('material:budget_links')
+        spend = lambda: self.client.post(reverse('material:budget_spend'), {'line': molding.pk, 'used_on': '2027-02-01', 'amount': '1000'}, follow=True)
+
+        self.client.force_login(molder)                                      # 이름이 달라 아직 안 보인다
+        self.assertNotContains(self.client.get(self.url, {'year': 2027}), '성형기수리')
+        self.assertNotContains(self.client.get(self.url, {'year': 2027}), 'id="bgLinks"')
+        self.assertEqual(self.client.post(links, {'team': ['생산2(성형)'], 'dept_0': ['성형팀']}).status_code, 403)   # 관리자만 바꾼다
+        spend()
+        self.assertEqual(BudgetSpend.objects.count(), 0)
+
+        self.client.force_login(boss)                                        # 관리자가 부서와 사람을 이어 준다
+        page = self.client.get(self.url, {'year': 2027})
+        self.assertContains(page, 'id="bgLinks"')
+        teams = [row['team'] for row in page.context['link_rows']]
+        self.assertEqual(teams, ['생산2(성형)', '생산기획'])
+        self.client.post(links, {'team': teams, 'dept_0': ['성형팀', '없는부서'], 'user_0': [str(chief.pk), '999999'], 'year': '2027'})
+        row = self.client.get(self.url, {'year': 2027}).context['link_rows'][0]
+        self.assertEqual([d['name'] for d in row['departments'] if d['on']], ['성형팀'])
+        self.assertEqual([p['id'] for p in row['people'] if p['on']], [chief.pk])
+
+        for user in (molder, chief):                                         # 부서로 이은 사람, 따로 지정한 사람 모두 보고 넣는다
+            self.client.force_login(user)
+            page = self.client.get(self.url, {'year': 2027})
+            self.assertContains(page, '성형기수리')
+            self.assertNotContains(page, '일반소모품')
+            spend()
+        self.assertEqual(BudgetSpend.objects.filter(line=molding).count(), 2)
+
+        self.client.force_login(boss)                                        # 연결을 지우면 다시 안 보인다
+        self.client.post(links, {'team': teams})
+        self.client.force_login(molder)
+        self.assertNotContains(self.client.get(self.url, {'year': 2027}), '성형기수리')

@@ -95,12 +95,21 @@
     .bg-modal .hint { font-size: .78rem; color: #6b7280; margin-top: 6px; }
     .bg-modal #bgKind .btn { background: #fff; border-color: #cbd5e1; color: #374151; box-shadow: none; }
     .bg-modal #bgKind .btn.active { background: #1f2937; border-color: #1f2937; color: #fff; font-weight: 600; }
+    #bgLinks .modal-body { padding: 0; max-height: 68vh; overflow: auto; } #bgLinks table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+    #bgLinks th { position: sticky; top: 0; z-index: 1; background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 6px 12px; font-size: .75rem; font-weight: 600; color: #334155; text-align: left; white-space: nowrap; }
+    #bgLinks td { border-bottom: 1px solid #e2e8f0; padding: 6px 12px; vertical-align: top; } #bgLinks td.t { font-weight: 600; white-space: nowrap; width: 170px; } #bgLinks td.p { width: 30%; border-left: 1px solid #e2e8f0; }
+    #bgLinks .chips { display: flex; flex-wrap: wrap; gap: 4px; } #bgLinks .chips label { margin: 0; cursor: pointer; } #bgLinks .chips input { position: absolute; opacity: 0; width: 0; height: 0; }
+    #bgLinks .chips span { display: inline-block; border: 1px solid #cbd5e1; background: #fff; padding: 1px 8px; font-size: .76rem; color: #64748b; line-height: 1.6; }
+    #bgLinks .chips input:checked + span { background: #1f2937; border-color: #1f2937; color: #fff; } #bgLinks .chips input:focus-visible + span { outline: 2px solid #1f2937; outline-offset: 1px; }
+    #bgLinks .chips label.auto span { background: #e2e8f0; border-color: #cbd5e1; color: #334155; cursor: default; } #bgLinks .chips span.sub { border: 0; padding: 0; background: transparent; color: #94a3b8; } #bgLinks .chips input:checked + span .sub { color: #cbd5e1; }
+    #bgLinks .chips span.none { border: 0; padding: 0; color: #94a3b8; } #bgLinks .modal-footer .hint { margin: 0 auto 0 0; }
 </style>
 
 <div class="bg bg-hide-blank container-fluid" id="bgRoot" style="max-width: 100%;">
 <div class="bg-sheet">
     <div class="bg-title">
         <div><h1>예산 관리</h1><span class="crumb">업무포털 · 경영관리</span></div>
+        {% if link_rows is not None %}<button type="button" class="bg-btn" data-bs-toggle="modal" data-bs-target="#bgLinks"><i class="bi bi-diagram-3"></i>부서 연결</button>{% endif %}
         {% if can_edit %}<button type="button" class="bg-btn" data-bs-toggle="modal" data-bs-target="#bgUpload"><i class="bi bi-upload"></i>예산 엑셀 올리기</button>{% endif %}
     </div>
 
@@ -231,6 +240,34 @@
     {% endif %}
 </div>
 </div>
+
+{% if link_rows is not None %}
+<div class="modal fade bg-modal" id="bgLinks" tabindex="-1" aria-labelledby="bgLinksTitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <form class="modal-content" method="post" action="{% url 'material:budget_links' %}">{% csrf_token %}
+            <input type="hidden" name="year" value="{{ year }}">
+            <div class="modal-header"><h5 class="modal-title" id="bgLinksTitle">부서 연결</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
+            <div class="modal-body">
+                {% if link_rows %}
+                <table>
+                    <thead><tr><th>예산관리팀</th><th>볼 수 있는 부서</th><th>따로 지정한 사람</th></tr></thead>
+                    <tbody>
+                    {% for row in link_rows %}
+                    <tr>
+                        <td class="t">{{ row.team }}<input type="hidden" name="team" value="{{ row.team }}"></td>
+                        <td><div class="chips">{% for d in row.departments %}{% if d.auto %}<label class="auto" title="이름이 같아 자동으로 봅니다"><span>{{ d.name }}</span></label>{% else %}<label><input type="checkbox" name="dept_{{ forloop.parentloop.counter0 }}" value="{{ d.name }}"{% if d.on %} checked{% endif %}><span>{{ d.name }}</span></label>{% endif %}{% endfor %}</div></td>
+                        <td class="p"><div class="chips">{% for p in row.people %}<label><input type="checkbox" name="user_{{ forloop.parentloop.counter0 }}" value="{{ p.id }}"{% if p.on %} checked{% endif %}><span>{{ p.name }}{% if p.department %} <span class="sub">{{ p.department }}</span>{% endif %}</span></label>{% empty %}<span class="none">예산 권한이 있는 직원이 없습니다</span>{% endfor %}</div></td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}<div class="bg-empty">예산 엑셀을 먼저 올려 주세요.</div>{% endif %}
+            </div>
+            <div class="modal-footer"><span class="hint">회색은 이름이 같아 자동으로 보는 부서 · 부서를 고르면 그 부서 전원, 사람을 고르면 그 사람만</span><button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">닫기</button><button type="submit" class="btn btn-sm btn-primary">저장</button></div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 {% if can_edit %}
 <div class="modal fade bg-modal" id="bgUpload" tabindex="-1" aria-labelledby="bgUploadTitle" aria-hidden="true">

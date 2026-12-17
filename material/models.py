@@ -2320,6 +2320,24 @@ class BudgetLine(models.Model):
         return f"{self.year} {self.team} {self.item_name} {self.detail1}".strip()
 
 
+class BudgetTeamLink(models.Model):
+    """엑셀의 예산관리팀을 볼 수 있는 계정 부서와 사람. 이름이 같은 부서는 여기 없어도 본다."""
+    team = models.CharField("예산관리팀", max_length=100, unique=True)
+    departments = models.TextField("볼 수 있는 계정 부서(줄마다 하나)", blank=True, default='')
+    users = models.ManyToManyField(User, blank=True, related_name='+', verbose_name="볼 수 있는 사람")
+
+    class Meta:
+        verbose_name = "예산 부서 연결"
+        verbose_name_plural = "예산 부서 연결"
+        ordering = ['team']
+
+    def __str__(self):
+        return self.team
+
+    def department_list(self):
+        return [name.strip() for name in self.departments.splitlines() if name.strip()]
+
+
 class BudgetSpend(models.Model):
     """예산 항목에서 쓴 금액 한 건."""
     line = models.ForeignKey(BudgetLine, on_delete=models.CASCADE, related_name='spends', verbose_name="예산 항목")
