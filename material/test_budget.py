@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from orders.models import UserProfile
-from .budget import MISSED, OVER, WITHIN, build_report, status_of
+from .budget import MISSED, OVER, SAVED, WITHIN, build_report, status_of
 from .models import BudgetLine, BudgetSpend
 
 HEAD = ['구분', '자금코드', '계정NO', '계정명', '세목NO', '세목명', '세부항목-1', '세부항목-2', '예산관리본부', '예산관리팀']
@@ -183,6 +183,79 @@ class BudgetTests(TestCase):
         self.assertEqual(BudgetLine.objects.count(), 4)
         self.upload(rows=changed[:2])
         self.assertFalse(BudgetLine.objects.filter(detail1='AI 구독').exists())   # 사용 내역이 없는 줄은 지운다
+
+    def test_closing_a_line_confirms_what_is_left_as_saving(self):
+        self.upload()
+        line = self.line('ERP서버임대')                                        # 기초 예산 1,200,000
+        close = reverse('material:budget_close')
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '1,200,000'})   # 전액 절감
+        response = self.client.post(close, {'line': line.pk}, follow=True)
+        self.assertContains(response, '절감 확정 1,200,000원')
+        row = self.row('ERP서버임대')
+        self.assertEqual((row['closed'], row['saved'], row['left'], row['status']), (True, 1200000, 0, SAVED))
+        self.assertEqual(self.line('ERP서버임대').closed_by, self.editor)
+        self.assertEqual(response.context['report']['total']['saved'], 1200000)
+        self.assertNotContains(response, f'data-line="{line.pk}" data-budget="1200000" data-target="1200000" data-left="1200000"')
+
+        # 마감한 줄은 사용 입력·절감 목표 변경이 막힌다
+        refused = self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-02-01', 'amount': '1000'}, follow=True)
+        self.assertContains(refused, '마감한 줄입니다')
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '0'})
+        self.assertEqual((BudgetSpend.objects.count(), self.line('ERP서버임대').saving_target), (0, 1200000))
+
+        # 마감 취소하면 다시 넣을 수 있다
+        self.client.post(close, {'line': line.pk, 'action': 'open'})
+        row = self.row('ERP서버임대')
+        self.assertEqual((row['closed'], row['saved'], row['left']), (False, 0, 0))
+        self.client.post(reverse('material:budget_target'), {'line': line.pk, 'amount': '500,000'})
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-02-01', 'amount': '900,000'})
+
+        # 일부만 쓰고 마감: 남은 300,000이 확정액, 목표 500,000에는 못 미침. 넣은 내역도 못 고친다
+        self.client.post(close, {'line': line.pk})
+        row = self.row('ERP서버임대')
+        self.assertEqual((row['saved'], row['left'], row['status']), (300000, 0, MISSED))
+        spend = BudgetSpend.objects.get()
+        self.client.post(reverse('material:budget_spend'), {'spend': spend.pk, 'used_on': '2027-02-01', 'amount': '1'})
+        self.client.post(reverse('material:budget_spend_delete', args=[spend.pk]))
+        self.assertEqual(BudgetSpend.objects.get().amount, 900000)
+
+    def test_saving_target_by_rate_or_lump_sum(self):
+        self.upload()
+        target = reverse('material:budget_target')
+        supplies, server = self.line('일반소모품'), self.line('ERP서버임대')   # 기초 예산 3,600,000 / 1,200,000
+
+        # 비율: 기초 예산의 2.5%
+        self.client.post(target, {'line': supplies.pk, 'kind': 'RATE', 'rate': '2.5'})
+        row = self.row('일반소모품')
+        self.assertEqual((row['target'], row['working'], row['target_note']), (90000, 3510000, '2.5%'))
+        self.assertEqual(row['months'][0]['plan'], 300000)                    # 월별 예산은 그대로
+
+        # 일시납: 다달이 100,000씩 낼 것을 3월에 1,000,000으로 한 번에 → 200,000 절감, 예산은 3월 한 칸에
+        response = self.client.post(target, {'line': server.pk, 'kind': 'LUMP', 'lump': '1,000,000', 'lump_month': '3'}, follow=True)
+        self.assertContains(response, '일시납 3월')
+        row = self.row('ERP서버임대')
+        self.assertEqual((row['target'], row['working'], row['plan_total']), (200000, 1000000, 1000000))
+        self.assertEqual([month['plan'] for month in row['months']], [0, 0, 1000000] + [0] * 9)
+        self.client.post(reverse('material:budget_spend'), {'line': server.pk, 'used_on': '2027-03-10', 'amount': '1,000,000'})
+        row = self.row('ERP서버임대')
+        self.assertEqual((row['left'], row['status'], row['cells'][2]['over']), (0, WITHIN, False))
+
+        # 틀린 값은 받지 않는다
+        for data in ({'kind': 'RATE', 'rate': '0'}, {'kind': 'RATE', 'rate': '101'}, {'kind': 'RATE', 'rate': 'abc'},
+                     {'kind': 'LUMP', 'lump': '2,000,000', 'lump_month': '3'}, {'kind': 'LUMP', 'lump': '500,000', 'lump_month': '13'},
+                     {'kind': 'LUMP', 'lump': '', 'lump_month': '3'}):
+            self.client.post(target, {'line': server.pk, **data})
+        self.assertEqual((self.line('ERP서버임대').saving_target, self.line('ERP서버임대').lump_month), (200000, 3))
+
+        # 예산을 다시 올리면 비율·일시납 목표는 새 예산으로 다시 계산된다
+        self.upload(rows=[ROWS[0], ROWS[1][:8] + (600000,), ROWS[2], ROWS[3][:8] + (150000,)])
+        self.assertEqual(self.line('일반소모품').saving_target, 180000)          # 7,200,000 × 2.5%
+        self.assertEqual(self.line('ERP서버임대').saving_target, 800000)         # 1,800,000 − 1,000,000
+
+        # 금액 방식으로 0을 넣으면 방식도 함께 지워진다
+        self.client.post(target, {'line': supplies.pk, 'amount': '0'})
+        supplies.refresh_from_db()
+        self.assertEqual((supplies.saving_target, supplies.target_kind, supplies.target_rate), (0, '', 0))
 
     def test_only_permitted_people_get_in(self):
         self.upload()

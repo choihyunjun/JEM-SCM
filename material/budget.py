@@ -3,13 +3,18 @@
 - 기초 예산: 「부서별 경비 예산 배포 자료」 엑셀을 올린다. 줄마다 계정·세목·세부항목과 1~12월 금액이 있다.
   같은 연도·팀을 다시 올리면 금액만 엑셀대로 바뀌고, 이미 넣은 사용 내역과 절감 목표는 그대로 둔다.
 - 원가절감 목표: 줄마다 넣는다. 실행 예산 = 기초 예산 − 절감 목표.
+  넣는 방식은 세 가지다. 금액 그대로 / 비율(기초 예산의 몇 %) / 일시납(다달이 낼 돈을 한 번에 내고 깎는 경우. 목표 = 기초 예산 − 일시납 금액).
+  일시납 줄은 월별 표에서 실행 예산을 내는 달 한 칸에 몰아 보여 준다.
 - 남은 예산 = 실행 예산 − 사용 금액.
 - 상태: 사용이 기초 예산을 넘으면 '예산 초과', 절감 목표가 있는데 실행 예산을 넘으면 '절감 미달', 넘지 않으면 '목표 이내'.
+- 경비 마감: 더 쓰지 않기로 한 줄을 마감하면 그때 남은 금액(기초 예산 − 집행액)이 절감 확정액으로 굳는다.
+  마감한 줄은 잔액이 0이고 사용 입력·수정·절감 목표 변경이 막힌다(마감 취소 후 가능). 확정액이 목표에 못 미치면 '절감 미달'.
 - 엑셀의 '예산관리제외항목'(사내소사장 잡급, 외주가공비 등)은 아래에 따로 묶고 위 합계에는 넣지 않는다.
 - 금액은 모두 원 단위 정수다. 엑셀의 소수는 반올림한다.
 """
 import re
 from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 
 import openpyxl
 from django.contrib import messages
@@ -25,7 +30,8 @@ from orders.decorators import wms_permission_required
 from .models import BudgetLine, BudgetSpend
 
 VIEW, EDIT = 'can_budget_view', 'can_budget_edit'
-OVER, MISSED, WITHIN = '예산 초과', '절감 미달', '목표 이내'
+OVER, MISSED, WITHIN, SAVED = '예산 초과', '절감 미달', '목표 이내', '절감 확정'
+RATE, LUMP = 'RATE', 'LUMP'      # 절감 목표 방식 (빈 값은 금액 그대로)
 EXCLUDED_MARK = '예산관리제외'
 COLUMNS = {
     '구분': 'mark', '자금코드': 'fund_code', '계정NO': 'account_no', '계정명': 'account_name',
@@ -106,6 +112,25 @@ def _key(source):
     return (get('account_no'), get('item_no'), get('detail1'), get('detail2'))
 
 
+def target_of(line, budget):
+    """줄의 절감 목표 금액. 비율·일시납은 기초 예산에서 계산한다(예산을 다시 올리면 따라 바뀐다)."""
+    budget = max(budget, 0)
+    if line.target_kind == RATE:
+        return int((Decimal(budget) * line.target_rate / 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    if line.target_kind == LUMP:
+        return max(budget - line.lump_amount, 0)
+    return min(line.saving_target, budget)
+
+
+def target_note(line):
+    """절감 목표 옆에 적는 방식 표시."""
+    if line.target_kind == RATE:
+        return f'{line.target_rate.normalize():f}%'
+    if line.target_kind == LUMP:
+        return f'일시납 {line.lump_month}월'
+    return ''
+
+
 @transaction.atomic
 def apply_budget(year, rows):
     """엑셀 내용을 저장한다. 같은 연도·팀의 줄은 계정·세목·세부항목으로 짝지어 금액만 바꾼다(사용 내역·절감 목표 유지).
@@ -124,11 +149,12 @@ def apply_budget(year, rows):
             for name, value in row.items():
                 setattr(line, name, value)
             line.seq = seq
-            line.saving_target = min(line.saving_target, max(sum(line.plan), 0))
+            line.saving_target = target_of(line, sum(line.plan))
             line.save()
         for line in (line for group in old.values() for line in group):
             if line.spends.exists():
                 line.plan, line.saving_target, line.seq = [0] * 12, 0, 9000 + line.seq
+                line.target_kind, line.target_rate, line.lump_amount, line.lump_month = '', 0, 0, 0
                 line.save()
                 kept += 1
             else:
@@ -178,13 +204,13 @@ def _cells(plan, used, month_now):
 def _texts(row):
     row['rate'] = round(row['used'] * 100 / row['working'], 1) if row['working'] > 0 else None
     row['left_text'] = money(row['left'])
-    row['k'] = {'budget': _thousand(row['budget'], '0'), 'used': _thousand(row['used']), 'target': _thousand(row['target']),      # 월별 표는 천원 단위
-                'left': _thousand(row['left'], '0'), 'gap': _thousand(row['budget'] - row['used'], '0')}
+    row['k'] = {'plan': _thousand(row['plan_total'], '0'), 'used': _thousand(row['used']), 'target': _thousand(row['target']),      # 월별 표는 천원 단위
+                'left': _thousand(row['left'], '0'), 'gap': _thousand(row['plan_total'] - row['used'], '0')}
     return row
 
 
 def _sum(rows, month_now=0):
-    total = {name: sum(row[name] for row in rows) for name in ('budget', 'target', 'working', 'used', 'left')}
+    total = {name: sum(row[name] for row in rows) for name in ('budget', 'target', 'working', 'used', 'left', 'saved', 'plan_total')}
     plan = [sum(row['months'][index]['plan'] for row in rows) for index in range(12)]
     used = [sum(row['months'][index]['used'] for row in rows) for index in range(12)]
     total['cells'] = _cells(plan, used, month_now)
@@ -223,9 +249,20 @@ def build_report(year, team='', today=None):
         used_by_month = monthly.get(line.pk, [0] * 12)
         budget, used = sum(plan), sum(used_by_month)
         working = budget - line.saving_target
+        closed = line.closed_at is not None
+        lump = line.target_kind == LUMP and 1 <= line.lump_month <= 12
+        if lump:      # 일시납: 다달이 나눠 잡힌 예산 대신, 내는 달에 실행 예산을 몰아 보여 준다
+            plan = [working if index + 1 == line.lump_month else 0 for index in range(12)]
+        saved = line.saved_amount if closed else 0
+        if not closed:
+            status = status_of(budget, line.saving_target, used)
+        else:
+            status = OVER if used > budget else SAVED if saved >= line.saving_target else MISSED
         rows.append(_texts({
             'line': line, 'budget': budget, 'target': line.saving_target, 'working': working, 'used': used,
-            'left': working - used, 'status': status_of(budget, line.saving_target, used),
+            'left': 0 if closed else working - used, 'status': status,
+            'closed': closed, 'saved': saved, 'closable': max(budget - used, 0), 'lump': lump,
+            'target_note': target_note(line), 'target_short': '일시납' if lump else target_note(line), 'plan_total': sum(plan),
             'months': [{'month': index + 1, 'plan': plan[index], 'used': used_by_month[index]} for index in range(12)],
             'cells': _cells(plan, used_by_month, month_now), 'spends': spent.get(line.pk, []),
             'blank': budget == 0 and used == 0,
@@ -267,6 +304,9 @@ def _back(year, tab='', open_line=None):
     tab = tab if tab in ('month', 'spend') else ''
     return redirect(f"{reverse('material:budget')}?year={year}" + (f'&tab={tab}' if tab else '')
                     + (f'&open={open_line}' if open_line and not tab else ''))
+
+
+CLOSED_NOTE = '마감한 줄입니다. 마감을 취소한 뒤 고쳐 주세요.'
 
 
 def _amount(text):
@@ -328,6 +368,9 @@ def budget_spend(request):
     """사용 금액을 넣는다. spend(이미 넣은 내역 번호)가 오면 그 내역을 고친다."""
     spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=request.POST['spend']) if request.POST.get('spend') else None
     line = spend.line if spend else get_object_or_404(BudgetLine, pk=request.POST.get('line'))
+    if line.closed_at:
+        messages.error(request, CLOSED_NOTE)
+        return _back(line.year, request.POST.get('tab', ''), line.pk)
     amount = _amount(request.POST.get('amount'))
     note = request.POST.get('note', '').strip()[:200]
     try:
@@ -355,6 +398,9 @@ def budget_spend(request):
 def budget_spend_delete(request, pk):
     spend = get_object_or_404(BudgetSpend.objects.select_related('line'), pk=pk)
     line = spend.line
+    if line.closed_at:
+        messages.error(request, CLOSED_NOTE)
+        return _back(line.year, request.POST.get('tab', 'spend'), line.pk)
     spend.delete()
     messages.success(request, f'사용 내역을 지웠습니다 ({spend.amount:,}원).')
     return _back(line.year, request.POST.get('tab', 'spend'), line.pk)
@@ -363,15 +409,70 @@ def budget_spend_delete(request, pk):
 @require_POST
 @wms_permission_required(EDIT)
 def budget_target(request):
+    """원가절감 목표를 정한다. kind: 빈 값=금액, RATE=비율(%), LUMP=일시납(낼 금액과 내는 달)."""
     line = get_object_or_404(BudgetLine, pk=request.POST.get('line'))
-    amount = _amount(request.POST.get('amount') or '0')
+    kind = request.POST.get('kind', '')
+    kind = kind if kind in (RATE, LUMP) else ''
     budget_sum = sum(line.plan or [])
-    if amount is None or amount < 0:
-        messages.error(request, '원가절감 목표금액을 0 이상의 숫자로 넣어 주세요.')
-    elif amount > budget_sum:
-        messages.error(request, f'원가절감 목표는 기초 예산({budget_sum:,}원)보다 클 수 없습니다.')
+    name = f'{line.item_name} {line.detail1}'.strip()
+    rate, lump, month, error = Decimal(0), 0, 0, ''
+    if line.closed_at:
+        error = CLOSED_NOTE
+    elif kind == RATE:
+        text = request.POST.get('rate', '').replace(' ', '').rstrip('%')
+        rate = Decimal(text) if re.fullmatch(r'\d{1,3}(\.\d{1,2})?', text) else None
+        if rate is None or not 0 < rate <= 100:
+            error = '절감 비율은 0보다 크고 100 이하인 숫자(%)로 넣어 주세요.'
+    elif kind == LUMP:
+        lump = _amount(request.POST.get('lump'))
+        try:
+            month = int(request.POST.get('lump_month') or 0)
+        except ValueError:
+            month = 0
+        if lump is None or lump < 0:
+            error = '일시납 금액을 0 이상의 숫자로 넣어 주세요.'
+        elif lump > budget_sum:
+            error = f'일시납 금액이 기초 예산({budget_sum:,}원)보다 큽니다. 절감이 아닙니다.'
+        elif not 1 <= month <= 12:
+            error = '일시납 하는 달을 골라 주세요.'
     else:
-        line.saving_target = amount
-        line.save(update_fields=['saving_target'])
-        messages.success(request, f'{line.item_name} {line.detail1} 원가절감 목표를 {amount:,}원으로 정했습니다.'.replace('  ', ' '))
+        amount = _amount(request.POST.get('amount') or '0')
+        if amount is None or amount < 0:
+            error = '원가절감 목표금액을 0 이상의 숫자로 넣어 주세요.'
+        elif amount > budget_sum:
+            error = f'원가절감 목표는 기초 예산({budget_sum:,}원)보다 클 수 없습니다.'
+        else:
+            line.saving_target = amount
+    if error:
+        messages.error(request, error)
+        return _back(line.year, '', line.pk)
+    line.target_kind, line.target_rate, line.lump_amount, line.lump_month = kind, rate, lump, month
+    line.saving_target = target_of(line, budget_sum)
+    line.save(update_fields=['saving_target', 'target_kind', 'target_rate', 'lump_amount', 'lump_month'])
+    how = f' ({target_note(line)})' if kind else ''
+    messages.success(request, f'{name} 원가절감 목표를 {line.saving_target:,}원{how}으로 정했습니다.')
+    return _back(line.year, '', line.pk)
+
+
+@require_POST
+@wms_permission_required(EDIT)
+def budget_close(request):
+    """경비 마감: 그 줄에서 남은 금액(기초 예산 − 집행액)을 절감 확정액으로 굳힌다. action=open이면 마감 취소."""
+    line = get_object_or_404(BudgetLine, pk=request.POST.get('line'))
+    name = f'{line.item_name} {line.detail1}'.strip()
+    if request.POST.get('action') == 'open':
+        if line.closed_at:
+            line.closed_at, line.closed_by, line.saved_amount = None, None, 0
+            line.save(update_fields=['closed_at', 'closed_by', 'saved_amount'])
+            messages.success(request, f'{name} 마감을 취소했습니다.')
+    elif not line.closed_at:
+        used = line.spends.aggregate(total=Sum('amount'))['total'] or 0
+        line.saved_amount = max(sum(line.plan or []) - used, 0)
+        line.closed_at, line.closed_by = timezone.now(), request.user
+        line.save(update_fields=['closed_at', 'closed_by', 'saved_amount'])
+        note = f'{name} 마감: 절감 확정 {line.saved_amount:,}원'
+        if line.saving_target:
+            gap = line.saved_amount - line.saving_target
+            note += f' (목표 {line.saving_target:,}원' + (', 달성)' if gap >= 0 else f', {-gap:,}원 미달)')
+        messages.success(request, note + '.')
     return _back(line.year, '', line.pk)

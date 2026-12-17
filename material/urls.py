@@ -256,6 +256,7 @@ urlpatterns = [
     path('portal/budget/spend/', budget.budget_spend, name='budget_spend'),
     path('portal/budget/spend/<int:pk>/delete/', budget.budget_spend_delete, name='budget_spend_delete'),
     path('portal/budget/target/', budget.budget_target, name='budget_target'),
+    path('portal/budget/close/', budget.budget_close, name='budget_close'),
     path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
     path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
     path('portal/meetings/tasks/', meeting_items.meeting_my_tasks, name='meeting_my_tasks'),

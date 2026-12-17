@@ -3,7 +3,7 @@
     {% if span2 %}<td colspan="2"><span class="k">{{ c1 }}</span></td>{% else %}<td><span class="k">{{ c1 }}</span></td><td class="nm" title="{{ c2 }}"><span class="k">{{ c2 }}</span></td>{% endif %}
     <td class="kind">예산</td>
     {% for cell in d.cells %}<td class="n{% if cell.now %} now{% endif %}">{{ cell.plan }}</td>{% endfor %}
-    <td class="n ys b">{{ d.k.budget }}</td><td class="n"><span class="k">{{ d.k.target }}</span></td><td class="n b{% if d.left < 0 %} neg{% endif %}"><span class="k">{{ d.k.left }}</span></td>
+    <td class="n ys b">{{ d.k.plan }}</td><td class="n"><span class="k">{{ d.k.target }}</span></td><td class="n b{% if d.left < 0 %} neg{% endif %}"><span class="k">{{ d.k.left }}</span></td>
 </tr>
 <tr class="{{ cls }} r-used"{% if search %} data-search="{{ search }}"{% endif %}>
     {% if span2 %}<td colspan="2"><span class="k">{{ c1 }}</span></td>{% else %}<td><span class="k">{{ c1 }}</span></td><td class="nm" title="{{ c2 }}"><span class="k">{{ c2 }}</span></td>{% endif %}

@@ -1,4 +1,5 @@
 {% load humanize %}<tr class="bg-row{% if r.blank %} dim{% endif %}" tabindex="0" data-line="{{ r.line.pk }}" data-budget="{{ r.budget }}" data-target="{{ r.target }}" data-left="{{ r.left }}"
+    data-kind="{{ r.line.target_kind }}" data-rate="{% if r.line.target_kind == 'RATE' %}{{ r.target_note|cut:'%' }}{% endif %}" data-lump="{{ r.line.lump_amount }}" data-lump-month="{{ r.line.lump_month }}" data-closable="{{ r.closable }}"
     data-label="{{ r.line.account_name }} › {{ r.line.item_name }}{% if r.line.detail1 %} › {{ r.line.detail1 }}{% endif %}"
     data-search="{{ r.line.account_no }} {{ r.line.account_name|lower }} {{ r.line.item_no }} {{ r.line.item_name|lower }} {{ r.line.detail1|lower }} {{ r.line.detail2|lower }}">
     <td class="c no">{{ r.line.account_no }}</td>
@@ -6,19 +7,23 @@
     <td>{{ r.line.item_name }}</td>
     <td class="nm" title="{{ r.line.detail1 }}{% if r.line.detail2 %} / {{ r.line.detail2 }}{% endif %}">{{ r.line.detail1 }}{% if r.line.detail2 %}<span class="sub"> {{ r.line.detail2 }}</span>{% endif %}</td>
     <td class="n">{{ r.budget|intcomma }}</td>
-    <td class="n">{% if r.target %}{{ r.target|intcomma }}{% endif %}</td>
+    <td class="n"{% if r.target_note %} title="{{ r.target_note }}"{% endif %}>{% if r.target_note %}<span class="sub">{{ r.target_short }} </span>{% endif %}{% if r.target %}{{ r.target|intcomma }}{% endif %}</td>
     <td class="n">{{ r.working|intcomma }}</td>
     <td class="n">{% if r.used %}{{ r.used|intcomma }}{% endif %}</td>
     <td class="n b{% if r.left < 0 %} neg{% endif %}">{{ r.left_text }}</td>
     <td class="n">{% if r.used and r.rate is not None %}{{ r.rate|floatformat:1 }}%{% endif %}</td>
-    <td class="c st{% if r.status == '예산 초과' %} bad{% elif r.status == '절감 미달' %} warn{% endif %}">{{ r.status }}</td>
-    {% if can_edit %}<td class="c act"><button type="button" class="bg-btn bg-target">절감 목표</button><button type="button" class="bg-btn dark bg-spend">사용 입력</button></td>{% endif %}
+    <td class="c st{% if r.status == '예산 초과' %} bad{% elif r.status == '절감 미달' %} warn{% elif r.status == '절감 확정' %} ok{% endif %}">{% if r.closed %}<span title="절감 확정 {{ r.saved|intcomma }}원{% if r.target %} · 목표 {{ r.target|intcomma }}원{% endif %}">{{ r.status }}{% if r.saved != r.target %}<br><span class="n">{{ r.saved|intcomma }}</span>{% endif %}</span>{% else %}{{ r.status }}{% endif %}</td>
+    {% if can_edit %}<td class="c act">
+        <form method="post" action="{% url 'material:budget_close' %}" class="d-inline bg-close">{% csrf_token %}<input type="hidden" name="line" value="{{ r.line.pk }}">
+        {% if r.closed %}<input type="hidden" name="action" value="open"><button type="submit" class="bg-btn">마감 취소</button>
+        {% else %}<button type="button" class="bg-btn bg-target">절감 목표</button><button type="button" class="bg-btn dark bg-spend">사용 입력</button><button type="submit" class="bg-btn">마감</button>{% endif %}
+        </form></td>{% endif %}
 </tr>
 <tr class="bg-detail d-none">
     <td colspan="{% if can_edit %}12{% else %}11{% endif %}">
         <table>
             <tr><th>월별 실적</th>{% for m in r.months %}<th>{{ m.month }}월</th>{% endfor %}<th>합계</th></tr>
-            <tr><td>기초 예산</td>{% for m in r.months %}<td>{% if m.plan %}{{ m.plan|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.budget|intcomma }}</td></tr>
+            <tr><td>{% if r.lump %}일시납 예산{% else %}기초 예산{% endif %}</td>{% for m in r.months %}<td>{% if m.plan %}{{ m.plan|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.plan_total|intcomma }}</td></tr>
             <tr><td>집행액</td>{% for m in r.months %}<td{% if m.used > m.plan %} class="neg"{% endif %}>{% if m.used %}{{ m.used|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.used|intcomma }}</td></tr>
         </table>
         {% if r.spends %}
@@ -28,10 +33,10 @@
             <tr>
                 <td>{{ s.used_on|date:"Y-m-d" }}</td><td class="note">{{ s.note|default:"–" }}</td><td class="b">{{ s.amount|intcomma }}</td>
                 <td class="who">{% if s.user %}{{ s.user.profile.display_name|default:s.user.username }}{% endif %}</td>
-                {% if can_edit %}<td class="do">
+                {% if can_edit %}<td class="do">{% if not r.closed %}
                     <button type="button" class="bg-btn bg-edit" data-spend="{{ s.pk }}" data-day="{{ s.used_on|date:'Y-m-d' }}" data-amount="{{ s.amount }}" data-note="{{ s.note }}" data-tab="">수정</button>
                     <form method="post" action="{% url 'material:budget_spend_delete' s.pk %}" class="d-inline" onsubmit="return confirm('이 사용 내역을 지울까요?');">{% csrf_token %}<input type="hidden" name="tab" value=""><button type="submit" class="bg-btn">지우기</button></form>
-                </td>{% endif %}
+                {% endif %}</td>{% endif %}
             </tr>
             {% endfor %}
         </table>

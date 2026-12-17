@@ -2301,6 +2301,15 @@ class BudgetLine(models.Model):
     detail2 = models.CharField("세부항목-2", max_length=120, blank=True, default='')
     plan = models.JSONField("월별 기초 예산(1~12월)", default=list)
     saving_target = models.BigIntegerField("원가절감 목표금액", default=0)
+    # 절감 목표를 잡은 방식: ''=금액, RATE=기초 예산의 비율, LUMP=일시납(기초 예산 − 일시납 금액)
+    target_kind = models.CharField("절감 목표 방식", max_length=10, blank=True, default='')
+    target_rate = models.DecimalField("절감 비율(%)", max_digits=5, decimal_places=2, default=0)
+    lump_amount = models.BigIntegerField("일시납 금액", default=0)
+    lump_month = models.PositiveSmallIntegerField("일시납 하는 달", default=0)
+    # 경비 마감: 더 쓰지 않기로 굳힌 줄. 그때 남은 금액(기초 예산 − 집행액)이 절감 확정액이다.
+    closed_at = models.DateTimeField("마감 시각", null=True, blank=True)
+    closed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="마감한 사람")
+    saved_amount = models.BigIntegerField("절감 확정액", default=0)
 
     class Meta:
         verbose_name = "예산 항목"
