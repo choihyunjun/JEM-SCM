@@ -36,7 +36,7 @@
     .bg .bg-t td { border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 5px 8px; white-space: nowrap; }
     .bg .bg-t th:last-child, .bg .bg-t td:last-child { border-right: 0; }
     .bg .bg-t .n { text-align: right; font-variant-numeric: tabular-nums; } .bg .bg-t .c { text-align: center; } .bg .bg-t .b { font-weight: 600; }
-    .bg .bg-t td.no { color: #94a3b8; font-variant-numeric: tabular-nums; } .bg .bg-t td.nm { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+    .bg .bg-t td.no { color: #94a3b8; font-variant-numeric: tabular-nums; } .bg .bg-t td.nm { max-width: 250px; overflow: hidden; text-overflow: ellipsis; }
     .bg .bg-t .sub { color: var(--bg-muted); font-size: .74rem; } .bg .bg-t .neg { color: var(--bg-danger); }
     .bg .bg-t td.st { font-size: .75rem; color: var(--bg-muted); } .bg .bg-t td.st.bad { color: var(--bg-danger); font-weight: 600; } .bg .bg-t td.st.warn { color: var(--bg-warning); font-weight: 600; }
     .bg .bg-t tr.bg-row { cursor: pointer; } .bg .bg-t tr.bg-row:hover td { background: #f8fafc; }
@@ -47,7 +47,13 @@
     .bg .bg-t tr.sect td { background: #fff; padding: 14px 8px 6px; font-size: .84rem; font-weight: 700; border-bottom: 2px solid #1f2937; border-right: 0; }
     .bg .bg-t tr.sect .hint { margin-left: 10px; font-size: .75rem; font-weight: 400; color: var(--bg-muted); }
     .bg .bg-t tr.tot td { background: #e2e8f0; font-weight: 700; border-top: 2px solid #475569; border-bottom: 1px solid var(--bg-line); border-right-color: #cbd5e1; padding-top: 7px; padding-bottom: 7px; }
-    .bg.bg-hide-blank tr.dim { display: none; } .bg.bg-searching tr.subt, .bg.bg-searching tr.tot { display: none; }
+    .bg .bg-t td.act { padding: 3px 6px; position: sticky; right: 0; background: #fff; border-left: 1px solid var(--bg-line); } .bg .bg-t th.act { position: sticky; right: 0; z-index: 3; border-left: 1px solid var(--bg-line); } .bg .bg-t tr.bg-row.on td.act { background: #fffbeb; } .bg .bg-t td.act .bg-btn { height: 24px; padding: 0 8px; font-size: .74rem; } .bg .bg-t td.act .bg-btn + .bg-btn { margin-left: 4px; }
+    .bg .bg-t tr.bg-detail > td { background: #f8fafc; padding: 8px 12px 10px; border-bottom: 1px solid var(--bg-line); }
+    .bg .bg-t tr.bg-detail table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e2e8f0; font-size: .76rem; }
+    .bg .bg-t tr.bg-detail th { position: static; background: #fff; text-align: right; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; padding: 4px 6px; font-size: .72rem; color: var(--bg-muted); }
+    .bg .bg-t tr.bg-detail table td { text-align: right; font-variant-numeric: tabular-nums; padding: 4px 6px; }
+    .bg .bg-t tr.bg-detail th:first-child, .bg .bg-t tr.bg-detail table td:first-child { text-align: left; font-weight: 600; color: var(--bg-muted); }
+    .bg.bg-hide-blank tr.dim, .bg.bg-hide-blank tr.dim + tr.bg-detail { display: none; } .bg.bg-searching tr.subt, .bg.bg-searching tr.tot { display: none; }
     .bg .bg-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 6px 16px; border-top: 1px solid var(--bg-line); font-size: .72rem; color: var(--bg-muted); }
     .bg .bg-empty { padding: 40px; text-align: center; color: var(--bg-muted); }
     /* 월별 표 */
@@ -109,34 +115,27 @@
 
     {# 예산 장부 #}
     <div data-pane=""{% if tab %} class="d-none"{% endif %}>
-        {% if can_edit %}
-        <div class="bg-act">
-            <span class="lab">선택</span><span class="sel" id="bgSel">줄을 눌러 고르세요</span><span class="sp"></span>
-            <button type="button" class="bg-btn" id="bgTargetBtn" disabled>절감 목표</button>
-            <button type="button" class="bg-btn dark" id="bgSpendBtn" disabled>사용 입력</button>
-        </div>
-        {% endif %}
         <div class="bg-scroll">
             <table class="bg-t">
                 <thead>
-                    <tr><th class="c">계정NO</th><th>계정</th><th>세목</th><th>세부항목</th><th class="n">기초 예산</th><th class="n">절감 목표</th><th class="n">실행 예산</th><th class="n">집행액</th><th class="n">잔액</th><th class="n">집행률</th><th class="c">상태</th></tr>
+                    <tr><th class="c">계정NO</th><th>계정</th><th>세목</th><th>세부항목</th><th class="n">기초 예산</th><th class="n">절감 목표</th><th class="n">실행 예산</th><th class="n">집행액</th><th class="n">잔액</th><th class="n">집행률</th><th class="c">상태</th>{% if can_edit %}<th class="c act">입력</th>{% endif %}</tr>
                 </thead>
                 <tbody>
                     {% for section in report.sections %}
-                    {% if section.title %}<tr class="sect"><td colspan="11">{{ section.title }}<span class="hint">위 합계에 넣지 않습니다</span></td></tr>{% endif %}
+                    {% if section.title %}<tr class="sect"><td colspan="{% if can_edit %}12{% else %}11{% endif %}">{{ section.title }}<span class="hint">위 합계에 넣지 않습니다</span></td></tr>{% endif %}
                     {% for group in section.groups %}
                     {% for r in group.rows %}{% include 'material/_budget_row.html' with first=forloop.first %}{% endfor %}
                     {% if group.rows|length > 1 %}
-                    <tr class="subt{% if group.sub.blank %} dim{% endif %}"><td></td><td colspan="3">{{ group.account }} 소계</td><td class="n">{{ group.sub.budget|intcomma }}</td><td class="n">{% if group.sub.target %}{{ group.sub.target|intcomma }}{% endif %}</td><td class="n">{{ group.sub.working|intcomma }}</td><td class="n">{% if group.sub.used %}{{ group.sub.used|intcomma }}{% endif %}</td><td class="n{% if group.sub.left < 0 %} neg{% endif %}">{{ group.sub.left_text }}</td><td class="n">{% if group.sub.used and group.sub.rate is not None %}{{ group.sub.rate|floatformat:1 }}%{% endif %}</td><td></td></tr>
+                    <tr class="subt{% if group.sub.blank %} dim{% endif %}"><td></td><td colspan="3">{{ group.account }} 소계</td><td class="n">{{ group.sub.budget|intcomma }}</td><td class="n">{% if group.sub.target %}{{ group.sub.target|intcomma }}{% endif %}</td><td class="n">{{ group.sub.working|intcomma }}</td><td class="n">{% if group.sub.used %}{{ group.sub.used|intcomma }}{% endif %}</td><td class="n{% if group.sub.left < 0 %} neg{% endif %}">{{ group.sub.left_text }}</td><td class="n">{% if group.sub.used and group.sub.rate is not None %}{{ group.sub.rate|floatformat:1 }}%{% endif %}</td><td{% if can_edit %} colspan="2"{% endif %}></td></tr>
                     {% endif %}
                     {% endfor %}
-                    <tr class="tot"><td></td><td colspan="3">{{ section.label }}</td><td class="n">{{ section.total.budget|intcomma }}</td><td class="n">{{ section.total.target|intcomma }}</td><td class="n">{{ section.total.working|intcomma }}</td><td class="n">{{ section.total.used|intcomma }}</td><td class="n{% if section.total.left < 0 %} neg{% endif %}">{{ section.total.left_text }}</td><td class="n">{% if section.total.rate is not None %}{{ section.total.rate|floatformat:1 }}%{% endif %}</td><td></td></tr>
+                    <tr class="tot"><td></td><td colspan="3">{{ section.label }}</td><td class="n">{{ section.total.budget|intcomma }}</td><td class="n">{{ section.total.target|intcomma }}</td><td class="n">{{ section.total.working|intcomma }}</td><td class="n">{{ section.total.used|intcomma }}</td><td class="n{% if section.total.left < 0 %} neg{% endif %}">{{ section.total.left_text }}</td><td class="n">{% if section.total.rate is not None %}{{ section.total.rate|floatformat:1 }}%{% endif %}</td><td{% if can_edit %} colspan="2"{% endif %}></td></tr>
                     {% endfor %}
                 </tbody>
             </table>
             <div class="bg-empty d-none bg-none">맞는 항목이 없습니다.</div>
         </div>
-        <div class="bg-foot"><span>실행 예산 = 기초 예산 − 절감 목표 · 잔액 = 실행 예산 − 집행액 · △는 초과</span><span>단위: 원</span></div>
+        <div class="bg-foot"><span>실행 예산 = 기초 예산 − 절감 목표 · 잔액 = 실행 예산 − 집행액 · △는 초과 · 줄을 누르면 월별 실적</span><span>단위: 원</span></div>
     </div>
 
     {# 월별 실적 #}
@@ -202,7 +201,7 @@
             </table>
         </div>
         {% else %}
-        <div class="bg-empty">아직 넣은 사용 내역이 없습니다.{% if can_edit %} 예산 장부에서 줄을 고르고 [사용 입력]을 누르세요.{% endif %}</div>
+        <div class="bg-empty">아직 넣은 사용 내역이 없습니다.{% if can_edit %} 예산 장부에서 줄마다 [사용 입력]을 누르세요.{% endif %}</div>
         {% endif %}
     </div>
     {% endif %}
@@ -276,7 +275,12 @@
     function apply() {
         const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
         root.classList.toggle('bg-searching', words.length > 0);
-        rows.forEach(row => row.classList.toggle('d-none', !words.every(word => row.dataset.search.includes(word))));
+        rows.forEach(row => {
+            const hit = words.every(word => row.dataset.search.includes(word));
+            row.classList.toggle('d-none', !hit);
+            const detail = row.nextElementSibling;
+            if (!hit && detail && detail.classList.contains('bg-detail')) { detail.classList.add('d-none'); row.classList.remove('on'); }
+        });
         root.querySelectorAll('[data-pane]').forEach(pane => {
             const none = pane.querySelector('.bg-none');
             if (!none) return;
@@ -300,39 +304,30 @@
         root.classList.remove('bg-mode-used', 'bg-mode-gap');
         if (button.dataset.mode) root.classList.add('bg-mode-' + button.dataset.mode);
     }));
-    // 장부에서 줄 고르기 → 위쪽 단추로 입력
-    const ledger = Array.from(root.querySelectorAll('[data-pane=""] tr.bg-row'));
-    const sel = document.getElementById('bgSel'), spendBtn = document.getElementById('bgSpendBtn'), targetBtn = document.getElementById('bgTargetBtn');
-    let picked = null;
-    function pick(row) {
-        if (picked) picked.classList.remove('on');
-        picked = row; row.classList.add('on');
-        if (sel) { sel.textContent = row.dataset.label; spendBtn.disabled = false; targetBtn.disabled = false; }
+    // 장부: 줄을 누르면 아래에 월별 실적, 줄의 단추를 누르면 입력 창
+    root.querySelectorAll('[data-pane=""] tr.bg-row').forEach(row => {
+        const toggle = () => { row.classList.toggle('on', !row.nextElementSibling.classList.toggle('d-none')); };
+        row.addEventListener('click', event => { if (!event.target.closest('button')) toggle(); });
+        row.addEventListener('keydown', event => { if (event.target === row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggle(); } });
+    });
+    function open(id, button) {
+        const modal = document.getElementById(id), row = button.closest('tr');
+        modal.querySelector('input[name=line]').value = row.dataset.line;
+        modal.querySelector('.what').textContent = row.dataset.label;
+        return [modal, row];
     }
-    function open(id) {
-        const modal = document.getElementById(id);
-        modal.querySelector('input[name=line]').value = picked.dataset.line;
-        modal.querySelector('.what').textContent = picked.dataset.label;
-        return modal;
-    }
-    function openSpend() {
-        const modal = open('bgSpend');
-        modal.querySelector('.left').textContent = comma(picked.dataset.left);
+    root.querySelectorAll('.bg-spend').forEach(button => button.addEventListener('click', () => {
+        const [modal, row] = open('bgSpend', button);
+        modal.querySelector('.left').textContent = comma(row.dataset.left);
         modal.querySelector('input[name=amount]').value = ''; modal.querySelector('input[name=note]').value = '';
         bootstrap.Modal.getOrCreateInstance(modal).show();
-    }
-    ledger.forEach(row => {
-        row.addEventListener('click', () => pick(row));
-        row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(row); } });
-        if (spendBtn) row.addEventListener('dblclick', () => { pick(row); openSpend(); });
-    });
-    if (spendBtn) spendBtn.addEventListener('click', openSpend);
-    if (targetBtn) targetBtn.addEventListener('click', () => {
-        const modal = open('bgTarget');
-        modal.querySelector('.budget').textContent = comma(picked.dataset.budget);
-        modal.querySelector('input[name=amount]').value = Number(picked.dataset.target) ? comma(picked.dataset.target) : '';
+    }));
+    root.querySelectorAll('.bg-target').forEach(button => button.addEventListener('click', () => {
+        const [modal, row] = open('bgTarget', button);
+        modal.querySelector('.budget').textContent = comma(row.dataset.budget);
+        modal.querySelector('input[name=amount]').value = Number(row.dataset.target) ? comma(row.dataset.target) : '';
         bootstrap.Modal.getOrCreateInstance(modal).show();
-    });
+    }));
     ['bgSpend', 'bgTarget'].forEach(id => {
         const modal = document.getElementById(id);
         if (modal) modal.addEventListener('shown.bs.modal', () => modal.querySelector('input[name=amount]').focus());

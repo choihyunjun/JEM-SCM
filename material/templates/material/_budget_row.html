@@ -12,4 +12,14 @@
     <td class="n b{% if r.left < 0 %} neg{% endif %}">{{ r.left_text }}</td>
     <td class="n">{% if r.used and r.rate is not None %}{{ r.rate|floatformat:1 }}%{% endif %}</td>
     <td class="c st{% if r.status == '예산 초과' %} bad{% elif r.status == '절감 미달' %} warn{% endif %}">{{ r.status }}</td>
+    {% if can_edit %}<td class="c act"><button type="button" class="bg-btn bg-target">절감 목표</button><button type="button" class="bg-btn dark bg-spend">사용 입력</button></td>{% endif %}
+</tr>
+<tr class="bg-detail d-none">
+    <td colspan="{% if can_edit %}12{% else %}11{% endif %}">
+        <table>
+            <tr><th>월별 실적</th>{% for m in r.months %}<th>{{ m.month }}월</th>{% endfor %}<th>합계</th></tr>
+            <tr><td>기초 예산</td>{% for m in r.months %}<td>{% if m.plan %}{{ m.plan|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.budget|intcomma }}</td></tr>
+            <tr><td>집행액</td>{% for m in r.months %}<td{% if m.used > m.plan %} class="neg"{% endif %}>{% if m.used %}{{ m.used|intcomma }}{% else %}–{% endif %}</td>{% endfor %}<td class="b">{{ r.used|intcomma }}</td></tr>
+        </table>
+    </td>
 </tr>
