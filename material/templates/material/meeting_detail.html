@@ -106,7 +106,10 @@
                 </div>
                 <div class="modal-body">
                     <label class="form-label small fw-semibold" for="mdNextAt">다음 회의 일시</label>
-                    <input type="datetime-local" name="meeting_at" id="mdNextAt" class="form-control" required>
+                    <div class="d-flex gap-2">
+                        <input type="date" name="meeting_date" id="mdNextAt" class="form-control" required>
+                        <input type="time" name="meeting_time" class="form-control" style="max-width: 150px;" value="{% if meeting.meeting_at %}{{ meeting.meeting_at|date:'H:i' }}{% else %}10:00{% endif %}" required aria-label="다음 회의 시각">
+                    </div>
                     <div class="small text-muted mt-3">끝나지 않은 안건과 필수 보고 안건이 새 회의로 넘어갑니다.{% if meeting.status == 'PLANNED' %} 이 회의록은 확정됩니다.{% endif %}</div>
                 </div>
                 <div class="modal-footer">

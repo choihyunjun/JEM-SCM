@@ -471,8 +471,9 @@ class MeetingFormatTests(TestCase):
         self.assertEqual(Meeting.objects.count(), 1)
         self.client.force_login(self.writer)
         page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
-        self.assertIn('name="meeting_at" id="mdNextAt"', page)                 # 소집할 때 다음 회의 일시를 받는다
-        response = self.client.post(reverse('material:meeting_next', args=[meeting.pk]), {'meeting_at': '2027-01-20T14:30'})
+        for part in ('type="date" name="meeting_date" id="mdNextAt"', 'type="time" name="meeting_time"', 'value="10:00"'):
+            self.assertIn(part, page)                                          # 소집할 때 다음 회의 날짜와 시각을 받는다. 시각은 지금 회의 시각이 미리 들어 있다
+        response = self.client.post(reverse('material:meeting_next', args=[meeting.pk]), {'meeting_date': '2027-01-20', 'meeting_time': '14:30'})
         new = Meeting.objects.exclude(pk=meeting.pk).get()
         self.assertRedirects(response, reverse('material:meeting_edit', args=[new.pk]))
         self.assertEqual((new.title, new.kind, new.site, new.previous, new.status, new.body, new.pnl),
@@ -498,9 +499,10 @@ class MeetingFormatTests(TestCase):
         old = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
         self.assertIn('다음 회의 열기', old)
         # 새 회의에서 다시 소집하면 그 회의(직전 회의)가 이전 회의록으로 이어진다. 맨 처음 회의가 아니다
-        self.client.post(reverse('material:meeting_next', args=[new.pk]), {'meeting_at': '2027-02-20T14:30'})
+        self.client.post(reverse('material:meeting_next', args=[new.pk]), {'meeting_date': '2027-02-20'})   # 날짜만 보내도 된다: 시각은 직전 회의와 같게
         third = Meeting.objects.exclude(pk__in=[meeting.pk, new.pk]).get()
         self.assertEqual(third.previous, new)
+        self.assertEqual(timezone.localtime(third.meeting_at).strftime('%Y-%m-%d %H:%M'), '2027-02-20 14:30')
         for name in ('meeting_detail', 'meeting_edit'):
             page = self.client.get(reverse('material:' + name, args=[third.pk])).content.decode()
             self.assertIn(f'href="{reverse("material:meeting_detail", args=[new.pk])}" target="_blank"', page)

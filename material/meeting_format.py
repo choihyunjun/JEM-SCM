@@ -161,8 +161,11 @@ def _next(request, pk):
     made = meeting.next_meetings.order_by('id').first()
     if made:                                                    # 두 번 눌러도 회의는 하나만 생긴다
         return redirect('material:meeting_detail', pk=made.pk)
+    # 날짜와 시각을 따로 받는다. 시각을 비우면 지금 회의와 같은 시각(없으면 10시)으로 잡는다
+    same_time = timezone.localtime(meeting.meeting_at).strftime('%H:%M') if meeting.meeting_at else '10:00'
     try:
-        when = timezone.make_aware(datetime.strptime(request.POST.get('meeting_at', '').strip(), '%Y-%m-%dT%H:%M'))
+        when = timezone.make_aware(datetime.strptime(
+            f"{request.POST.get('meeting_date', '').strip()} {request.POST.get('meeting_time', '').strip() or same_time}", '%Y-%m-%d %H:%M'))
     except ValueError:
         when = None
     with transaction.atomic():
