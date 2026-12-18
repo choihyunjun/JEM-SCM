@@ -1,8 +1,8 @@
 """[업무포털] 회의의 줄 단위 칸: 안건, 다음 회의 필수 보고 안건, 외부 참석자.
 
-작성 화면은 이 셋을 한 덩어리(JSON)로 보내고, 여기서 걸러서 저장한다.
-안건의 추진 현황(추진 계획·진척·후속 계획·일정·담당자·상태)은 참석자가 보기 화면에서 따로 적으므로
-(material/meeting_format.py), 작성 화면에서 저장할 때는 안건을 번호(id)로 찾아 제목·실행부서만 고친다.
+작성 화면은 안건과 외부 참석자를 한 덩어리(JSON)로 보내고, 여기서 걸러서 저장한다.
+안건의 추진 현황(추진 계획·진척·후속 계획·일정·담당자·상태)과 다음 회의 필수 보고 안건은 참석자가 보기 화면에서 적으므로
+(material/meeting_live.py), 작성 화면에서 저장할 때는 안건을 번호(id)로 찾아 제목·실행부서만 고친다.
 """
 import json
 
@@ -33,7 +33,7 @@ def posted_rows(raw):
         title, dept = _text(row.get('title'), 200), _text(row.get('dept'), 60)
         if title or dept:
             topics.append({'id': row.get('id') if isinstance(row.get('id'), int) else None, 'title': title or '(제목 없음)', 'dept': dept})
-    followups = []
+    followups = [] if 'followups' in data else None                # 작성 화면은 보내지 않는다(보기 화면에서 고친다). None이면 그대로 둔다
     for row in listed('followups'):
         title, dept = _text(row.get('title'), 200), _text(row.get('dept'), 60)
         if title:
@@ -75,8 +75,9 @@ def save_rows(meeting, rows):
     for topic in existing.values():
         topic.delete()
 
-    meeting.followups.all().delete()
-    MeetingFollowup.objects.bulk_create([MeetingFollowup(meeting=meeting, order=i, **row) for i, row in enumerate(rows['followups'])])
+    if rows['followups'] is not None:
+        meeting.followups.all().delete()
+        MeetingFollowup.objects.bulk_create([MeetingFollowup(meeting=meeting, order=i, **row) for i, row in enumerate(rows['followups'])])
 
     meeting.guests.all().delete()
     MeetingGuest.objects.bulk_create([MeetingGuest(meeting=meeting, order=i, **guest) for i, guest in enumerate(rows['guests'])])

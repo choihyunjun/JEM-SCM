@@ -164,6 +164,18 @@ def staff_choices():
     return sorted(rows, key=lambda r: r['label'])
 
 
+def department_choices(current=''):
+    """소집부서로 고를 수 있는 부서: 가입 신청 목록 + 지금 직원 계정에 들어 있는 부서 (+ 이미 적혀 있는 값)."""
+    from orders.signup import DEPARTMENTS
+    used = (User.objects.filter(is_active=True).filter(Q(profile__account_type='INTERNAL') | Q(is_superuser=True))
+            .values_list('profile__department', flat=True))
+    names = list(DEPARTMENTS)
+    for name in sorted({(value or '').strip() for value in used} - {''}) + [(current or '').strip()]:
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def parse_emails(text):
     """쉼표·세미콜론·빈칸·줄바꿈으로 나뉜 메일 주소. Returns (주소 목록, 잘못된 것 목록). 같은 주소는 한 번만."""
     from django.core.exceptions import ValidationError
@@ -273,8 +285,7 @@ def meeting_edit(request, pk=None):
         rows = meeting_items.posted_rows(request.POST.get('rows')) if 'rows' in request.POST else None
         values = {
             'title': title[:120], 'meeting_at': when, 'place': request.POST.get('place', '').strip()[:80],
-            'agenda': meeting_items.agenda_text(rows) if rows is not None else request.POST.get('agenda', '').strip(), 'body': body,
-            'status': 'DONE' if request.POST.get('status') == 'DONE' else 'PLANNED',
+            'agenda': meeting_items.agenda_text(rows) if rows is not None else request.POST.get('agenda', '').strip(),
             'other_attendees': (meeting_items.guest_text(rows) if rows is not None
                                 else request.POST.get('other_attendees', '').strip()[:200]),
             'extra_emails': ', '.join(emails) if not wrong else request.POST.get('extra_emails', '').strip(),
@@ -282,6 +293,11 @@ def meeting_edit(request, pk=None):
             'site': request.POST.get('site', '').strip()[:40], 'organizer': request.POST.get('organizer', '').strip()[:60],
             'pnl_period': meeting_format.clean_period(request.POST.get('pnl_period')),
         }
+        # 회의록·상태·손익은 보기 화면에서 고친다(material/meeting_live.py). 작성 화면이 보내지 않으면 건드리지 않는다
+        if 'body' in request.POST:
+            values['body'] = body
+        if 'status' in request.POST:
+            values['status'] = 'DONE' if request.POST.get('status') == 'DONE' else 'PLANNED'
         if 'pnl' in request.POST:
             values['pnl'] = meeting_format.posted_pnl(request.POST.get('pnl'))
         if error:
@@ -294,6 +310,7 @@ def meeting_edit(request, pk=None):
                 'rows': rows if rows is not None else meeting_items.form_rows(draft),
                 'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
                 'pnl': meeting_format.pnl_view(draft), 'pnl_items': meeting_format.PNL_ITEMS,
+                'departments': department_choices(draft.organizer),
                 'meeting_at_value': when_text, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
         with transaction.atomic():
             if meeting is None:
@@ -322,6 +339,7 @@ def meeting_edit(request, pk=None):
         'rows': meeting_items.form_rows(meeting),
         'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
         'pnl': meeting_format.pnl_view(meeting or Meeting()), 'pnl_items': meeting_format.PNL_ITEMS,
+        'departments': department_choices(meeting.organizer if meeting else ''),
         'meeting_at_value': when_value, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
 
 
@@ -352,6 +370,7 @@ def _detail_context(request, meeting):
         'guests': rows['guests'] or ([meeting.other_attendees.strip()] if meeting.other_attendees.strip() else []),
         'is_pnl': meeting.kind == 'PNL', 'pnl': meeting_format.pnl_view(meeting), 'period_text': meeting_format.period_text(meeting),
         'can_report': meeting_format.can_report(request.user, meeting), 'status_choices': MeetingTopic.STATUS_CHOICES,
+        'body_rev': meeting.body_rev, 'followups_data': [{'title': f.title, 'dept': f.dept} for f in rows['followups']],
         'previous': previous if previous and can_view(request.user, previous) else None,
         'following': following if following and can_view(request.user, following) else None,
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),

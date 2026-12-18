@@ -1,6 +1,7 @@
 """[업무포털] 회의 양식(거점 운영회의 방식): 안건별 추진 현황, 손익 참고자료, 다음 회의 소집.
 
-- 추진 현황은 그 회의를 볼 수 있는 내부 직원(참석자)이 보기 화면에서 안건마다 적는다. 회의가 '회의록 완료'가 되면 작성자만 고친다.
+- 추진 현황·손익·회의록은 그 회의를 볼 수 있는 내부 직원(참석자)이 보기 화면에서 함께 적는다(material/meeting_live.py).
+  작성자가 회의록을 확정하면('회의록 완료') 확정을 풀 때까지 아무도 고치지 못한다.
 - 손익 참고자료는 양식이 '손익거점회의'일 때만 쓴다. 금액은 원 단위 정수. 영업이익 = 매출 − (재료비+불량비+노무비+경비+판관비).
 - [다음 회의 소집]은 새 회의를 만들고, 끝나지 않은 안건과 '다음 회의 필수 보고 안건'을 새 회의의 안건으로 옮긴다.
 """
@@ -107,9 +108,9 @@ def clean_period(text):
 
 # ── 안건별 추진 현황 ──
 def can_report(user, meeting):
-    """추진 현황은 회의를 볼 수 있는 사람이 적는다. 회의가 끝나면(회의록 완료) 작성자·관리자만."""
-    from .meetings import can_manage, can_view
-    return can_view(user, meeting) and (meeting.status != 'DONE' or can_manage(user, meeting))
+    """보기 화면의 칸(추진 현황·손익·회의록·다음 회의 보고 안건)은 회의를 볼 수 있는 사람이 적는다. 확정되면 아무도 못 고친다."""
+    from .meetings import can_view
+    return meeting.status != 'DONE' and can_view(user, meeting)
 
 
 def decorate_topics(topics):
@@ -121,35 +122,6 @@ def decorate_topics(topics):
         topic.overdue = bool(topic.due_date and topic.due_date < today and topic.status != 'DONE')
         topic.due_value = topic.due_date.isoformat() if topic.due_date else ''
     return topics
-
-
-@require_POST
-def _topic_report(request, pk):
-    from .meetings import person_name
-    topic = get_object_or_404(MeetingTopic.objects.select_related('meeting'), pk=pk)
-    meeting = topic.meeting
-    back = reverse('material:meeting_detail', args=[meeting.pk]) + f'#topic{topic.pk}'
-    if not can_report(request.user, meeting):
-        messages.error(request, '끝난 회의의 추진 현황은 작성자만 고칠 수 있습니다.' if meeting.status == 'DONE' else '참석자만 적을 수 있습니다.')
-        return redirect(back if meeting.status == 'DONE' else 'material:meeting_list')
-    topic.plan = request.POST.get('plan', '').strip()[:4000]
-    topic.progress = request.POST.get('progress', '').strip()[:4000]
-    topic.next_plan = request.POST.get('next_plan', '').strip()[:4000]
-    topic.owner = request.POST.get('owner', '').strip()[:60]
-    try:
-        topic.due_date = datetime.strptime(request.POST.get('due_date', ''), '%Y-%m-%d').date()
-    except ValueError:
-        topic.due_date = None
-    status = request.POST.get('status', '')
-    topic.status = status if status in dict(MeetingTopic.STATUS_CHOICES) else ''
-    topic.reported_by, topic.reported_at = person_name(request.user)[:60], timezone.now()
-    topic.save()
-    return redirect(back)
-
-
-def meeting_topic_report(request, pk):
-    from .meetings import internal_required          # meetings가 이 모듈을 쓰므로 여기서 불러온다
-    return internal_required(_topic_report)(request, pk)
 
 
 # ── 다음 회의 소집 ──

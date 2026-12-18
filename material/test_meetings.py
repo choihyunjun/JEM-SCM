@@ -54,9 +54,9 @@ class MeetingTests(TestCase):
         self.assertEqual(form.context['author_id'], self.writer.pk)
         self.assertIn('ErpSearchPick.attach(peopleInput', form.content.decode())         # 검색해서 추가하는 칸
         self.assertIn('tabStays: true', form.content.decode())                           # Tab으로 추가해도 커서는 검색 칸에 남는다
-        for part in ('id="mtTopics"', 'id="mtFollowups"', 'id="mtPnl"', 'id="mtKind"', 'mtDraftBar', 'id="mtMailInput"', '>회의록</label>'):   # 안건·보고 안건·손익 칸, 임시 저장 알림 줄, 메일 주소 칸
+        for part in ('id="mtTopics"', 'id="mtKind"', 'mtDraftBar', 'id="mtMailInput"'):   # 안건 칸, 양식, 임시 저장 알림 줄, 메일 주소 칸
             self.assertIn(part, form.content.decode())
-        for gone in ('id="mtDecisions"', 'id="mtTasks"', '기타 내용'):
+        for gone in ('id="mtDecisions"', 'id="mtTasks"', '기타 내용', 'id="mtArea"', 'id="mtPnl"', 'id="mtFollowups"', 'id="mtStatus"'):   # 회의록·손익·보고 안건·확정은 보기 화면에서
             self.assertNotIn(gone, form.content.decode())
         self.assertEqual([t['title'] for t in form.context['rows']['topics']], ['1. 납기', '2. 불량'])   # 예전에 적은 안건 글은 안건 칸으로 옮겨 보여 준다
         self.assertNotIn('type="checkbox"', form.content.decode())
@@ -243,7 +243,12 @@ class MeetingFormatTests(TestCase):
         data = {'plan': '주 2회 점검', 'progress': '12월 물량 확인', 'next_plan': '1월 계획 수립', 'due_date': '2026-12-01',
                 'owner': '김참석', 'status': 'DOING'}
         data.update(over)
-        return self.client.post(reverse('material:meeting_topic_report', args=[topic.pk]), data)
+        for field, value in data.items():                                      # 보기 화면은 고친 칸 하나씩 보낸다
+            response = self.live(topic.meeting_id, what='topic', id=topic.pk, field=field, value=value)
+        return response
+
+    def live(self, pk, **data):
+        return self.client.post(reverse('material:meeting_live_save', args=[pk]), data)
 
     def test_rows_are_saved_and_shown(self):
         self.save(self.rows())
@@ -257,9 +262,11 @@ class MeetingFormatTests(TestCase):
         self.assertEqual(form.context['rows']['guests'][0], {'company': '경신', 'name': '홍길동', 'title': '부장'})
         self.assertIn('id="mtGuests"', form.content.decode())
         self.report(meeting.topics.first())
-        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
-        for text in ('안건별 추진 현황', '납기 점검', '생산1팀', '12월 물량 확인', '주 2회 점검', '1월 계획 수립', '목표 일정 2026-12-01 · 지남',
-                     '담당자 김참석', '다음 회의 필수 보고 안건', '금형 수리 일정', '홍길동 부장 (경신)', '다음 회의 소집'):
+        shown = self.client.get(reverse('material:meeting_detail', args=[meeting.pk]))
+        self.assertEqual(shown.context['followups_data'], [{'title': '금형 수리 일정', 'dept': '금형개발팀'}])   # 보고 안건은 화면 스크립트가 그린다
+        page = shown.content.decode()
+        for text in ('안건별 추진 현황', '납기 점검', '생산1팀', '12월 물량 확인', '주 2회 점검', '1월 계획 수립', 'value="2026-12-01"',
+                     'value="김참석"', '다음 회의 필수 보고 안건', 'id="mfFollowups"', '홍길동 부장 (경신)', '다음 회의 소집', '회의록 확정', 'id="mtArea"'):
             self.assertIn(text, page)
         for gone in ('결정 사항', '내 할 일', 'md-task', '손익 참고자료'):             # 없앤 칸, 일반 회의에는 없는 손익 칸
             self.assertNotIn(gone, page)
@@ -280,28 +287,86 @@ class MeetingFormatTests(TestCase):
                          [(False, '새 안건', '', ''), (True, '납기 점검 (수정)', '12월 물량 확인', 'DOING')])
         self.assertFalse(MeetingTopic.objects.filter(pk=second.pk).exists())       # 지운 줄은 없어진다
 
-    def test_attendees_report_until_the_meeting_is_closed(self):
+    def test_attendees_fill_in_fields_until_the_writer_confirms(self):
         self.save(self.rows())
         meeting = Meeting.objects.get()
         topic = meeting.topics.first()
+        detail = reverse('material:meeting_detail', args=[meeting.pk])
         self.client.force_login(self.lee)                                      # 참석자가 아니면 적지 못한다
         self.report(topic)
         topic.refresh_from_db()
         self.assertEqual(topic.progress, '')
         self.client.force_login(self.kim)
-        self.assertIn('class="mf-write"', self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode())
-        self.report(topic, status='아무 값', due_date='날짜 아님')
+        self.assertIn('data-live="progress"', self.client.get(detail).content.decode())   # 참석자에게는 바로 적는 칸으로 나온다
+        state = self.report(topic, status='아무 값', due_date='날짜 아님').json()
         topic.refresh_from_db()
         self.assertEqual((topic.progress, topic.status, topic.due_date, topic.reported_by), ('12월 물량 확인', '', None, '김참석'))
-        Meeting.objects.filter(pk=meeting.pk).update(status='DONE')            # 회의가 끝나면 작성자만 고친다
-        self.assertNotIn('class="mf-write"', self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode())
-        self.report(topic, progress='끝난 뒤에 고침')
+        self.assertEqual((state['ok'], state['locked'], state['topics'][0]['progress']), (True, False, '12월 물량 확인'))
+        self.assertFalse(self.live(meeting.pk, what='topic', id=topic.pk, field='title', value='제목 바꾸기').json()['ok'])   # 정해진 칸만 받는다
+        self.live(meeting.pk, what='followups', rows=json.dumps([{'title': '새 보고 안건', 'dept': '영업팀'}, {'title': ' ', 'dept': 'x'}]))
+        self.assertEqual([(f.title, f.dept) for f in meeting.followups.all()], [('새 보고 안건', '영업팀')])
+        self.client.post(reverse('material:meeting_close', args=[meeting.pk]))     # 확정은 작성자만 한다
+        meeting.refresh_from_db()
+        self.assertEqual(meeting.status, 'PLANNED')
+        self.client.force_login(self.writer)
+        self.client.post(reverse('material:meeting_close', args=[meeting.pk]))
+        meeting.refresh_from_db()
+        self.assertEqual(meeting.status, 'DONE')
+        page = self.client.get(detail).content.decode()                        # 확정하면 작성자도 고칠 수 없다
+        for gone in ('data-live="progress"', 'id="mtArea"', '회의록 확정'):
+            self.assertNotIn(gone, page)
+        self.assertIn('확정 풀기', page)
+        refused = self.report(topic, progress='확정 뒤에 고침')
+        self.assertEqual((refused.status_code, refused.json()['locked']), (403, True))
+        self.assertEqual(self.live(meeting.pk, what='body', html='<p>확정 뒤</p>').status_code, 403)
         topic.refresh_from_db()
         self.assertEqual(topic.progress, '12월 물량 확인')
-        self.client.force_login(self.writer)
-        self.report(topic, progress='작성자가 고침', status='DONE')
+        self.client.post(reverse('material:meeting_reopen', args=[meeting.pk]))    # 작성자가 확정을 풀면 다시 고친다
+        self.report(topic, progress='풀고 고침', status='DONE')
         topic.refresh_from_db()
-        self.assertEqual((topic.progress, topic.status), ('작성자가 고침', 'DONE'))
+        self.assertEqual((topic.progress, topic.status), ('풀고 고침', 'DONE'))
+
+    def test_minutes_are_written_by_one_person_at_a_time_and_others_see_them(self):
+        self.save(self.rows())
+        meeting = Meeting.objects.get()
+        live = reverse('material:meeting_live', args=[meeting.pk])
+        self.client.force_login(self.lee)                                      # 참석자가 아니면 받지도 넣지도 못한다
+        self.assertEqual(self.client.get(live).status_code, 302)
+        self.live(meeting.pk, what='body', html='<p>남의 회의</p>')
+        self.client.force_login(self.kim)
+        first = self.live(meeting.pk, what='body', html='<p onclick="x()">김참석이 씀<script>alert(1)</script></p>').json()
+        meeting.refresh_from_db()
+        self.assertEqual((meeting.body, meeting.body_rev, meeting.body_writer), ('<p>김참석이 씀</p>', 1, self.kim))   # 저장할 때 걸러진다
+        self.assertEqual((first['ok'], first['body']['mine'], first['body']['rev'], 'html' in first['body']), (True, True, 1, False))
+        self.client.force_login(self.writer)                                   # 다른 사람이 쓰는 동안에는 넣지 못하고, 그 사람 글을 받는다
+        held = self.live(meeting.pk, what='body', html='<p>작성자가 끼어듦</p>', rev=0).json()
+        self.assertEqual((held['ok'], held['body']['writer'], held['body']['mine'], held['body']['html']), (False, '김참석', False, '<p>김참석이 씀</p>'))
+        seen = self.client.get(live + '?rev=1').json()
+        self.assertEqual((seen['body']['writer'], 'html' in seen['body']), ('김참석', False))   # 이미 가진 글은 다시 보내지 않는다
+        Meeting.objects.filter(pk=meeting.pk).update(body_writer_at=timezone.now() - timedelta(seconds=25))   # 한동안 안 치면 차례가 넘어간다
+        taken = self.live(meeting.pk, what='body', html='<p>작성자가 이어 씀</p>').json()
+        self.assertEqual((taken['ok'], taken['body']['rev']), (True, 2))
+        self.client.force_login(self.kim)
+        self.assertFalse(self.live(meeting.pk, what='body', html='<p>김참석이 다시</p>').json()['ok'])
+        self.client.force_login(self.writer)
+        self.live(meeting.pk, what='body_release')                             # 칸을 떠나면 바로 넘어간다
+        self.client.force_login(self.kim)
+        self.assertTrue(self.live(meeting.pk, what='body', html='<p>김참석이 다시</p>').json()['ok'])
+        self.live(meeting.pk, what='pnl', key='sales', col='1', value='1,200,000')
+        self.live(meeting.pk, what='pnl', key='nothing', col='1', value='5')
+        meeting.refresh_from_db()
+        self.assertEqual((meeting.body, meeting.pnl['sales'], set(meeting.pnl)), ('<p>김참석이 다시</p>', [None, 1200000],
+                                                                             {'sales', 'material', 'defect', 'labor', 'expense', 'sga'}))
+        # 작성자가 개요·안건을 다시 저장해도 보기 화면에서 적은 것은 그대로 남는다
+        self.client.force_login(self.writer)
+        self.live(meeting.pk, what='followups', rows=json.dumps([{'title': '남아야 하는 보고 안건', 'dept': ''}]))
+        rows = self.rows()
+        del rows['followups']
+        self.client.post(reverse('material:meeting_edit', args=[meeting.pk]),
+                         {'title': '제목만 바꿈', 'attendees': [self.kim.pk], 'rows': json.dumps(rows)})
+        meeting.refresh_from_db()
+        self.assertEqual((meeting.title, meeting.body, meeting.pnl['sales'], meeting.status), ('제목만 바꿈', '<p>김참석이 다시</p>', [None, 1200000], 'PLANNED'))
+        self.assertEqual([f.title for f in meeting.followups.all()], ['남아야 하는 보고 안건'])
 
     def test_only_attendees_see_a_meeting(self):
         self.save(self.rows())
@@ -331,12 +396,13 @@ class MeetingFormatTests(TestCase):
                                        'labor': [None, None], 'expense': [None, 90000], 'sga': [100000, 100000]})
         page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
         # 영업이익 = 매출 − 나머지: 예상 1,000,000−500,000 / 확정 1,200,000−700,000, 이익률 50.0% → 41.7%
-        for text in ('손익 참고자료', '2026년 11월', '아산', '생산기획팀', '손익거점회의', '<td>500,000</td><td>500,000</td><td>0</td>',
-                     '<td>50.0%</td><td>41.7%</td><td>-8.3%p</td>', '<td>1,000,000</td><td>1,200,000</td><td>200,000</td>'):
+        for text in ('손익 참고자료', '2026년 11월', '아산', '생산기획팀', '손익거점회의', 'data-pnl="sales" data-col="1" value="1,200,000"',
+                     '<td>500,000</td><td>500,000</td><td>0</td>', '<td>50.0%</td><td>41.7%</td><td>-8.3%p</td>'):
             self.assertIn(text, page)
-        self.assertIn('손익 참고자료', self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode())
+        printed = self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode()
+        for text in ('손익 참고자료', '<td>1,000,000</td><td>1,200,000</td><td>200,000</td>', '<td>50.0%</td><td>41.7%</td><td>-8.3%p</td>'):
+            self.assertIn(text, printed)
         form = self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode()
-        self.assertIn('value="1,200,000"', form)
         self.assertIn('mx-auto is-pnl"', form)
         self.client.post(reverse('material:meeting_invite', args=[meeting.pk]))    # 소집 메일에는 손익 숫자를 넣지 않는다
         self.assertTrue(mail.outbox)
@@ -381,6 +447,16 @@ class MeetingFormatTests(TestCase):
         old = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
         self.assertIn('다음 회의 열기', old)
         self.assertNotIn('다음 회의 소집', old)
+
+    def test_convening_department_is_picked_from_a_list(self):
+        person('park', name='박직원').profile.__class__.objects.filter(user__username='park').update(department='시험부서')
+        form = self.client.get(reverse('material:meeting_new')).content.decode()
+        for part in ('<select name="organizer"', '<option value="생산기획팀"', '<option value="시험부서"'):
+            self.assertIn(part, form)                                          # 소집부서는 목록에서 고른다 (가입 신청 부서 + 직원 계정의 부서)
+        self.save(self.rows(), organizer='옛 이름 부서')
+        meeting = Meeting.objects.get()
+        self.assertEqual(meeting.organizer, '옛 이름 부서')
+        self.assertIn('<option value="옛 이름 부서" selected', self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode())   # 목록에 없는 값도 지워지지 않는다
 
     def test_broken_rows_do_not_break_saving(self):
         for raw in ('아무 글', '[1, 2]', json.dumps({'topics': 'x', 'followups': [3, {'title': 5}], 'guests': [[1]]})):

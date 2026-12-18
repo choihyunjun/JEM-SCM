@@ -2116,6 +2116,10 @@ class Meeting(models.Model):
     pnl_period = models.CharField("손익 대상 기간", max_length=7, blank=True)       # 'YYYY-MM'
     pnl = models.JSONField("손익 참고자료", default=dict, blank=True)               # {항목: [예상실적, 확정실적]} 원 단위. material/meeting_format.py
     previous = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='next_meetings', verbose_name="이전 회의")
+    # 회의록은 한 번에 한 사람만 쓴다: 지금 쓰는 사람과 마지막으로 고친 시각, 고칠 때마다 올라가는 번호. material/meeting_live.py
+    body_writer = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="회의록 쓰는 사람")
+    body_writer_at = models.DateTimeField("회의록 쓰는 중", null=True, blank=True)
+    body_rev = models.PositiveIntegerField("회의록 번호", default=0)
     meeting_at = models.DateTimeField("회의 일시", null=True, blank=True)
     place = models.CharField("장소", max_length=80, blank=True)
     agenda = models.TextField("안건", blank=True)

@@ -1,0 +1,395 @@
+{% comment %}
+회의록 작성 도구: 서식, 도구 막대, 글 칸, 스크립트. 보기 화면이 include 해서 쓴다 (body_html = 처음 깔아 둘 글, short = 칸을 작게).
+스크립트는 window.MeetingEditor를 만든다: html() 지금 글, set(글) 바꿔 넣기, onChange(함수) 고칠 때마다 부름, lock(참/거짓) 못 고치게 잠그기, note(글) 아래 줄 알림.
+{% endcomment %}
+<style>
+    /* 작성 도구 */
+    .mt-editor { border: 1px solid var(--erp-line, #dbe1e8); border-radius: 10px; background: #fff; }
+    .mt-tools { position: sticky; top: 0; z-index: 5; background: #fbfcfd; border-bottom: 1px solid var(--erp-line, #dbe1e8); border-radius: 10px 10px 0 0; padding: 4px 12px; }
+    .mt-tool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 5px 0; }
+    .mt-tool-row + .mt-tool-row { border-top: 1px solid #eef1f4; }
+    .mt-tool-name { width: 42px; flex: none; font-size: 0.76rem; color: var(--erp-muted, #8a94a3); }
+    .mt-tools button.mt-b { height: 32px; min-height: 0; min-width: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+        font-size: 0.86rem; color: #374151; display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
+    .mt-tools button.mt-b:hover { background: #eef1f4; }
+    .mt-tools button.mt-b.is-on { background: #e5e9ee; border-color: #cfd6de; color: #111827; }
+    .mt-tools select { height: 32px; min-height: 0; padding: 0 26px 0 9px; font-size: 0.86rem; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background-color: #fff; width: auto; }
+    .mt-sep { width: 1px; height: 20px; background: #dbe1e8; margin: 0 6px; flex: none; }
+    .mt-color { position: relative; width: 32px; height: 32px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 6px; cursor: pointer; }
+    .mt-color:hover { background: #eef1f4; }
+    .mt-color span { font-weight: 700; font-size: 0.95rem; line-height: 1; color: #1f2937; }
+    .mt-color i { display: block; width: 18px; height: 4px; border-radius: 1px; margin-top: 2px; background: #111827; }
+    .mt-color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+    .mt-pop { position: absolute; z-index: 20; background: #fff; border: 1px solid #cfd6de; border-radius: 8px; box-shadow: 0 8px 24px rgba(15, 23, 42, .14); padding: 10px; }
+    .mt-grid { display: grid; grid-template-columns: repeat(8, 18px); gap: 3px; }
+    .mt-grid i { width: 18px; height: 18px; border: 1px solid #cfd6de; border-radius: 2px; background: #fff; }
+    .mt-grid i.is-on { background: #374151; border-color: #374151; }
+    .mt-ctx { display: none; align-items: center; gap: 2px; flex-wrap: wrap; padding: 5px 12px; border-bottom: 1px solid var(--erp-line, #dbe1e8); background: #f3f5f8; font-size: 0.8rem; color: var(--erp-muted, #6b7280); }
+    .mt-ctx.is-open { display: flex; }
+    .mt-ctx button { height: 28px; min-height: 0; padding: 0 8px; border: 1px solid #cfd6de; border-radius: 6px; background: #fff; font-size: 0.8rem; color: #374151; }
+    .mt-ctx button:hover { background: #eef1f4; }
+    .mt-area { min-height: 560px; padding: 22px 28px; outline: none; }
+    .mt-editor.is-short .mt-area { min-height: 240px; }             /* 손익거점회의는 손익 표가 들어가므로 회의록 칸을 작게 */
+    .mt-editor.is-off .mt-tools, .mt-editor.is-off .mt-ctx { display: none; }      /* 고칠 수 없을 때는 도구를 감춘다 */
+    .mt-area:empty::before { content: attr(data-placeholder); color: #9ca3af; }
+    .mt-area img.is-picked { outline: 2px solid #2563eb; outline-offset: 2px; }
+    .mt-area td.is-cell, .mt-area th.is-cell { background: #eef4ff; }
+    .mt-foot { display: flex; justify-content: space-between; padding: 6px 14px; border-top: 1px solid var(--erp-line, #dbe1e8); font-size: 0.76rem; color: var(--erp-muted, #8a94a3); }
+</style>
+    <div class="mt-editor {% if short %}is-short{% endif %}" id="mtEditor">
+        <div class="mt-tools" id="mtTools">
+            <div class="mt-tool-row">
+                <span class="mt-tool-name">글자</span>
+                <select id="mtBlock" title="문단 종류" aria-label="문단 종류">
+                    <option value="p">본문</option><option value="h1">제목 1</option><option value="h2">제목 2</option><option value="h3">제목 3</option>
+                </select>
+                <select id="mtFont" title="글꼴" aria-label="글꼴">
+                    <option value="">기본 글꼴</option><option value="Malgun Gothic">맑은 고딕</option><option value="Gulim">굴림</option>
+                    <option value="Batang">바탕</option><option value="Arial">Arial</option>
+                </select>
+                <select id="mtSize" title="글자 크기" aria-label="글자 크기">
+                    <option value="12">12 px</option><option value="13">13 px</option><option value="15" selected>15 px</option><option value="17">17 px</option>
+                    <option value="20">20 px</option><option value="24">24 px</option><option value="28">28 px</option><option value="36">36 px</option>
+                </select>
+                <span class="mt-sep"></span>
+                <button type="button" class="mt-b" data-cmd="bold" title="굵게 (Ctrl+B)"><b>B</b></button>
+                <button type="button" class="mt-b" data-cmd="italic" title="기울임 (Ctrl+I)"><i style="font-family:serif;">I</i></button>
+                <button type="button" class="mt-b" data-cmd="underline" title="밑줄 (Ctrl+U)"><u>U</u></button>
+                <button type="button" class="mt-b" data-cmd="strikeThrough" title="취소선"><s>S</s></button>
+                <label class="mt-color" title="글자 색"><span>A</span><i id="mtColorBar"></i><input type="color" id="mtColor" value="#111827" aria-label="글자 색"></label>
+                <select id="mtMark" title="강조(형광펜)" aria-label="강조">
+                    <option value="">강조 없음</option><option value="#fff3a3">노랑</option><option value="#c9f2c7">초록</option><option value="#cfe5ff">파랑</option>
+                    <option value="#ffd6e7">분홍</option><option value="#ffdcb8">주황</option>
+                </select>
+                <span class="mt-sep"></span>
+                <button type="button" class="mt-b" data-act="clear" title="고른 글의 서식을 지웁니다">서식 지우기</button>
+                <span class="ms-auto d-inline-flex">
+                    <button type="button" class="mt-b" data-cmd="undo" title="되돌리기 (Ctrl+Z)"><i class="bi bi-arrow-counterclockwise"></i></button>
+                    <button type="button" class="mt-b" data-cmd="redo" title="다시 하기 (Ctrl+Y)"><i class="bi bi-arrow-clockwise"></i></button>
+                </span>
+            </div>
+            <div class="mt-tool-row">
+                <span class="mt-tool-name">문단</span>
+                <button type="button" class="mt-b" data-cmd="justifyLeft" title="왼쪽 맞춤"><i class="bi bi-text-left"></i></button>
+                <button type="button" class="mt-b" data-cmd="justifyCenter" title="가운데 맞춤"><i class="bi bi-text-center"></i></button>
+                <button type="button" class="mt-b" data-cmd="justifyRight" title="오른쪽 맞춤"><i class="bi bi-text-right"></i></button>
+                <button type="button" class="mt-b" data-cmd="justifyFull" title="양쪽 맞춤"><i class="bi bi-justify"></i></button>
+                <span class="mt-sep"></span>
+                <button type="button" class="mt-b" data-cmd="insertUnorderedList" title="글머리 목록">• 목록</button>
+                <button type="button" class="mt-b" data-cmd="insertOrderedList" title="번호 목록">1. 목록</button>
+                <button type="button" class="mt-b" data-act="check" title="체크 목록 (네모를 누르면 완료 표시)"><i class="bi bi-check2-square"></i> 체크</button>
+                <span class="mt-sep"></span>
+                <button type="button" class="mt-b" data-act="outdent" title="내어쓰기 (Shift+Tab)"><i class="bi bi-arrow-left"></i></button>
+                <button type="button" class="mt-b" data-act="indent" title="들여쓰기 (Tab)"><i class="bi bi-arrow-right"></i></button>
+                <span class="mt-sep"></span>
+                <select id="mtLine" title="줄 간격" aria-label="줄 간격">
+                    <option value="1.4">줄 간격 1.4</option><option value="1.6">줄 간격 1.6</option><option value="1.8" selected>줄 간격 1.8</option>
+                    <option value="2.0">줄 간격 2.0</option><option value="2.4">줄 간격 2.4</option>
+                </select>
+            </div>
+            <div class="mt-tool-row" style="position:relative;">
+                <span class="mt-tool-name">넣기</span>
+                <button type="button" class="mt-b" data-act="table" title="표 넣기"><i class="bi bi-table"></i> 표</button>
+                <button type="button" class="mt-b" data-act="link" title="고른 글에 링크 걸기"><i class="bi bi-link-45deg"></i> 링크</button>
+                <span class="mt-sep"></span>
+                <button type="button" class="mt-b" data-act="image" title="그림 파일 넣기 (캡처한 그림은 Ctrl+V로 바로 붙여 넣을 수 있습니다)"><i class="bi bi-image"></i> 이미지 추가</button>
+                <span class="mt-sep"></span>
+                <button type="button" class="mt-b" data-act="break" title="인쇄할 때 여기서 다음 쪽으로 넘깁니다"><i class="bi bi-file-break"></i> 쪽 나누기</button>
+                <input type="file" id="mtImageFile" accept="image/png,image/jpeg,image/gif,image/webp" class="d-none">
+                <div class="mt-pop d-none" id="mtTablePop" style="top:38px; left:46px;">
+                    <div class="mt-grid" id="mtTableGrid"></div>
+                    <div class="small text-muted mt-2" id="mtTableSize">칸을 훑어 크기를 고르세요</div>
+                </div>
+                <div class="mt-pop d-none" id="mtLinkPop" style="top:38px; left:96px; width:340px;">
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control" id="mtLinkUrl" placeholder="https://">
+                        <button type="button" class="btn btn-outline-secondary" id="mtLinkOk">넣기</button>
+                        <button type="button" class="btn btn-outline-secondary" id="mtLinkOff" title="링크 풀기">풀기</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="mt-ctx" id="mtTableBar">
+            <span class="me-1">표</span>
+            <button type="button" data-t="rowAbove">위에 행</button><button type="button" data-t="rowBelow">아래에 행</button>
+            <button type="button" data-t="colLeft">왼쪽에 열</button><button type="button" data-t="colRight">오른쪽에 열</button>
+            <button type="button" data-t="head">머리칸 바꾸기</button>
+            <button type="button" data-t="rowDel">행 지우기</button><button type="button" data-t="colDel">열 지우기</button><button type="button" data-t="tableDel">표 지우기</button>
+        </div>
+        <div class="mt-ctx" id="mtImageBar">
+            <span class="me-1">그림 크기</span>
+            <button type="button" data-w="25%">25%</button><button type="button" data-w="50%">50%</button><button type="button" data-w="75%">75%</button>
+            <button type="button" data-w="100%">100%</button><button type="button" data-w="">원래 크기</button><button type="button" data-w="del">그림 지우기</button>
+        </div>
+        <div class="mt-area mt-body" id="mtArea" contenteditable="true" spellcheck="false" data-placeholder="회의에서 나온 이야기를 여기에 적습니다">{{ body_html|safe }}</div>
+        <div class="mt-foot"><span id="mtNote">Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.</span><span id="mtCount"></span></div>
+    </div>
+<script>
+window.MeetingEditor = (function () {
+    const area = document.getElementById('mtArea'), box = document.getElementById('mtEditor');
+    const uploadUrl = "{% url 'material:meeting_image_upload' %}", csrf = '{{ csrf_token }}';
+    const note = document.getElementById('mtNote');
+    let saved = null, pickedImage = null, extraNote = '';
+    const listeners = [];
+    function fire() { listeners.forEach(heard => heard()); }
+    const BLOCKS = 'P,DIV,H1,H2,H3,LI,BLOCKQUOTE,TD,TH';
+
+    try { document.execCommand('styleWithCSS', false, true); document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) {}
+
+    // ── 고른 범위 기억: 목록 상자(select)나 창을 누르면 글 안의 선택이 풀리므로, 풀리기 전 범위를 되살려 쓴다 ──
+    function inArea(node) { return !!node && (node === area || area.contains(node)); }
+    function remember() {
+        const sel = window.getSelection();
+        if (sel.rangeCount && inArea(sel.anchorNode)) saved = sel.getRangeAt(0).cloneRange();
+    }
+    function restore() {
+        area.focus();
+        if (!saved) return;
+        const sel = window.getSelection();
+        sel.removeAllRanges(); sel.addRange(saved);
+    }
+    function run(cmd, value) { restore(); document.execCommand(cmd, false, value === undefined ? null : value); changed(); }
+    function changed() { remember(); refresh(); fire(); }
+    function closest(node, names) {
+        const want = names.split(',');
+        for (let n = node; n && n !== area; n = n.parentNode) if (n.nodeType === 1 && want.includes(n.tagName)) return n;
+        return null;
+    }
+    function selectedBlocks() {
+        const sel = window.getSelection();
+        if (!sel.rangeCount || !inArea(sel.anchorNode)) return [];
+        const range = sel.getRangeAt(0), found = [];
+        area.querySelectorAll('p,div,h1,h2,h3,li,blockquote').forEach(el => { if (range.intersectsNode(el) && !el.querySelector('p,div,h1,h2,h3,li,blockquote')) found.push(el); });
+        if (!found.length) {                                   // 아직 문단으로 싸이지 않은 첫 줄
+            document.execCommand('formatBlock', false, 'p');
+            const block = closest(window.getSelection().anchorNode, BLOCKS);
+            if (block) found.push(block);
+        }
+        return found;
+    }
+
+    // ── 단추: 누를 때 글의 선택이 풀리지 않게 mousedown에서 막는다 ──
+    document.getElementById('mtTools').addEventListener('mousedown', e => { if (e.target.closest('button.mt-b')) e.preventDefault(); });
+    document.querySelectorAll('#mtTools button[data-cmd]').forEach(btn => btn.addEventListener('click', () => run(btn.dataset.cmd)));
+
+    document.getElementById('mtBlock').addEventListener('change', e => { const kind = e.target.value; run('formatBlock', kind); });
+
+    // 표·쪽 나누기처럼 한 덩어리로 들어가는 것은 글 줄 사이에 직접 끼워 넣는다 (문단 안에 넣으면 브라우저가 구조를 깨뜨린다)
+    function insertBlock(el) {
+        restore();
+        const sel = window.getSelection();
+        let top = sel.rangeCount && inArea(sel.anchorNode) ? sel.anchorNode : null;
+        while (top && top !== area && top.parentNode !== area) top = top.parentNode;
+        if (!top || top === area) area.appendChild(el);
+        else if (top.nodeType === 1 && top.tagName === 'P' && !top.textContent.trim() && !top.querySelector('img')) area.insertBefore(el, top);
+        else area.insertBefore(el, top.nextSibling);
+        let after = el.nextElementSibling;
+        if (!after) { after = document.createElement('p'); after.innerHTML = '<br>'; area.appendChild(after); }
+        const range = document.createRange();
+        range.selectNodeContents((el.classList.contains('mt-todo') && el.querySelector('td')) || el.querySelector('th,td') || after);
+        range.collapse(true);
+        sel.removeAllRanges(); sel.addRange(range);
+        changed();
+    }
+    document.getElementById('mtFont').addEventListener('change', e => {
+        if (e.target.value) run('fontName', e.target.value);
+        else { restore(); selectedBlocks().forEach(b => b.querySelectorAll('[style*="font-family"]').forEach(s => s.style.fontFamily = '')); changed(); }
+    });
+    document.getElementById('mtSize').addEventListener('change', e => {
+        const px = e.target.value + 'px';
+        restore();
+        document.execCommand('fontSize', false, 7);            // 임시 표시(가장 큰 크기)를 만든 뒤 원하는 px로 바꾼다
+        area.querySelectorAll('font[size="7"]').forEach(f => { const s = document.createElement('span'); s.style.fontSize = px; s.innerHTML = f.innerHTML; f.replaceWith(s); });
+        area.querySelectorAll('span').forEach(s => { if (/xxx-large|-webkit-xxx-large/.test(s.style.fontSize)) s.style.fontSize = px; });
+        changed();
+    });
+    document.getElementById('mtColor').addEventListener('input', e => { document.getElementById('mtColorBar').style.background = e.target.value; run('foreColor', e.target.value); });
+    document.getElementById('mtMark').addEventListener('change', e => { run('hiliteColor', e.target.value || 'transparent'); e.target.value = ''; });
+    document.getElementById('mtLine').addEventListener('change', e => { const line = e.target.value; restore(); selectedBlocks().forEach(b => b.style.lineHeight = line); changed(); });
+
+    function indent(step) {
+        restore();
+        if (closest(window.getSelection().anchorNode, 'LI')) { document.execCommand(step > 0 ? 'indent' : 'outdent'); changed(); return; }
+        selectedBlocks().forEach(b => {
+            const now = parseFloat(b.style.marginLeft) || 0, next = Math.max(0, Math.min(12, now + step * 2));
+            b.style.marginLeft = next ? next + 'em' : '';
+        });
+        changed();
+    }
+    const ACTS = {
+        clear() { restore(); document.execCommand('removeFormat'); document.execCommand('unlink'); selectedBlocks().forEach(b => { b.removeAttribute('style'); }); changed(); },
+        check() {
+            restore();
+            const list = closest(window.getSelection().anchorNode, 'UL');
+            if (list && list.classList.contains('mt-check')) { list.classList.remove('mt-check'); list.querySelectorAll('li').forEach(li => li.classList.remove('is-done')); changed(); return; }
+            if (!list) document.execCommand('insertUnorderedList');
+            const made = closest(window.getSelection().anchorNode, 'UL');
+            if (made) made.classList.add('mt-check');
+            changed();
+        },
+        indent() { indent(1); }, outdent() { indent(-1); },
+        table() { toggle('mtTablePop'); },
+        link() {
+            toggle('mtLinkPop');
+            const a = saved && closest(saved.startContainer, 'A');
+            document.getElementById('mtLinkUrl').value = a ? a.getAttribute('href') : '';
+            setTimeout(() => document.getElementById('mtLinkUrl').focus(), 30);
+        },
+        image() { document.getElementById('mtImageFile').click(); },
+        break() { const line = document.createElement('hr'); line.className = 'mt-page-break'; insertBlock(line); },
+    };
+    document.querySelectorAll('#mtTools button[data-act]').forEach(btn => btn.addEventListener('click', () => ACTS[btn.dataset.act]()));
+
+    // ── 표 ──
+    function toggle(id) {
+        ['mtTablePop', 'mtLinkPop'].forEach(other => { const el = document.getElementById(other); el.classList.toggle('d-none', other !== id || !el.classList.contains('d-none')); });
+    }
+    document.addEventListener('mousedown', e => { if (!e.target.closest('.mt-pop') && !e.target.closest('[data-act="table"],[data-act="link"]')) ['mtTablePop', 'mtLinkPop'].forEach(id => document.getElementById(id).classList.add('d-none')); });
+    const grid = document.getElementById('mtTableGrid');
+    for (let i = 0; i < 64; i++) { const cell = document.createElement('i'); cell.dataset.r = Math.floor(i / 8) + 1; cell.dataset.c = i % 8 + 1; grid.appendChild(cell); }
+    grid.addEventListener('mouseover', e => {
+        if (!e.target.dataset.r) return;
+        const r = +e.target.dataset.r, c = +e.target.dataset.c;
+        grid.querySelectorAll('i').forEach(x => x.classList.toggle('is-on', +x.dataset.r <= r && +x.dataset.c <= c));
+        document.getElementById('mtTableSize').textContent = r + '행 × ' + c + '열';
+    });
+    grid.addEventListener('mousedown', e => e.preventDefault());
+    grid.addEventListener('click', e => {
+        if (!e.target.dataset.r) return;
+        const r = +e.target.dataset.r, c = +e.target.dataset.c;
+        let html = '<tbody>';
+        for (let i = 0; i < r; i++) { html += '<tr>'; for (let j = 0; j < c; j++) html += (i === 0 ? '<th><br></th>' : '<td><br></td>'); html += '</tr>'; }
+        const table = document.createElement('table');
+        table.innerHTML = html + '</tbody>';
+        insertBlock(table);
+        document.getElementById('mtTablePop').classList.add('d-none');
+    });
+    function cellNow() { return saved ? closest(saved.startContainer, 'TD,TH') : null; }
+    function newCell(like) { const cell = document.createElement(like.tagName === 'TH' ? 'th' : 'td'); cell.innerHTML = '<br>'; return cell; }
+    document.getElementById('mtTableBar').addEventListener('mousedown', e => e.preventDefault());
+    document.getElementById('mtTableBar').addEventListener('click', e => {
+        const act = e.target.dataset.t, cell = cellNow();
+        if (!act || !cell) return;
+        const row = cell.parentNode, table = closest(cell, 'TABLE'), index = Array.from(row.children).indexOf(cell);
+        if (act === 'rowAbove' || act === 'rowBelow') {
+            const fresh = document.createElement('tr');
+            Array.from(row.children).forEach(() => { const td = document.createElement('td'); td.innerHTML = '<br>'; fresh.appendChild(td); });
+            row.parentNode.insertBefore(fresh, act === 'rowAbove' ? row : row.nextSibling);
+        } else if (act === 'colLeft' || act === 'colRight') {
+            table.querySelectorAll('tr').forEach(tr => { const at = tr.children[Math.min(index, tr.children.length - 1)]; if (at) tr.insertBefore(newCell(at), act === 'colLeft' ? at : at.nextSibling); });
+        } else if (act === 'head') {
+            const first = table.querySelector('tr'), toHead = first.children[0] && first.children[0].tagName === 'TD';
+            Array.from(first.children).forEach(old => { const cellNew = document.createElement(toHead ? 'th' : 'td'); cellNew.innerHTML = old.innerHTML; old.replaceWith(cellNew); });
+        } else if (act === 'rowDel') {
+            if (table.querySelectorAll('tr').length <= 1) table.remove(); else row.remove();
+        } else if (act === 'colDel') {
+            if (row.children.length <= 1) table.remove(); else table.querySelectorAll('tr').forEach(tr => { if (tr.children[index]) tr.children[index].remove(); });
+        } else if (act === 'tableDel') { table.remove(); }
+        saved = null; changed();
+    });
+
+    // ── 링크 ──
+    function applyLink() {
+        let url = document.getElementById('mtLinkUrl').value.trim();
+        if (!url) return;
+        if (!/^(https?:\/\/|mailto:)/i.test(url)) url = 'https://' + url;
+        restore();
+        if (window.getSelection().isCollapsed) document.execCommand('insertHTML', false, '<a href="' + url.replace(/"/g, '&quot;') + '">' + url.replace(/</g, '&lt;') + '</a>');
+        else document.execCommand('createLink', false, url);
+        document.getElementById('mtLinkPop').classList.add('d-none'); changed();
+    }
+    document.getElementById('mtLinkOk').addEventListener('click', applyLink);
+    document.getElementById('mtLinkUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } });
+    document.getElementById('mtLinkOff').addEventListener('click', () => { run('unlink'); document.getElementById('mtLinkPop').classList.add('d-none'); });
+
+    // ── 그림: 파일 고르기, 붙여넣기, 끌어다 놓기 ──
+    async function addImage(file) {
+        if (!file || !/^image\//.test(file.type)) return;
+        if (file.size > 5 * 1024 * 1024) { alert('그림은 5MB까지 넣을 수 있습니다.'); return; }
+        note.textContent = '그림을 올리는 중입니다…';
+        const data = new FormData();
+        const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        data.append('image', file, file.name && file.name.includes('.') ? file.name : 'capture.' + ext);
+        try {
+            const result = await fetch(uploadUrl, { method: 'POST', headers: { 'X-CSRFToken': csrf }, body: data }).then(r => r.json());
+            if (!result.success) { alert(result.error || '그림을 올리지 못했습니다.'); return; }
+            restore();
+            document.execCommand('insertHTML', false, '<img src="' + result.url + '" alt="">');
+            changed();
+        } catch (err) { alert('그림을 올리지 못했습니다: ' + err); }
+        finally { note.textContent = 'Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.'; }
+    }
+    document.getElementById('mtImageFile').addEventListener('change', e => { addImage(e.target.files[0]); e.target.value = ''; });
+    area.addEventListener('paste', e => {
+        const files = Array.from((e.clipboardData || {}).files || []).filter(f => /^image\//.test(f.type));
+        if (files.length) { e.preventDefault(); remember(); files.forEach(addImage); return; }
+        setTimeout(changed, 0);
+    });
+    area.addEventListener('drop', e => {
+        const files = Array.from((e.dataTransfer || {}).files || []).filter(f => /^image\//.test(f.type));
+        if (files.length) { e.preventDefault(); remember(); files.forEach(addImage); }
+    });
+    document.getElementById('mtImageBar').addEventListener('mousedown', e => e.preventDefault());
+    document.getElementById('mtImageBar').addEventListener('click', e => {
+        const w = e.target.dataset.w;
+        if (w === undefined || !pickedImage) return;
+        if (w === 'del') { pickedImage.remove(); pickedImage = null; } else pickedImage.style.width = w;
+        changed();
+    });
+
+    // ── 글 안에서 누르기: 체크 네모, 그림 고르기 ──
+    area.addEventListener('click', e => {
+        const li = e.target.closest ? e.target.closest('ul.mt-check > li') : null;
+        if (li && e.target === li && e.clientX - li.getBoundingClientRect().left < 24) { li.classList.toggle('is-done'); changed(); }
+        if (pickedImage) pickedImage.classList.remove('is-picked');
+        pickedImage = e.target.tagName === 'IMG' ? e.target : null;
+        if (pickedImage) pickedImage.classList.add('is-picked');
+        refresh();
+    });
+    area.addEventListener('keydown', e => {
+        if (e.key === 'Tab') { e.preventDefault(); remember(); indent(e.shiftKey ? -1 : 1); }
+    });
+    area.addEventListener('input', () => { refresh(); fire(); });
+    document.addEventListener('selectionchange', () => { if (inArea(window.getSelection().anchorNode)) { remember(); refresh(); } });
+
+    // ── 도구 막대 상태 ──
+    function refresh() {
+        document.querySelectorAll('#mtTools button[data-cmd]').forEach(btn => {
+            let on = false;
+            try { on = ['bold', 'italic', 'underline', 'strikeThrough', 'justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull', 'insertUnorderedList', 'insertOrderedList'].includes(btn.dataset.cmd) && document.queryCommandState(btn.dataset.cmd); } catch (e) {}
+            btn.classList.toggle('is-on', !!on);
+        });
+        const node = saved ? saved.startContainer : null;
+        const head = node && closest(node, 'H1,H2,H3');
+        document.getElementById('mtBlock').value = head ? head.tagName.toLowerCase() : 'p';
+        const block = node && closest(node, BLOCKS);
+        const line = block && block.style.lineHeight;
+        if (line && document.querySelector('#mtLine option[value="' + line + '"]')) document.getElementById('mtLine').value = line; else document.getElementById('mtLine').value = '1.8';
+        const el = node && (node.nodeType === 1 ? node : node.parentNode);
+        if (el && inArea(el)) {
+            const px = String(Math.round(parseFloat(getComputedStyle(el).fontSize)));
+            if (document.querySelector('#mtSize option[value="' + px + '"]')) document.getElementById('mtSize').value = px;
+        }
+        area.querySelectorAll('.is-cell').forEach(c => c.classList.remove('is-cell'));
+        const cell = cellNow();
+        if (cell && inArea(cell)) cell.classList.add('is-cell');
+        document.getElementById('mtTableBar').classList.toggle('is-open', !!(cell && inArea(cell)));
+        document.getElementById('mtImageBar').classList.toggle('is-open', !!(pickedImage && inArea(pickedImage)));
+        document.getElementById('mtCount').textContent = area.innerText.replace(/\s/g, '').length.toLocaleString() + '자' + extraNote;
+    }
+
+    function bodyHtml() {
+        const copy = area.cloneNode(true);
+        copy.querySelectorAll('.is-picked, .is-cell').forEach(el => { el.classList.remove('is-picked'); el.classList.remove('is-cell'); });
+        copy.querySelectorAll('[class=""]').forEach(el => el.removeAttribute('class'));
+        return !area.innerText.trim() && !area.querySelector('img,table,hr') ? '' : copy.innerHTML;
+    }
+    refresh();
+    return {
+        area: area, box: box, html: bodyHtml, onChange(heard) { listeners.push(heard); },
+        set(html) { area.innerHTML = html || ''; saved = null; pickedImage = null; refresh(); },
+        lock(off) { box.classList.toggle('is-off', !!off); area.contentEditable = off ? 'false' : 'true'; },
+        note(text) { extraNote = text ? ' · ' + text : ''; refresh(); },
+    };
+})();
+</script>
