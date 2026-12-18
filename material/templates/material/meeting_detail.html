@@ -3,6 +3,7 @@
 
 {% block production_content %}
 {% include "material/_meeting_body_style.html" %}
+{% include "material/_meeting_format_view.html" with part='style' %}
 <style>
     .md-page { max-width: 1180px; }
     .md-title { font-size: 1.5rem; font-weight: 700; color: var(--erp-ink, #111827); }
@@ -25,23 +26,6 @@
     .md-guest input.form-control { width: 380px; max-width: 100%; height: 31px; min-height: 0; font-size: 0.8rem; color: var(--erp-muted, #6b7280); }
     .md-guest .btn { height: 31px; min-height: 0; padding: 0 10px; }
     .md-guest form { display: inline; }
-    .md-topic { padding: 10px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); }
-    .md-topic:first-of-type { padding-top: 0; }
-    .md-topic:last-child { border-bottom: 0; padding-bottom: 0; }
-    .md-topic .head { font-weight: 600; color: var(--erp-ink, #111827); }
-    .md-topic .no { display: inline-block; width: 24px; color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; }
-    .md-topic .notes { margin: 4px 0 0 24px; white-space: pre-wrap; line-height: 1.7; font-size: 0.92rem; color: var(--erp-ink, #1f2937); }
-    .md-decisions { padding-left: 1.4em; line-height: 1.9; }
-    .md-task { display: grid; grid-template-columns: 26px minmax(0, 1fr) 150px 170px; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); font-size: 0.92rem; }
-    .md-task:last-child { border-bottom: 0; }
-    .md-task form { display: contents; }
-    .md-task .md-check { width: 22px; height: 22px; min-height: 0; padding: 0; border: 1.5px solid #9ca3af; border-radius: 5px; background: #fff; color: #fff; font-size: 0.85rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
-    .md-task button.md-check:hover { border-color: var(--erp-ink, #111827); }
-    .md-task.is-done .md-check { background: #374151; border-color: #374151; }
-    .md-task .md-check.is-fixed { opacity: .55; }
-    .md-task.is-done .text { color: var(--erp-muted, #9ca3af); text-decoration: line-through; }
-    .md-task .who, .md-task .due { font-size: 0.84rem; color: var(--erp-muted, #6b7280); }
-    .md-task .due.is-late { color: var(--erp-danger, #b91c1c); font-weight: 600; }
     .md-file { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); font-size: 0.92rem; }
     .md-file:last-of-type { border-bottom: 0; }
     .md-file a.name { color: var(--erp-ink, #111827); text-decoration: none; overflow-wrap: anywhere; }
@@ -54,7 +38,6 @@
     .md-file-add input[type=file] { max-width: 420px; height: 31px; min-height: 0; font-size: 0.82rem; padding-top: 3px; padding-bottom: 3px; }
     .md-file-add .btn, .md-file-add .dtl-btn-dark { height: 31px; min-height: 0; padding: 0 12px; }
     .md-file-error { color: var(--erp-danger, #b91c1c); font-size: 0.82rem; width: 100%; }
-    @media (max-width: 760px) { .md-task { grid-template-columns: 26px minmax(0, 1fr); } .md-task .who, .md-task .due { grid-column: 2; } }
 </style>
 
 <div class="container-fluid px-4 py-3">
@@ -64,9 +47,19 @@
             <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none"><i class="bi bi-arrow-left me-1"></i>회의 관리</a>
             <div class="md-title mt-1">{{ meeting.title }}
                 {% if meeting.status == 'DONE' %}<span class="dtl-pill green align-middle ms-1">회의록 완료</span>{% else %}<span class="dtl-pill amber align-middle ms-1">소집</span>{% endif %}
+                {% if is_pnl %}<span class="dtl-pill slate align-middle ms-1">손익거점회의</span>{% endif %}
             </div>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            {% if previous %}<a href="{% url 'material:meeting_detail' previous.pk %}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>이전 회의록 보기</a>{% endif %}
+            {% if following %}<a href="{% url 'material:meeting_detail' following.pk %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-right me-1"></i>다음 회의 열기</a>
+            {% elif can_manage %}
+            <form method="post" action="{% url 'material:meeting_next' meeting.pk %}"
+                  onsubmit="return confirm('다음 회의를 새로 만들까요?\n끝나지 않은 안건과 필수 보고 안건이 새 회의의 안건으로 들어갑니다.');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-calendar-plus me-1"></i>다음 회의 소집</button>
+            </form>
+            {% endif %}
             <a href="{% url 'material:meeting_print' meeting.pk %}" target="_blank" class="btn btn-outline-secondary btn-sm"><i class="bi bi-printer me-1"></i>인쇄 / PDF</a>
             {% if can_manage %}
             <form method="post" action="{% url 'material:meeting_invite' meeting.pk %}"
@@ -89,6 +82,9 @@
                 <dt>회의 일시</dt><dd>{% if meeting.meeting_at %}{{ meeting.meeting_at|date:"Y년 m월 d일 (D) H:i" }}{% else %}미정{% endif %}</dd>
                 <dt>장소</dt><dd>{{ meeting.place|default:"-" }}</dd>
                 <dt>작성자</dt><dd>{{ author_name }}</dd>
+                {% if meeting.organizer %}<dt>소집부서</dt><dd>{{ meeting.organizer }}</dd>{% endif %}
+                {% if is_pnl and meeting.site %}<dt>거점</dt><dd>{{ meeting.site }}</dd>{% endif %}
+                {% if is_pnl and period_text %}<dt>손익 기간</dt><dd>{{ period_text }}</dd>{% endif %}
                 <dt>참석자</dt>
                 <dd>
                     {% for person in attendees %}<span class="md-person">{{ person.label }}</span>{% endfor %}
@@ -110,7 +106,6 @@
                           {% if guest_link %}onsubmit="return confirm('새 링크를 만들면 이미 보낸 메일의 링크는 열리지 않습니다. 계속할까요?');"{% endif %}>
                         {% csrf_token %}<button type="submit" class="btn btn-outline-secondary btn-sm">{% if guest_link %}다시 만들기{% else %}링크 만들기{% endif %}</button>
                     </form>
-                    {% if guest_link %}<span class="small {% if guest_open %}text-muted{% else %}text-danger{% endif %}">{% if guest_open %}{{ guest_until|date:"n월 j일" }}까지 열림{% else %}기간이 지나 닫힘{% endif %}</span>{% endif %}
                 </dd>
                 {% endif %}
             </dl>
@@ -118,56 +113,25 @@
     </div>
 
     <div class="dtl-card mb-3">
-        <div class="p-3 p-md-4">
-            <div class="md-section">안건·논의</div>
-            {% for topic in topics %}
-            <div class="md-topic">
-                <div class="head"><span class="no">{{ forloop.counter }}</span>{{ topic.title }}</div>
-                {% if topic.notes %}<div class="notes">{{ topic.notes }}</div>{% endif %}
-            </div>
-            {% empty %}
-            {% if meeting.agenda %}<div class="md-agenda">{{ meeting.agenda }}</div>{% else %}<div class="md-empty">안건이 아직 없습니다.</div>{% endif %}
-            {% endfor %}
-        </div>
+        <div class="p-3 p-md-4">{% include "material/_meeting_format_view.html" with part='topics' %}</div>
     </div>
 
-    {% if decisions %}
+    {% if is_pnl %}
     <div class="dtl-card mb-3">
-        <div class="p-3 p-md-4">
-            <div class="md-section">결정 사항</div>
-            <ol class="md-decisions mb-0">{% for decision in decisions %}<li>{{ decision.text }}</li>{% endfor %}</ol>
-        </div>
+        <div class="p-3 p-md-4">{% include "material/_meeting_format_view.html" with part='pnl' %}</div>
     </div>
     {% endif %}
 
-    {% if tasks %}
-    <div class="dtl-card mb-3" id="tasks">
-        <div class="p-3 p-md-4">
-            <div class="md-section">할 일 <span class="fw-normal">{{ tasks_done }} / {{ tasks|length }} 완료</span></div>
-            {% for task in tasks %}
-            <div class="md-task {% if task.done %}is-done{% endif %}">
-                {% if task.can_toggle %}
-                <form method="post" action="{% url 'material:meeting_task_toggle' task.pk %}">{% csrf_token %}
-                    <button type="submit" class="md-check" title="{% if task.done %}완료 표시 풀기{% else %}완료로 표시{% endif %}" aria-label="{% if task.done %}완료 표시 풀기{% else %}완료로 표시{% endif %}">{% if task.done %}<i class="bi bi-check-lg"></i>{% endif %}</button>
-                </form>
-                {% else %}
-                <span class="md-check is-fixed">{% if task.done %}<i class="bi bi-check-lg"></i>{% endif %}</span>
-                {% endif %}
-                <span class="text">{{ task.text }}</span>
-                <span class="who">{{ task.assignee_name|default:"담당자 미정" }}</span>
-                <span class="due {% if task.overdue %}is-late{% endif %}">{% if task.due_date %}{{ task.due_date|date:"n월 j일 (D)" }}{% if task.overdue %} · 기한 지남{% endif %}{% else %}기한 없음{% endif %}</span>
-            </div>
-            {% endfor %}
-        </div>
-    </div>
-    {% endif %}
-
-    {% if meeting.body or not structured %}
     <div class="dtl-card mb-3">
         <div class="p-3 p-md-4">
-            <div class="md-section">{% if structured %}기타 내용{% else %}회의 내용{% endif %}</div>
-            {% if meeting.body %}<div class="mt-body">{{ body_html|safe }}</div>{% else %}<div class="md-empty">회의 내용은 회의가 끝난 뒤 작성자가 채웁니다.</div>{% endif %}
+            <div class="md-section">회의록</div>
+            {% if meeting.body %}<div class="mt-body">{{ body_html|safe }}</div>{% else %}<div class="md-empty">회의록은 회의가 끝난 뒤 작성자가 채웁니다.</div>{% endif %}
         </div>
+    </div>
+
+    {% if followups %}
+    <div class="dtl-card mb-3">
+        <div class="p-3 p-md-4">{% include "material/_meeting_format_view.html" with part='followups' %}</div>
     </div>
     {% endif %}
 
@@ -226,6 +190,17 @@
         (navigator.clipboard ? navigator.clipboard.writeText(box.value) : Promise.reject()).catch(function () { document.execCommand('copy'); });
         copy.textContent = '복사됨';
         setTimeout(function () { copy.textContent = '복사'; }, 1500);
+    });
+    // 안건별 추진 현황: [작성]을 누르면 그 안건만 적는 칸으로 바뀐다
+    document.querySelectorAll('.mf-topic').forEach(function (card) {
+        var write = card.querySelector('.mf-write'), view = card.querySelector('.mf-view'), form = card.querySelector('.mf-form');
+        if (!write || !form) return;
+        function show(editing) {
+            form.classList.toggle('d-none', !editing); view.classList.toggle('d-none', editing); write.classList.toggle('d-none', editing);
+            if (editing) form.querySelector('textarea').focus();
+        }
+        write.addEventListener('click', function () { show(true); });
+        form.querySelector('.mf-cancel').addEventListener('click', function () { form.reset(); show(false); });
     });
     // 첨부: 너무 큰 파일은 올리기 전에 알려 준다
     var fileForm = document.getElementById('mdFileForm');

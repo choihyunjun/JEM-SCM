@@ -1,6 +1,8 @@
 """[업무포털] 회의: 소집(주제·안건 배포, 메일) → 사전 의견 → 회의록 작성 → 인쇄(PDF).
 
-내부 직원 누구나 보고 의견을 달 수 있고, 고치기·지우기·소집 메일은 작성자와 관리자만 한다.
+회의는 지정한 참석자(작성자·관리자 포함)만 보고 의견을 단다. 고치기·지우기·소집 메일은 작성자와 관리자만 한다.
+참석자가 아닌 사람은 비회원 링크(material/meeting_guest.py)를 받아야 그 회의 하나를 본다.
+안건별 추진 현황·손익 참고자료·다음 회의 소집은 material/meeting_format.py에 있다.
 회의 내용은 화면의 작성 도구가 만든 HTML이라, 저장할 때 clean_html()로 허용한 서식만 남긴다.
 """
 import logging
@@ -25,8 +27,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import meeting_files, meeting_guest, meeting_items
-from .models import Meeting, MeetingComment, MeetingDecision, MeetingImage, MeetingTask, MeetingTopic
+from . import meeting_files, meeting_format, meeting_guest, meeting_items
+from .models import Meeting, MeetingComment, MeetingImage, MeetingTopic
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +186,31 @@ def can_manage(user, meeting):
     return user.is_superuser or meeting.author_id == user.pk
 
 
+def can_view(user, meeting):
+    """회의는 작성자·참석자·관리자만 본다."""
+    if not is_internal(user):
+        return False
+    return user.is_superuser or meeting.author_id == user.pk or meeting.attendees.filter(pk=user.pk).exists()
+
+
+def visible_meetings(user):
+    rows = Meeting.objects.all()
+    return rows if user.is_superuser else rows.filter(Q(author=user) | Q(attendees=user)).distinct()
+
+
+def for_viewers(view):
+    """회의 번호(pk)를 받아 볼 수 있는 사람에게만 연다. view(request, meeting)"""
+    @internal_required
+    @wraps(view)
+    def inner(request, pk, *args, **kwargs):
+        meeting = get_object_or_404(Meeting.objects.select_related('author', 'author__profile'), pk=pk)
+        if not can_view(request.user, meeting):
+            messages.error(request, '참석자만 볼 수 있는 회의입니다.')
+            return redirect('material:meeting_list')
+        return view(request, meeting, *args, **kwargs)
+    return inner
+
+
 def attendee_text(meeting):
     names = [person_label(u) for u in meeting.attendees.select_related('profile')]
     if meeting.other_attendees.strip():
@@ -196,15 +223,14 @@ def attendee_text(meeting):
 def meeting_list(request):
     word = request.GET.get('q', '').strip()
     scope = request.GET.get('scope', '')
-    rows = Meeting.objects.select_related('author', 'author__profile').annotate(
+    rows = Meeting.objects.filter(pk__in=visible_meetings(request.user).values('pk')).select_related('author', 'author__profile').annotate(
         comment_count=Count('comments', distinct=True), attendee_count=Count('attendees', distinct=True),
-        task_count=Count('tasks', distinct=True), task_done=Count('tasks', filter=Q(tasks__done=True), distinct=True))
+        topic_count=Count('topics', distinct=True), topic_done=Count('topics', filter=Q(topics__status='DONE'), distinct=True))
     if word:
         rows = rows.filter(
             Q(title__icontains=word) | Q(agenda__icontains=word) | Q(body__icontains=word)
-            | Q(pk__in=MeetingTopic.objects.filter(notes__icontains=word).values('meeting_id'))
-            | Q(pk__in=MeetingDecision.objects.filter(text__icontains=word).values('meeting_id'))
-            | Q(pk__in=MeetingTask.objects.filter(text__icontains=word).values('meeting_id')))
+            | Q(pk__in=MeetingTopic.objects.filter(Q(plan__icontains=word) | Q(progress__icontains=word) | Q(next_plan__icontains=word))
+                .values('meeting_id')))
     if scope == 'mine':
         rows = rows.filter(Q(author=request.user) | Q(attendees=request.user)).distinct()
     page = Paginator(rows.order_by('-meeting_at', '-id'), 20).get_page(request.GET.get('page'))
@@ -216,7 +242,8 @@ def meeting_list(request):
         meeting.mine = meeting.author_id == request.user.pk or meeting.pk in attending
         meeting.is_past = bool(meeting.meeting_at and meeting.meeting_at < now)
         meeting.section = '일시 미정' if not meeting.meeting_at else '지난 회의' if meeting.is_past else '예정된 회의'
-    return render(request, 'material/meeting_list.html', {'page_obj': page, 'q': word, 'scope': scope})
+    return render(request, 'material/meeting_list.html', {'page_obj': page, 'q': word, 'scope': scope,
+                                                          'sees_all': request.user.is_superuser})
 
 
 @internal_required
@@ -240,10 +267,9 @@ def meeting_edit(request, pk=None):
         if wrong:
             error = '메일 주소를 확인해 주세요: ' + ', '.join(wrong)
         chosen = [int(v) for v in request.POST.getlist('attendees') if v.isdigit()]
-        staff_names = {row['id']: row['name'] for row in staff_choices()}
-        allowed = set(staff_names)
+        allowed = {row['id'] for row in staff_choices()}
         body = clean_html(request.POST.get('body', ''))
-        # 칸(안건별 논의·결정 사항·할 일)은 한 덩어리로 온다. 안건 글은 안건 제목을 모아 만든다
+        # 칸(안건·다음 회의 보고 안건·외부 참석자)은 한 덩어리로 온다. 안건 글은 안건 제목을 모아 만든다
         rows = meeting_items.posted_rows(request.POST.get('rows')) if 'rows' in request.POST else None
         values = {
             'title': title[:120], 'meeting_at': when, 'place': request.POST.get('place', '').strip()[:80],
@@ -252,7 +278,12 @@ def meeting_edit(request, pk=None):
             'other_attendees': (meeting_items.guest_text(rows) if rows is not None
                                 else request.POST.get('other_attendees', '').strip()[:200]),
             'extra_emails': ', '.join(emails) if not wrong else request.POST.get('extra_emails', '').strip(),
+            'kind': 'PNL' if request.POST.get('kind') == 'PNL' else '',
+            'site': request.POST.get('site', '').strip()[:40], 'organizer': request.POST.get('organizer', '').strip()[:60],
+            'pnl_period': meeting_format.clean_period(request.POST.get('pnl_period')),
         }
+        if 'pnl' in request.POST:
+            values['pnl'] = meeting_format.posted_pnl(request.POST.get('pnl'))
         if error:
             messages.error(request, error)
             draft = meeting or Meeting()
@@ -262,6 +293,7 @@ def meeting_edit(request, pk=None):
                 'meeting': draft, 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
                 'rows': rows if rows is not None else meeting_items.form_rows(draft),
                 'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
+                'pnl': meeting_format.pnl_view(draft), 'pnl_items': meeting_format.PNL_ITEMS,
                 'meeting_at_value': when_text, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
         with transaction.atomic():
             if meeting is None:
@@ -274,7 +306,7 @@ def meeting_edit(request, pk=None):
             MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True,
                                         uploaded_by=request.user).update(meeting=meeting)
             if rows is not None:
-                meeting_items.save_rows(meeting, rows, request.user, staff_names)
+                meeting_items.save_rows(meeting, rows)
         # 첨부: 지우겠다고 표시한 것을 지우고, 새로 고른 파일을 붙인다
         for item in meeting.files.filter(pk__in=[int(v) for v in request.POST.getlist('remove_files') if v.isdigit()]):
             meeting_files.remove_file(item)
@@ -289,6 +321,7 @@ def meeting_edit(request, pk=None):
         'meeting': meeting or Meeting(), 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
         'rows': meeting_items.form_rows(meeting),
         'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
+        'pnl': meeting_format.pnl_view(meeting or Meeting()), 'pnl_items': meeting_format.PNL_ITEMS,
         'meeting_at_value': when_value, 'author_id': (meeting.author_id if meeting else None) or request.user.pk})
 
 
@@ -310,30 +343,34 @@ def _detail_context(request, meeting):
         comment.author_name = f'{comment.guest_name} (비회원)' if comment.guest_name else person_name(comment.author)
         comment.can_delete = _can_delete_comment(request.user, comment, meeting)
     attendees = list(meeting.attendees.select_related('profile'))
-    rows = meeting_items.view_rows(meeting, request.user)
+    rows = meeting_items.view_rows(meeting)
+    meeting_format.decorate_topics(rows['topics'])
+    previous = meeting.previous if meeting.previous_id else None
+    following = meeting.next_meetings.order_by('id').first()
     return {
-        **rows, 'structured': bool(rows['topics'] or rows['decisions'] or rows['tasks']),
+        **rows,
         'guests': rows['guests'] or ([meeting.other_attendees.strip()] if meeting.other_attendees.strip() else []),
+        'is_pnl': meeting.kind == 'PNL', 'pnl': meeting_format.pnl_view(meeting), 'period_text': meeting_format.period_text(meeting),
+        'can_report': meeting_format.can_report(request.user, meeting), 'status_choices': MeetingTopic.STATUS_CHOICES,
+        'previous': previous if previous and can_view(request.user, previous) else None,
+        'following': following if following and can_view(request.user, following) else None,
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),
         'author_name': person_name(meeting.author), 'body_html': meeting.body,
         'files': meeting_files.file_rows(meeting, request.user), 'file_limits': FILE_LIMITS,
         'guest_link': meeting_guest.gate_url(request, meeting) if meeting.guest_key else '',
-        'guest_open': meeting_guest.link_open(meeting), 'guest_until': meeting_guest.expires_at(meeting),
         'attendees': [{'label': person_label(u), 'has_email': bool(u.email)} for u in attendees],
         'no_email': [person_name(u) for u in attendees if not u.email],
         'mail_count': len({u.email.lower() for u in attendees if u.email} | {e.lower() for e in parse_emails(meeting.extra_emails)[0]}),
     }
 
 
-@internal_required
-def meeting_detail(request, pk):
-    meeting = get_object_or_404(Meeting.objects.select_related('author', 'author__profile'), pk=pk)
+@for_viewers
+def meeting_detail(request, meeting):
     return render(request, 'material/meeting_detail.html', _detail_context(request, meeting))
 
 
-@internal_required
-def meeting_print(request, pk):
-    meeting = get_object_or_404(Meeting.objects.select_related('author', 'author__profile'), pk=pk)
+@for_viewers
+def meeting_print(request, meeting):
     context = _detail_context(request, meeting)
     context['attendee_text'] = attendee_text(meeting)
     context['with_comments'] = request.GET.get('comments') == '1'
@@ -355,10 +392,10 @@ def meeting_delete(request, pk):
     return redirect('material:meeting_list')
 
 
-@internal_required
 @require_POST
-def meeting_comment(request, pk):
-    meeting = get_object_or_404(Meeting, pk=pk)
+@for_viewers
+def meeting_comment(request, meeting):
+    pk = meeting.pk
     text = request.POST.get('text', '').strip()
     if not text:
         messages.error(request, '의견 내용을 입력해 주세요.')
@@ -371,6 +408,9 @@ def meeting_comment(request, pk):
 @require_POST
 def meeting_comment_delete(request, pk):
     comment = get_object_or_404(MeetingComment.objects.select_related('meeting'), pk=pk)
+    if not can_view(request.user, comment.meeting):
+        messages.error(request, '참석자만 볼 수 있는 회의입니다.')
+        return redirect('material:meeting_list')
     if _can_delete_comment(request.user, comment, comment.meeting):
         comment.delete()
     else:
@@ -515,7 +555,9 @@ def meeting_image_upload(request):
 
 @internal_required
 def meeting_image(request, pk):
-    image = get_object_or_404(MeetingImage, pk=pk)
+    image = get_object_or_404(MeetingImage.objects.select_related('meeting'), pk=pk)
+    if not (can_view(request.user, image.meeting) if image.meeting_id else (image.uploaded_by_id == request.user.pk or request.user.is_superuser)):
+        return HttpResponseForbidden('참석자만 볼 수 있습니다.')
     kind = mimetypes.guess_type(image.file.name)[0] or 'application/octet-stream'
     response = FileResponse(image.file.open('rb'), content_type=kind)
     response['X-Content-Type-Options'] = 'nosniff'

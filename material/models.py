@@ -2107,8 +2107,15 @@ class CustomerShipListEvent(models.Model):
 class Meeting(models.Model):
     """[업무포털] 회의: 소집(주제·안건을 먼저 배포) → 사전 의견 → 회의록 작성 → 인쇄."""
     STATUS_CHOICES = [('PLANNED', '소집'), ('DONE', '회의록 완료')]
+    KIND_CHOICES = [('', '일반 회의'), ('PNL', '손익거점회의')]
 
     title = models.CharField("회의 제목", max_length=120)
+    kind = models.CharField("양식", max_length=10, blank=True, choices=KIND_CHOICES)
+    site = models.CharField("거점", max_length=40, blank=True)
+    organizer = models.CharField("소집부서", max_length=60, blank=True)
+    pnl_period = models.CharField("손익 대상 기간", max_length=7, blank=True)       # 'YYYY-MM'
+    pnl = models.JSONField("손익 참고자료", default=dict, blank=True)               # {항목: [예상실적, 확정실적]} 원 단위. material/meeting_format.py
+    previous = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='next_meetings', verbose_name="이전 회의")
     meeting_at = models.DateTimeField("회의 일시", null=True, blank=True)
     place = models.CharField("장소", max_length=80, blank=True)
     agenda = models.TextField("안건", blank=True)
@@ -2174,11 +2181,23 @@ class MeetingFile(models.Model):
 
 
 class MeetingTopic(models.Model):
-    """회의 안건 한 건과 그 안건에서 논의한 내용."""
+    """회의 안건 한 건과 그 추진 현황. 안건은 작성자가 올리고, 추진 현황은 참석자가 보기 화면에서 적는다."""
+    STATUS_CHOICES = [('', '미작성'), ('DOING', '진행'), ('DONE', '완료'), ('LATE', '지연')]
+    SOURCE_CHOICES = [('', ''), ('CARRY', '이월'), ('MUST', '필수 보고')]
+
     meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='topics')
     order = models.PositiveIntegerField("순서", default=0)
     title = models.CharField("안건", max_length=200)
-    notes = models.TextField("논의 내용", blank=True)
+    dept = models.CharField("실행부서", max_length=60, blank=True)
+    plan = models.TextField("추진 계획", blank=True)
+    progress = models.TextField("진척 현황", blank=True)
+    next_plan = models.TextField("후속업무 진행 계획", blank=True)
+    due_date = models.DateField("목표 일정", null=True, blank=True)
+    owner = models.CharField("담당자", max_length=60, blank=True)
+    status = models.CharField("진행 상태", max_length=10, blank=True, choices=STATUS_CHOICES)
+    source = models.CharField("어디서 왔나", max_length=10, blank=True, choices=SOURCE_CHOICES)   # 이전 회의에서 넘어온 안건
+    reported_by = models.CharField("적은 사람", max_length=60, blank=True)
+    reported_at = models.DateTimeField("적은 시각", null=True, blank=True)
 
     class Meta:
         ordering = ['order', 'id']
@@ -2186,34 +2205,17 @@ class MeetingTopic(models.Model):
         verbose_name_plural = "회의 안건"
 
 
-class MeetingDecision(models.Model):
-    """회의에서 정한 것 한 줄."""
-    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='decisions')
+class MeetingFollowup(models.Model):
+    """다음 회의에서 꼭 보고받을 안건. [다음 회의 소집]을 누르면 새 회의의 안건으로 들어간다."""
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='followups')
     order = models.PositiveIntegerField("순서", default=0)
-    text = models.CharField("결정 사항", max_length=300)
+    title = models.CharField("안건", max_length=200)
+    dept = models.CharField("실행부서", max_length=60, blank=True)
 
     class Meta:
         ordering = ['order', 'id']
-        verbose_name = "회의 결정 사항"
-        verbose_name_plural = "회의 결정 사항"
-
-
-class MeetingTask(models.Model):
-    """회의에서 나온 할 일. 담당자가 직원이면 「내 할 일」에 모인다."""
-    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='tasks')
-    order = models.PositiveIntegerField("순서", default=0)
-    text = models.CharField("할 일", max_length=300)
-    assignee = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='meeting_tasks', verbose_name="담당자")
-    assignee_name = models.CharField("담당자 이름", max_length=60, blank=True)   # 직원이 아니면 이름만 적는다
-    due_date = models.DateField("기한", null=True, blank=True)
-    done = models.BooleanField("완료", default=False)
-    done_at = models.DateTimeField("완료 시각", null=True, blank=True)
-    done_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
-
-    class Meta:
-        ordering = ['order', 'id']
-        verbose_name = "회의 할 일"
-        verbose_name_plural = "회의 할 일"
+        verbose_name = "다음 회의 보고 안건"
+        verbose_name_plural = "다음 회의 보고 안건"
 
 
 class MeetingGuest(models.Model):

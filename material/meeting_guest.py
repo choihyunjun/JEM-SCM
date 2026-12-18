@@ -2,8 +2,8 @@
 
 - 링크에 든 긴 열쇠(guest_key)가 곧 출입증이다. 회의 번호만으로는 열리지 않는다.
 - 비회원은 보기·의견 남기기·인쇄만 한다. 다른 회의나 메뉴로 가는 길은 화면에 없고, 주소를 쳐도 로그인 화면으로 간다.
-- 열쇠는 회의일(없으면 소집 메일 발송일, 그것도 없으면 작성일)에서 VALID_DAYS일이 지나면 닫힌다.
-  작성자가 [다시 만들기]를 누르면 예전 링크는 바로 못 쓰게 된다.
+- 링크는 기한 없이 열려 있어 나중에도 회의록을 볼 수 있다. 작성자가 [다시 만들기]를 누르면 예전 링크는 바로 못 쓰게 된다.
+- 로그인한 내부 직원이라도 참석자가 아니면 이 링크로 비회원처럼 본다.
 """
 import mimetypes
 import secrets
@@ -19,7 +19,6 @@ from django.views.decorators.http import require_POST
 from . import meeting_files
 from .models import Meeting, MeetingComment, MeetingFile, MeetingImage
 
-VALID_DAYS = 14
 COMMENTS_PER_HOUR = 20             # 한 회의에 비회원 의견이 한 시간에 이보다 많이 달리면 잠시 받지 않는다
 IMAGE_PATH = '/wms/portal/meetings/image/'
 
@@ -31,21 +30,13 @@ def ensure_key(meeting):
     return meeting.guest_key
 
 
-def expires_at(meeting):
-    return (meeting.meeting_at or meeting.invited_at or meeting.created_at) + timedelta(days=VALID_DAYS)
-
-
-def link_open(meeting):
-    return bool(meeting.guest_key) and timezone.now() <= expires_at(meeting)
-
-
 def gate_url(request, meeting):
     return request.build_absolute_uri(reverse('material:meeting_guest', args=[meeting.guest_key]))
 
 
 def _find(key):
     meeting = Meeting.objects.select_related('author', 'author__profile').filter(guest_key=key).first() if key else None
-    return meeting if meeting and link_open(meeting) else None
+    return meeting
 
 
 def _sealed(response):
@@ -75,15 +66,18 @@ def _context(request, meeting):
 
 def meeting_guest(request, key):
     """메일 링크로 들어온 첫 화면: 로그인하거나, 비회원으로 본다."""
-    from .meetings import is_internal
+    from .meetings import can_view, is_internal
     meeting = _find(key)
     if not meeting:
         return _closed(request)
-    detail = reverse('material:meeting_detail', args=[meeting.pk])
-    if is_internal(request.user):
-        return redirect(detail)
+    if can_view(request.user, meeting):
+        return redirect('material:meeting_detail', pk=meeting.pk)
+    if is_internal(request.user):                               # 참석자가 아닌 직원은 비회원처럼 본다
+        return redirect('material:meeting_guest_view', key=key)
+    # 로그인하면 이 주소로 돌아와, 참석자는 보통 화면으로 가고 아니면 비회원 보기로 간다
     return _sealed(render(request, 'material/meeting_guest_gate.html', {
-        'meeting': meeting, 'guest_key': key, 'detail_url': detail, 'failed': request.GET.get('failed') == '1'}))
+        'meeting': meeting, 'guest_key': key, 'detail_url': reverse('material:meeting_guest', args=[key]),
+        'failed': request.GET.get('failed') == '1'}))
 
 
 def meeting_guest_view(request, key):

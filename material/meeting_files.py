@@ -1,8 +1,8 @@
 """[업무포털] 회의 첨부 파일.
 
 - 파일은 media 밖(PRIVATE_FILE_ROOT)에 임의의 이름으로 두고, 원래 이름은 DB에만 적는다.
-- 내려받기는 화면 함수가 권한을 확인한 뒤 내보낸다: 내부 직원은 모든 회의, 비회원은 링크를 받은 그 회의 것만.
-- 올리기는 내부 직원 누구나, 지우기는 올린 사람·회의 작성자·관리자.
+- 내려받기는 화면 함수가 권한을 확인한 뒤 내보낸다: 내부 직원은 자기가 참석자인 회의, 비회원은 링크를 받은 그 회의 것만.
+- 올리기는 그 회의의 참석자, 지우기는 올린 사람·회의 작성자·관리자.
 - 언제나 '내려받기'로 내보낸다(브라우저가 열어서 실행하지 않게).
 """
 import secrets
@@ -111,13 +111,25 @@ def send(item):
     return response
 
 
+def _blocked(request, meeting):
+    from .meetings import can_view
+    if can_view(request.user, meeting):
+        return None
+    messages.error(request, '참석자만 볼 수 있는 회의입니다.')
+    return redirect('material:meeting_list')
+
+
 def _download(request, pk):
-    return send(get_object_or_404(MeetingFile, pk=pk))
+    item = get_object_or_404(MeetingFile.objects.select_related('meeting'), pk=pk)
+    return _blocked(request, item.meeting) or send(item)
 
 
 @require_POST
 def _upload(request, pk):
     meeting = get_object_or_404(Meeting, pk=pk)
+    blocked = _blocked(request, meeting)
+    if blocked:
+        return blocked
     uploads = request.FILES.getlist('files')
     if not uploads:
         messages.error(request, '올릴 파일을 골라 주세요.')

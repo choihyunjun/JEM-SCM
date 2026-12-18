@@ -43,10 +43,12 @@
     </div>
 
     <div class="ml-bar">
+        {% if sees_all %}
         <div class="ml-seg">
             <a class="{% if scope != 'mine' %}is-on{% endif %}" href="?q={{ q|urlencode }}">전체</a>
             <a class="{% if scope == 'mine' %}is-on{% endif %}" href="?scope=mine&q={{ q|urlencode }}">내 회의</a>
         </div>
+        {% else %}<span></span>{% endif %}
         <form method="get" class="ml-find">
             {% if scope %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}
             <i class="bi bi-search"></i>
@@ -73,14 +75,15 @@
             </div>
         </div>
         <div class="ml-side">
-            {% if meeting.mine %}<span class="ml-mine">내 회의</span>{% endif %}
-            {% if meeting.task_count %}<span title="할 일 (완료 / 전체)"><i class="bi bi-check2-square me-1"></i>{{ meeting.task_done }}/{{ meeting.task_count }}</span>{% endif %}
+            {% if sees_all and meeting.mine %}<span class="ml-mine">내 회의</span>{% endif %}
+            {% if meeting.kind == 'PNL' %}<span class="ml-mine">손익거점</span>{% endif %}
+            {% if meeting.topic_count %}<span title="안건 (완료 / 전체)"><i class="bi bi-check2-square me-1"></i>{{ meeting.topic_done }}/{{ meeting.topic_count }}</span>{% endif %}
             {% if meeting.comment_count %}<span title="의견"><i class="bi bi-chat-left-text me-1"></i>{{ meeting.comment_count }}</span>{% endif %}
             {% if meeting.status == 'DONE' %}<span class="dtl-pill green">회의록 완료</span>{% else %}<span class="dtl-pill amber">소집</span>{% endif %}
         </div>
     </a>
     {% empty %}
-    <div class="ml-empty"><i class="bi bi-calendar2-week"></i>{% if q %}찾는 회의가 없습니다.{% elif scope == 'mine' %}내가 작성했거나 참석하는 회의가 없습니다.{% else %}아직 회의가 없습니다. [회의 소집]으로 첫 회의를 만들어 보세요.{% endif %}</div>
+    <div class="ml-empty"><i class="bi bi-calendar2-week"></i>{% if q %}찾는 회의가 없습니다.{% elif scope == 'mine' or not sees_all %}내가 작성했거나 참석하는 회의가 없습니다.{% else %}아직 회의가 없습니다. [회의 소집]으로 첫 회의를 만들어 보세요.{% endif %}</div>
     {% endfor %}
 
     {% if page_obj.paginator.num_pages > 1 %}

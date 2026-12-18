@@ -1,0 +1,128 @@
+{% comment %}
+회의 보기 화면의 양식 칸. 직원용 보기 화면과 비회원 보기 화면이 같이 쓴다.
+part = 'style' | 'topics' | 'pnl' | 'followups'.  추진 현황을 적는 칸은 can_report일 때만 나온다(비회원에게는 안 나온다).
+{% endcomment %}
+{% if part == 'style' %}
+<style>
+    .mf-section { font-size: 0.82rem; font-weight: 700; color: var(--erp-muted, #6b7280); margin-bottom: 10px; display: flex; align-items: baseline; gap: 10px; }
+    .mf-section .side { font-weight: 400; margin-left: auto; }
+    .mf-empty { color: var(--erp-muted, #9ca3af); font-size: 0.9rem; }
+    .mf-topic { padding: 14px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); scroll-margin-top: 80px; }
+    .mf-topic:first-of-type { padding-top: 0; }
+    .mf-topic:last-child { border-bottom: 0; padding-bottom: 0; }
+    .mf-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .mf-no { flex: none; width: 20px; font-size: 0.9rem; color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; }
+    .mf-name { font-weight: 600; color: var(--erp-ink, #111827); overflow-wrap: anywhere; }
+    .mf-tag { padding: 1px 7px; border-radius: 4px; background: #eef1f4; font-size: 0.72rem; color: #4b5563; white-space: nowrap; }
+    .mf-dept { font-size: 0.84rem; color: var(--erp-muted, #6b7280); }
+    .mf-state { margin-left: auto; padding: 2px 9px; border-radius: 4px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
+    .mf-state.is-slate { background: #eef1f4; color: #4b5563; }
+    .mf-state.is-amber { background: #fef3c7; color: #92400e; }
+    .mf-state.is-green { background: #dcfce7; color: #166534; }
+    .mf-state.is-red { background: #fee2e2; color: #991b1b; }
+    button.mf-write { height: 28px; min-height: 0; padding: 0 11px; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background: #fff; font-size: 0.8rem; color: #374151; }
+    button.mf-write:hover { background: #f3f4f6; }
+    .mf-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 10px 0 0 28px; }
+    .mf-label { font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); margin-bottom: 3px; }
+    .mf-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 0.9rem; color: var(--erp-ink, #1f2937); }
+    .mf-text.is-none { color: var(--erp-muted, #9ca3af); }
+    .mf-meta { margin: 8px 0 0 28px; font-size: 0.8rem; color: var(--erp-muted, #6b7280); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+    .mf-meta .is-late { color: var(--erp-danger, #b91c1c); }
+    .mf-meta .by { margin-left: auto; }
+    .mf-form textarea.form-control { min-height: 96px; font-size: 0.9rem; line-height: 1.6; }
+    .mf-form-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 10px 0 0 28px; }
+    .mf-form-row label { display: block; font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); margin-bottom: 3px; }
+    .mf-form-row .form-control, .mf-form-row .form-select { height: 34px; min-height: 0; font-size: 0.88rem; width: 170px; }
+    .mf-form-row .btn, .mf-form-row .dtl-btn-dark { height: 34px; min-height: 0; padding: 0 14px; }
+    .mf-form-row .push { margin-left: auto; display: flex; gap: 8px; }
+    .mf-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .mf-kpi { padding: 12px 16px; border: 1px solid var(--erp-line, #e5e7eb); border-radius: 10px; background: #fff; }
+    .mf-kpi .k { font-size: 0.76rem; color: var(--erp-muted, #6b7280); }
+    .mf-kpi .v { margin-top: 2px; font-size: 1.25rem; font-weight: 700; color: var(--erp-ink, #111827); font-variant-numeric: tabular-nums; }
+    table.mf-pnl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    .mf-pnl th, .mf-pnl td { padding: 8px 10px; border-bottom: 1px solid var(--erp-line, #eef1f4); font-size: 0.9rem; text-align: right; font-weight: 400; color: var(--erp-ink, #1f2937); }
+    .mf-pnl thead th { font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); }
+    .mf-pnl th:first-child { text-align: left; }
+    .mf-pnl tr.sum th, .mf-pnl tr.sum td { font-weight: 600; background: #f8f9fa; }
+    .mf-follow { padding: 7px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); display: flex; align-items: baseline; gap: 8px; font-size: 0.92rem; }
+    .mf-follow:last-child { border-bottom: 0; }
+    @media (max-width: 760px) { .mf-cols, .mf-kpis { grid-template-columns: minmax(0, 1fr); } .mf-form-row .push { margin-left: 0; } }
+</style>
+{% elif part == 'topics' %}
+<div class="mf-section">안건별 추진 현황{% if topics %}<span class="side">{{ topics|length }}건</span>{% endif %}</div>
+{% for topic in topics %}
+<div class="mf-topic" id="topic{{ topic.pk }}">
+    <div class="mf-top">
+        <span class="mf-no">{{ forloop.counter }}</span>
+        <span class="mf-name">{{ topic.title }}</span>
+        {% if topic.source_label %}<span class="mf-tag">{{ topic.source_label }}</span>{% endif %}
+        {% if topic.dept %}<span class="mf-dept">{{ topic.dept }}</span>{% endif %}
+        <span class="mf-state is-{{ topic.pill }}">{{ topic.status_label }}</span>
+        {% if can_report %}<button type="button" class="mf-write" data-topic="{{ topic.pk }}">작성</button>{% endif %}
+    </div>
+    <div class="mf-view">
+        <div class="mf-cols">
+            <div><div class="mf-label">추진 계획</div><div class="mf-text {% if not topic.plan %}is-none{% endif %}">{{ topic.plan|default:"-" }}</div></div>
+            <div><div class="mf-label">진척 현황</div><div class="mf-text {% if not topic.progress %}is-none{% endif %}">{{ topic.progress|default:"-" }}</div></div>
+            <div><div class="mf-label">후속업무 진행 계획</div><div class="mf-text {% if not topic.next_plan %}is-none{% endif %}">{{ topic.next_plan|default:"-" }}</div></div>
+        </div>
+        {% if topic.due_date or topic.owner or topic.reported_at %}
+        <div class="mf-meta">
+            {% if topic.due_date %}<span class="{% if topic.overdue %}is-late{% endif %}">목표 일정 {{ topic.due_date|date:"Y-m-d" }}{% if topic.overdue %} · 지남{% endif %}</span>{% endif %}
+            {% if topic.owner %}<span>담당자 {{ topic.owner }}</span>{% endif %}
+            {% if topic.reported_at %}<span class="by">{{ topic.reported_by }} · {{ topic.reported_at|date:"m/d H:i" }}</span>{% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% if can_report %}
+    <form class="mf-form d-none" method="post" action="{% url 'material:meeting_topic_report' topic.pk %}">
+        {% csrf_token %}
+        <div class="mf-cols">
+            <div><label class="mf-label" for="mfPlan{{ topic.pk }}">추진 계획</label><textarea name="plan" id="mfPlan{{ topic.pk }}" class="form-control" maxlength="4000">{{ topic.plan }}</textarea></div>
+            <div><label class="mf-label" for="mfProgress{{ topic.pk }}">진척 현황</label><textarea name="progress" id="mfProgress{{ topic.pk }}" class="form-control" maxlength="4000">{{ topic.progress }}</textarea></div>
+            <div><label class="mf-label" for="mfNext{{ topic.pk }}">후속업무 진행 계획</label><textarea name="next_plan" id="mfNext{{ topic.pk }}" class="form-control" maxlength="4000">{{ topic.next_plan }}</textarea></div>
+        </div>
+        <div class="mf-form-row">
+            <div><label for="mfDue{{ topic.pk }}">목표 일정</label><input type="date" name="due_date" id="mfDue{{ topic.pk }}" class="form-control" value="{{ topic.due_value }}"></div>
+            <div><label for="mfOwner{{ topic.pk }}">담당자</label><input type="text" name="owner" id="mfOwner{{ topic.pk }}" class="form-control" maxlength="60" value="{{ topic.owner }}"></div>
+            <div><label for="mfStatus{{ topic.pk }}">진행 상태</label>
+                <select name="status" id="mfStatus{{ topic.pk }}" class="form-select">
+                    {% for value, label in status_choices %}<option value="{{ value }}" {% if value == topic.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="push">
+                <button type="button" class="btn btn-outline-secondary btn-sm mf-cancel">취소</button>
+                <button type="submit" class="dtl-btn-dark btn-sm">저장</button>
+            </div>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% empty %}
+{% if meeting.agenda %}<div class="mf-text">{{ meeting.agenda }}</div>{% else %}<div class="mf-empty">안건이 아직 없습니다.</div>{% endif %}
+{% endfor %}
+{% elif part == 'pnl' %}
+<div class="mf-section">손익 참고자료{% if period_text %}<span class="fw-normal">{{ period_text }}</span>{% endif %}<span class="side">단위: 원</span></div>
+{% if pnl.filled %}
+<div class="mf-kpis">
+    <div class="mf-kpi"><div class="k">예상 영업이익</div><div class="v">{{ pnl.profit.expected }}</div></div>
+    <div class="mf-kpi"><div class="k">확정 영업이익</div><div class="v">{{ pnl.profit.final }}</div></div>
+    <div class="mf-kpi"><div class="k">확정 영업이익률</div><div class="v">{{ pnl.rate.final }}</div></div>
+</div>
+<table class="mf-pnl">
+    <thead><tr><th>항목</th><th>예상실적</th><th>확정실적</th><th>변동 (확정 − 예상)</th></tr></thead>
+    <tbody>
+        {% for row in pnl.rows %}<tr><th>{{ row.label }}</th><td>{{ row.expected }}</td><td>{{ row.final }}</td><td>{{ row.gap }}</td></tr>{% endfor %}
+        <tr class="sum"><th>영업이익액</th><td>{{ pnl.profit.expected }}</td><td>{{ pnl.profit.final }}</td><td>{{ pnl.profit.gap }}</td></tr>
+        <tr class="sum"><th>영업이익률</th><td>{{ pnl.rate.expected }}</td><td>{{ pnl.rate.final }}</td><td>{{ pnl.rate.gap }}</td></tr>
+    </tbody>
+</table>
+{% else %}
+<div class="mf-empty">아직 입력된 손익 자료가 없습니다.</div>
+{% endif %}
+{% elif part == 'followups' %}
+<div class="mf-section">다음 회의 필수 보고 안건<span class="side">{{ followups|length }}건</span></div>
+{% for item in followups %}
+<div class="mf-follow"><span class="mf-no">{{ forloop.counter }}</span><span class="mf-name">{{ item.title }}</span>{% if item.dept %}<span class="mf-dept">{{ item.dept }}</span>{% endif %}</div>
+{% endfor %}
+{% endif %}

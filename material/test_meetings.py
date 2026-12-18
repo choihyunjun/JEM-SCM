@@ -15,7 +15,7 @@ from django.utils import timezone
 from orders.models import UserProfile
 from . import meeting_files
 from .meetings import clean_html
-from .models import Meeting, MeetingComment, MeetingFile, MeetingImage, MeetingTask
+from .models import Meeting, MeetingComment, MeetingFile, MeetingImage, MeetingTopic
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 40
 
@@ -54,8 +54,10 @@ class MeetingTests(TestCase):
         self.assertEqual(form.context['author_id'], self.writer.pk)
         self.assertIn('ErpSearchPick.attach(peopleInput', form.content.decode())         # 검색해서 추가하는 칸
         self.assertIn('tabStays: true', form.content.decode())                           # Tab으로 추가해도 커서는 검색 칸에 남는다
-        for part in ('id="mtTopics"', 'id="mtDecisions"', 'id="mtTasks"', 'mtDraftBar', 'id="mtMailInput"'):   # 회의록 칸, 임시 저장 알림 줄, 메일 주소 칸
+        for part in ('id="mtTopics"', 'id="mtFollowups"', 'id="mtPnl"', 'id="mtKind"', 'mtDraftBar', 'id="mtMailInput"', '>회의록</label>'):   # 안건·보고 안건·손익 칸, 임시 저장 알림 줄, 메일 주소 칸
             self.assertIn(part, form.content.decode())
+        for gone in ('id="mtDecisions"', 'id="mtTasks"', '기타 내용'):
+            self.assertNotIn(gone, form.content.decode())
         self.assertEqual([t['title'] for t in form.context['rows']['topics']], ['1. 납기', '2. 불량'])   # 예전에 적은 안건 글은 안건 칸으로 옮겨 보여 준다
         self.assertNotIn('type="checkbox"', form.content.decode())
 
@@ -81,7 +83,7 @@ class MeetingTests(TestCase):
         response = self.save(title=' ', agenda='남아야 하는 안건')
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Meeting.objects.exists())
-        self.assertEqual(response.context['rows']['topics'], [{'title': '남아야 하는 안건', 'notes': ''}])
+        self.assertEqual(response.context['rows']['topics'], [{'id': None, 'title': '남아야 하는 안건', 'dept': '', 'source': ''}])
 
     def test_only_internal_staff_can_open_anything(self):
         self.save()
@@ -212,98 +214,180 @@ class MeetingTests(TestCase):
 
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
-class MeetingRowTests(TestCase):
-    """회의록 칸: 안건별 논의·결정 사항·할 일, 완료 표시, 내 할 일."""
+class MeetingFormatTests(TestCase):
+    """회의 양식: 안건별 추진 현황, 손익 참고자료, 다음 회의 필수 보고 안건, 다음 회의 소집, 참석자만 보기."""
 
     def setUp(self):
-        self.writer = person('writer', name='김작성')
-        self.kim = person('kim', name='김담당')
-        self.lee = person('lee', name='이참석')
+        self.writer = person('writer', email='writer@example.com', name='김작성')
+        self.kim = person('kim', name='김참석')
+        self.lee = person('lee', name='이남남')                                  # 참석자가 아니다
         self.client.force_login(self.writer)
-        self.today = timezone.localdate()
 
-    def save(self, rows, pk=None):
+    def save(self, rows, pk=None, **over):
         url = reverse('material:meeting_edit', args=[pk]) if pk else reverse('material:meeting_new')
-        return self.client.post(url, {'title': '주간 회의', 'meeting_at': '2026-12-20T10:00', 'status': 'PLANNED', 'body': '',
-                                      'attendees': [self.kim.pk], 'rows': json.dumps(rows)})
+        data = {'title': '거점 운영회의', 'meeting_at': '2026-12-20T10:00', 'status': 'PLANNED', 'body': '',
+                'attendees': [self.kim.pk], 'rows': json.dumps(rows)}
+        data.update(over)
+        return self.client.post(url, data)
 
     def rows(self, **over):
         rows = {'guests': [{'company': '경신', 'name': '홍길동', 'title': '부장'}, {'company': '', 'name': '', 'title': '직책만'},
                            {'company': '', 'name': '박외부', 'title': ''}],
-                'topics': [{'title': '납기 점검', 'notes': '12월 물량 확인'}, {'title': '', 'notes': ''}, {'title': '불량 대책', 'notes': ''}],
-                'decisions': ['납기는 12/24로 한다', '  '],
-                'tasks': [{'id': None, 'text': '납기표 보내기', 'assignee_id': self.kim.pk, 'assignee_name': '아무 이름',
-                           'due': (self.today - timedelta(days=1)).isoformat(), 'done': False},
-                          {'id': None, 'text': '협력사 연락', 'assignee_id': None, 'assignee_name': '홍길동(협력사)', 'due': '날짜 아님', 'done': True},
-                          {'id': None, 'text': '', 'assignee_id': self.kim.pk, 'assignee_name': '', 'due': '', 'done': False}]}
+                'topics': [{'id': None, 'title': '납기 점검', 'dept': '생산1팀'}, {'id': None, 'title': '', 'dept': ''},
+                           {'id': None, 'title': '불량 대책', 'dept': ''}],
+                'followups': [{'title': '금형 수리 일정', 'dept': '금형개발팀'}, {'title': '  ', 'dept': '버려짐'}]}
         rows.update(over)
         return rows
+
+    def report(self, topic, **over):
+        data = {'plan': '주 2회 점검', 'progress': '12월 물량 확인', 'next_plan': '1월 계획 수립', 'due_date': '2026-12-01',
+                'owner': '김참석', 'status': 'DOING'}
+        data.update(over)
+        return self.client.post(reverse('material:meeting_topic_report', args=[topic.pk]), data)
 
     def test_rows_are_saved_and_shown(self):
         self.save(self.rows())
         meeting = Meeting.objects.get()
         self.assertEqual(meeting.agenda, '납기 점검\n불량 대책')                # 소집 메일에 들어갈 안건 글은 안건 제목으로 만든다
-        self.assertEqual([(t.title, t.notes) for t in meeting.topics.all()], [('납기 점검', '12월 물량 확인'), ('불량 대책', '')])
-        self.assertEqual([d.text for d in meeting.decisions.all()], ['납기는 12/24로 한다'])
-        first, second = meeting.tasks.all()                                    # 빈 줄은 버린다
-        self.assertEqual((first.assignee, first.assignee_name, first.done), (self.kim, '김담당', False))   # 이름은 직원 이름으로 맞춘다
-        self.assertEqual((second.assignee, second.assignee_name, second.due_date, second.done), (None, '홍길동(협력사)', None, True))
-        self.assertEqual(second.done_by, self.writer)
-        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        self.assertEqual([(t.title, t.dept) for t in meeting.topics.all()], [('납기 점검', '생산1팀'), ('불량 대책', '')])   # 빈 줄은 버린다
+        self.assertEqual([(f.title, f.dept) for f in meeting.followups.all()], [('금형 수리 일정', '금형개발팀')])
         self.assertEqual(meeting.other_attendees, '홍길동 부장 (경신), 박외부')       # 소속도 이름도 없는 줄은 버린다
         self.assertEqual([(g.company, g.name, g.title) for g in meeting.guests.all()], [('경신', '홍길동', '부장'), ('', '박외부', '')])
         form = self.client.get(reverse('material:meeting_edit', args=[meeting.pk]))
         self.assertEqual(form.context['rows']['guests'][0], {'company': '경신', 'name': '홍길동', 'title': '부장'})
         self.assertIn('id="mtGuests"', form.content.decode())
-        for text in ('납기 점검', '12월 물량 확인', '납기는 12/24로 한다', '납기표 보내기', '김담당', '기한 지남', '1 / 2 완료', '홍길동 부장 (경신)'):
+        self.report(meeting.topics.first())
+        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        for text in ('안건별 추진 현황', '납기 점검', '생산1팀', '12월 물량 확인', '주 2회 점검', '1월 계획 수립', '목표 일정 2026-12-01 · 지남',
+                     '담당자 김참석', '다음 회의 필수 보고 안건', '금형 수리 일정', '홍길동 부장 (경신)', '다음 회의 소집'):
             self.assertIn(text, page)
+        for gone in ('결정 사항', '내 할 일', 'md-task', '손익 참고자료'):             # 없앤 칸, 일반 회의에는 없는 손익 칸
+            self.assertNotIn(gone, page)
         printed = self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode()
-        for text in ('안건 및 논의 내용', '결정 사항', '납기표 보내기', '홍길동(협력사)', '홍길동 부장 (경신), 박외부'):
+        for text in ('안건별 추진 현황', '12월 물량 확인', '다음 회의 필수 보고 안건', '금형 수리 일정 (금형개발팀)', '홍길동 부장 (경신), 박외부'):
             self.assertIn(text, printed)
-        self.assertIn('1/2', self.client.get(reverse('material:meeting_list')).content.decode())
-        self.assertIn('주간 회의', self.client.get(reverse('material:meeting_list') + '?q=물량').content.decode())
+        self.assertIn('0/2', self.client.get(reverse('material:meeting_list')).content.decode())
+        self.assertIn('거점 운영회의', self.client.get(reverse('material:meeting_list') + '?q=물량').content.decode())
 
-    def test_saving_again_keeps_who_finished_a_task_and_removes_deleted_rows(self):
+    def test_saving_the_form_again_keeps_what_attendees_reported(self):
         self.save(self.rows())
         meeting = Meeting.objects.get()
-        done = meeting.tasks.get(text='협력사 연락')
-        stamp = done.done_at
-        kept = {'id': done.pk, 'text': '협력사 연락 (수정)', 'assignee_id': None, 'assignee_name': '', 'due': '', 'done': True}
-        self.client.force_login(person('boss', is_superuser=True))
-        self.save(self.rows(tasks=[kept], decisions=[]), pk=meeting.pk)
-        task = MeetingTask.objects.get()
-        self.assertEqual((task.pk, task.text, task.done_at, task.done_by), (done.pk, '협력사 연락 (수정)', stamp, self.writer))
-        self.assertFalse(meeting.decisions.exists())
+        first, second = meeting.topics.all()
+        self.report(first)
+        kept = {'id': first.pk, 'title': '납기 점검 (수정)', 'dept': '생산2팀'}
+        self.save(self.rows(topics=[{'id': None, 'title': '새 안건', 'dept': ''}, kept]), pk=meeting.pk)
+        self.assertEqual([(t.pk == first.pk, t.title, t.progress, t.status) for t in meeting.topics.all()],
+                         [(False, '새 안건', '', ''), (True, '납기 점검 (수정)', '12월 물량 확인', 'DOING')])
+        self.assertFalse(MeetingTopic.objects.filter(pk=second.pk).exists())       # 지운 줄은 없어진다
 
-    def test_assignee_or_writer_marks_done_and_others_cannot(self):
+    def test_attendees_report_until_the_meeting_is_closed(self):
         self.save(self.rows())
-        task = MeetingTask.objects.get(text='납기표 보내기')
-        toggle = reverse('material:meeting_task_toggle', args=[task.pk])
-        self.client.force_login(self.lee)                                      # 담당자도 작성자도 아니다
-        self.client.post(toggle)
-        task.refresh_from_db()
-        self.assertFalse(task.done)
+        meeting = Meeting.objects.get()
+        topic = meeting.topics.first()
+        self.client.force_login(self.lee)                                      # 참석자가 아니면 적지 못한다
+        self.report(topic)
+        topic.refresh_from_db()
+        self.assertEqual(topic.progress, '')
         self.client.force_login(self.kim)
-        mine = self.client.get(reverse('material:meeting_my_tasks')).content.decode()
-        self.assertIn('납기표 보내기', mine)
-        self.assertIn('기한 지남', mine)
-        self.assertNotIn('협력사 연락', mine)                                    # 내게 맡겨진 것만 나온다
-        response = self.client.post(toggle, {'next': reverse('material:meeting_my_tasks')})
-        self.assertRedirects(response, reverse('material:meeting_my_tasks'))
-        task.refresh_from_db()
-        self.assertEqual((task.done, task.done_by), (True, self.kim))
-        self.assertNotIn('납기표 보내기', self.client.get(reverse('material:meeting_my_tasks')).content.decode())
-        self.assertIn('납기표 보내기', self.client.get(reverse('material:meeting_my_tasks') + '?show=done').content.decode())
-        self.client.post(toggle, {'next': 'https://evil.example/'})            # 바깥 주소로는 보내지 않는다
-        task.refresh_from_db()
-        self.assertFalse(task.done)
+        self.assertIn('class="mf-write"', self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode())
+        self.report(topic, status='아무 값', due_date='날짜 아님')
+        topic.refresh_from_db()
+        self.assertEqual((topic.progress, topic.status, topic.due_date, topic.reported_by), ('12월 물량 확인', '', None, '김참석'))
+        Meeting.objects.filter(pk=meeting.pk).update(status='DONE')            # 회의가 끝나면 작성자만 고친다
+        self.assertNotIn('class="mf-write"', self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode())
+        self.report(topic, progress='끝난 뒤에 고침')
+        topic.refresh_from_db()
+        self.assertEqual(topic.progress, '12월 물량 확인')
+        self.client.force_login(self.writer)
+        self.report(topic, progress='작성자가 고침', status='DONE')
+        topic.refresh_from_db()
+        self.assertEqual((topic.progress, topic.status), ('작성자가 고침', 'DONE'))
+
+    def test_only_attendees_see_a_meeting(self):
+        self.save(self.rows())
+        meeting = Meeting.objects.get()
+        comment = MeetingComment.objects.create(meeting=meeting, author=self.kim, text='의견')
+        self.client.force_login(self.lee)
+        self.assertNotIn('거점 운영회의', self.client.get(reverse('material:meeting_list')).content.decode())
+        for name in ('meeting_detail', 'meeting_print'):
+            self.assertRedirects(self.client.get(reverse(f'material:{name}', args=[meeting.pk])), reverse('material:meeting_list'))
+        self.client.post(reverse('material:meeting_comment', args=[meeting.pk]), {'text': '남의 회의에 의견'})
+        self.client.post(reverse('material:meeting_comment_delete', args=[comment.pk]))
+        self.assertEqual([c.text for c in MeetingComment.objects.all()], ['의견'])
+        self.client.force_login(self.kim)
+        self.assertIn('거점 운영회의', self.client.get(reverse('material:meeting_list')).content.decode())
+        self.assertEqual(self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).status_code, 200)
+        self.client.force_login(person('boss', is_superuser=True))             # 관리자는 모두 본다
+        self.assertIn('거점 운영회의', self.client.get(reverse('material:meeting_list')).content.decode())
+        self.assertEqual(self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).status_code, 200)
+
+    def test_profit_table_only_for_the_profit_meeting_form(self):
+        pnl = {'sales': ['1,000,000', 1200000], 'material': [400000, 500000], 'defect': [None, 10000], 'labor': ['', ''],
+               'expense': ['글자', 90000], 'sga': [100000, 100000], 'junk': [1, 2]}
+        self.save(self.rows(), kind='PNL', site='아산', organizer='생산기획팀', pnl_period='2026-11', pnl=json.dumps(pnl))
+        meeting = Meeting.objects.get()
+        self.assertEqual((meeting.kind, meeting.site, meeting.organizer, meeting.pnl_period), ('PNL', '아산', '생산기획팀', '2026-11'))
+        self.assertEqual(meeting.pnl, {'sales': [1000000, 1200000], 'material': [400000, 500000], 'defect': [None, 10000],
+                                       'labor': [None, None], 'expense': [None, 90000], 'sga': [100000, 100000]})
+        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        # 영업이익 = 매출 − 나머지: 예상 1,000,000−500,000 / 확정 1,200,000−700,000, 이익률 50.0% → 41.7%
+        for text in ('손익 참고자료', '2026년 11월', '아산', '생산기획팀', '손익거점회의', '<td>500,000</td><td>500,000</td><td>0</td>',
+                     '<td>50.0%</td><td>41.7%</td><td>-8.3%p</td>', '<td>1,000,000</td><td>1,200,000</td><td>200,000</td>'):
+            self.assertIn(text, page)
+        self.assertIn('손익 참고자료', self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode())
+        form = self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode()
+        self.assertIn('value="1,200,000"', form)
+        self.assertIn('mx-auto is-pnl"', form)
+        self.client.post(reverse('material:meeting_invite', args=[meeting.pk]))    # 소집 메일에는 손익 숫자를 넣지 않는다
+        self.assertTrue(mail.outbox)
+        self.assertNotIn('1,200,000', mail.outbox[0].alternatives[0][0])
+        self.save(self.rows(topics=[]), pk=meeting.pk, kind='', pnl=json.dumps(pnl))   # 일반 회의로 바꾸면 손익 칸이 안 보인다
+        page = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        self.assertNotIn('손익 참고자료', page)
+        self.assertNotIn('is-pnl', self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode().split('<form', 1)[1][:200])
+
+    def test_next_meeting_takes_unfinished_and_must_report_topics(self):
+        self.save(self.rows(topics=[{'id': None, 'title': '납기 점검', 'dept': '생산1팀'}, {'id': None, 'title': '불량 대책', 'dept': ''},
+                                    {'id': None, 'title': '금형 수리 일정', 'dept': ''}]),
+                  kind='PNL', site='아산', pnl=json.dumps({'sales': [100, 200]}), body='<p>지난 회의록</p>')
+        meeting = Meeting.objects.get()
+        first, second, third = meeting.topics.all()
+        self.report(first, status='DOING')
+        self.report(second, status='DONE')                                     # 끝난 안건은 넘기지 않는다
+        self.client.force_login(self.kim)                                      # 작성자만 소집한다
+        self.client.post(reverse('material:meeting_next', args=[meeting.pk]))
+        self.assertEqual(Meeting.objects.count(), 1)
+        self.client.force_login(self.writer)
+        response = self.client.post(reverse('material:meeting_next', args=[meeting.pk]))
+        new = Meeting.objects.exclude(pk=meeting.pk).get()
+        self.assertRedirects(response, reverse('material:meeting_edit', args=[new.pk]))
+        self.assertEqual((new.title, new.kind, new.site, new.previous, new.status, new.meeting_at, new.body, new.pnl),
+                         ('거점 운영회의', 'PNL', '아산', meeting, 'PLANNED', None, '', {}))
+        self.assertEqual(set(new.attendees.all()), {self.writer, self.kim})
+        self.assertEqual([g.name for g in new.guests.all()], ['홍길동', '박외부'])
+        # 끝나지 않은 안건(이월)이 먼저, 그다음 필수 보고 안건. 제목이 같은 것은 한 번만. 후속 계획이 새 회의의 추진 계획이 된다
+        self.assertEqual([(t.title, t.dept, t.source, t.plan, t.progress, t.status) for t in new.topics.all()],
+                         [('납기 점검', '생산1팀', 'CARRY', '1월 계획 수립', '', ''), ('금형 수리 일정', '', 'CARRY', '', '', '')])
+        previous_link = f'href="{reverse("material:meeting_detail", args=[meeting.pk])}" target="_blank"'
+        form = self.client.get(reverse('material:meeting_edit', args=[new.pk])).content.decode()
+        self.assertIn(previous_link, form)                                     # 새 회의에서 이전 회의록을 새 탭으로 연다
+        self.assertIn('이전 회의록 보기', form)
+        page = self.client.get(reverse('material:meeting_detail', args=[new.pk])).content.decode()
+        self.assertIn(previous_link, page)
+        self.assertIn('이월', page)
+        self.assertRedirects(self.client.post(reverse('material:meeting_next', args=[meeting.pk])),
+                             reverse('material:meeting_detail', args=[new.pk]))    # 두 번 눌러도 하나만 생긴다
+        self.assertEqual(Meeting.objects.count(), 2)
+        old = self.client.get(reverse('material:meeting_detail', args=[meeting.pk])).content.decode()
+        self.assertIn('다음 회의 열기', old)
+        self.assertNotIn('다음 회의 소집', old)
 
     def test_broken_rows_do_not_break_saving(self):
-        for raw in ('아무 글', '[1, 2]', json.dumps({'topics': 'x', 'decisions': [{'a': 1}], 'tasks': [3, {'text': 5}]})):
+        for raw in ('아무 글', '[1, 2]', json.dumps({'topics': 'x', 'followups': [3, {'title': 5}], 'guests': [[1]]})):
             url = reverse('material:meeting_new')
-            self.assertEqual(self.client.post(url, {'title': '깨진 값', 'status': 'PLANNED', 'rows': raw}).status_code, 302)
+            self.assertEqual(self.client.post(url, {'title': '깨진 값', 'status': 'PLANNED', 'rows': raw, 'pnl': '[깨짐'}).status_code, 302)
         self.assertEqual(Meeting.objects.count(), 3)
-        self.assertEqual(MeetingTask.objects.count(), 1)                       # {'text': 5}는 글 '5'로 받아 준다
+        self.assertEqual([f.title for f in Meeting.objects.order_by('id').last().followups.all()], ['5'])   # {'title': 5}는 글 '5'로 받아 준다
 
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', MEDIA_ROOT=tempfile.mkdtemp())
@@ -343,9 +427,14 @@ class MeetingGuestTests(TestCase):
         self.assertEqual(self.client.get(reverse('material:meeting_guest_view', args=['x' * 43])).status_code, 404)
         self.assertEqual(self.client.get(reverse('material:meeting_guest_view', args=[''.join(reversed(self.key))])).status_code, 404)
 
-    def test_staff_who_are_logged_in_go_to_the_normal_screen(self):
-        self.client.force_login(self.other)
+    def test_attendees_go_to_the_normal_screen_and_other_staff_view_as_guests(self):
+        self.client.force_login(self.writer)
         self.assertRedirects(self.client.get(self.url('meeting_guest')), reverse('material:meeting_detail', args=[self.meeting.pk]))
+        self.client.force_login(self.other)                                                        # 참석자가 아닌 직원은 링크로 비회원처럼 본다
+        self.assertRedirects(self.client.get(self.url('meeting_guest')), self.url('meeting_guest_view'))
+        page = self.client.get(self.url('meeting_guest_view')).content.decode()
+        self.assertIn('본문 내용', page)
+        self.assertNotIn('class="mf-write"', page)                                                 # 추진 현황을 적는 단추는 없다
 
     def test_guest_comment_needs_a_name_and_the_writer_can_delete_it(self):
         self.client.post(self.url('meeting_guest_comment'), {'name': '', 'text': '이름 없는 의견'})
@@ -369,12 +458,9 @@ class MeetingGuestTests(TestCase):
         self.client.post(self.url('meeting_guest_comment'), {'name': '또', 'text': '스물한 번째'})
         self.assertEqual(MeetingComment.objects.count(), 20)
 
-    def test_link_closes_after_the_period_and_when_remade(self):
-        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now() - timedelta(days=15))
-        self.assertEqual(self.client.get(self.url('meeting_guest_view')).status_code, 404)
-        self.assertEqual(self.client.post(self.url('meeting_guest_comment'), {'name': '홍', 'text': '늦은 의견'}).status_code, 404)
-        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now())
-        self.assertEqual(self.client.get(self.url('meeting_guest_view')).status_code, 200)
+    def test_link_stays_open_long_after_and_closes_only_when_remade(self):
+        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now() - timedelta(days=400))
+        self.assertEqual(self.client.get(self.url('meeting_guest_view')).status_code, 200)           # 나중에도 회의록을 볼 수 있다
         self.client.force_login(self.other)                                                        # 작성자가 아니면 링크를 바꾸지 못한다
         self.client.post(reverse('material:meeting_guest_reset', args=[self.meeting.pk]))
         self.meeting.refresh_from_db()
@@ -411,6 +497,7 @@ class MeetingFileTests(TestCase):
         self.lee = person('lee', name='이직원')
         self.vendor = person('vendor', kind='VENDOR')
         self.meeting = Meeting.objects.create(title='주간 회의', author=self.writer, meeting_at=timezone.now() + timedelta(days=1))
+        self.meeting.attendees.add(self.kim, self.lee)
         self.other = Meeting.objects.create(title='다른 회의', author=self.writer)
 
     def upload(self, name='자료 1.pdf', data=b'%PDF-1.4 abc', meeting=None):
@@ -418,7 +505,7 @@ class MeetingFileTests(TestCase):
         return self.client.post(reverse('material:meeting_file_upload', args=[meeting.pk]), {'files': [SimpleUploadedFile(name, data)]})
 
     def test_upload_and_download(self):
-        self.client.force_login(self.kim)                                          # 작성자가 아니어도 내부 직원이면 올린다
+        self.client.force_login(self.kim)                                          # 작성자가 아니어도 참석자면 올린다
         self.assertEqual(self.upload().status_code, 302)
         item = MeetingFile.objects.get()
         self.assertEqual((item.name, item.size, item.uploaded_by), ('자료 1.pdf', 12, self.kim))
@@ -433,6 +520,10 @@ class MeetingFileTests(TestCase):
         self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4 abc')
         self.assertTrue(response['Content-Disposition'].startswith('attachment;'))  # 브라우저가 열지 않고 내려받는다
         self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
+        self.client.force_login(person('park', name='박남남'))                       # 참석자가 아닌 직원은 받지도 올리지도 못한다
+        self.assertRedirects(self.client.get(reverse('material:meeting_file', args=[item.pk])), reverse('material:meeting_list'))
+        self.upload('남의 회의.pdf')
+        self.assertEqual(MeetingFile.objects.count(), 1)
 
     def test_only_internal_staff_reach_files(self):
         self.client.force_login(self.writer)
@@ -517,5 +608,5 @@ class MeetingFileTests(TestCase):
         self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=[key, theirs.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=['wrong-key', mine.pk])).status_code, 404)
         self.assertIn('공유 자료.pdf', self.client.get(reverse('material:meeting_guest_print', args=[key])).content.decode())
-        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now() - timedelta(days=30))
-        self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=[key, mine.pk])).status_code, 404)   # 기간이 지나면 닫힌다
+        Meeting.objects.filter(pk=self.meeting.pk).update(meeting_at=timezone.now() - timedelta(days=400))
+        self.assertEqual(self.client.get(reverse('material:meeting_guest_file', args=[key, mine.pk])).status_code, 200)   # 링크는 기한 없이 열려 있다

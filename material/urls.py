@@ -13,6 +13,7 @@ from . import budget_links
 from . import meetings
 from . import molding_parts
 from . import meeting_files
+from . import meeting_format
 from . import meeting_guest
 from . import meeting_items
 from . import shipping_close
@@ -261,8 +262,8 @@ urlpatterns = [
     path('portal/budget/links/', budget_links.budget_links, name='budget_links'),
     path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
     path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
-    path('portal/meetings/tasks/', meeting_items.meeting_my_tasks, name='meeting_my_tasks'),
-    path('portal/meetings/tasks/<int:pk>/toggle/', meeting_items.meeting_task_toggle, name='meeting_task_toggle'),
+    path('portal/meetings/topic/<int:pk>/report/', meeting_format.meeting_topic_report, name='meeting_topic_report'),
+    path('portal/meetings/<int:pk>/next/', meeting_format.meeting_next, name='meeting_next'),
     path('portal/meetings/guest/<str:key>/', meeting_guest.meeting_guest, name='meeting_guest'),
     path('portal/meetings/guest/<str:key>/view/', meeting_guest.meeting_guest_view, name='meeting_guest_view'),
     path('portal/meetings/guest/<str:key>/print/', meeting_guest.meeting_guest_print, name='meeting_guest_print'),
