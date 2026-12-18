@@ -1,7 +1,7 @@
 {% comment %}
 회의 보기 화면의 양식 칸. 직원용 보기 화면과 비회원 보기 화면이 같이 쓴다.
 part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에서 바로 고치는 칸으로 나온다(비회원·확정된 회의는 보기만).
-고치는 칸의 저장·실시간 반영은 보기 화면의 스크립트가 한다: data-live(안건 칸), data-pnl(손익 칸), #mfFollowups(보고 안건).
+고치는 칸의 저장·실시간 반영은 보기 화면의 스크립트가 한다: data-live(안건 칸), .mf-steps(후속업무 줄), data-pnl(손익 칸), #mfFollowups(보고 안건).
 {% endcomment %}
 {% if part == 'style' %}
 <style>
@@ -33,7 +33,16 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     button.mf-x:hover { background: #f3f4f6; color: var(--erp-danger, #b91c1c); }
     button.mf-add { height: 30px; min-height: 0; padding: 0 11px; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background: #fff; font-size: 0.82rem; font-weight: 400; color: #374151; }
     button.mf-add:hover { background: #f3f4f6; }
-    .mf-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 10px 0 0 28px; }
+    .mf-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 10px 0 0 28px; }
+    /* 후속업무 줄: 할 일 / 목표 일정 / 담당자 */
+    .mf-step { display: grid; grid-template-columns: minmax(0, 1fr) 170px 170px 30px; gap: 8px; align-items: start; margin: 0 0 8px 28px; }
+    .mf-step.is-head { margin-top: 12px; margin-bottom: 3px; }
+    .mf-step.is-head .mf-label { margin-bottom: 0; }
+    .mf-step .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
+    .mf-topic .mf-step textarea.form-control { min-height: 36px; padding-top: 6px; padding-bottom: 6px; line-height: 1.5; }
+    .mf-step.is-view { grid-template-columns: minmax(0, 1fr) 170px 170px; padding: 5px 0; margin-bottom: 0; border-top: 1px solid var(--erp-line, #eef1f4); font-size: 0.9rem; }
+    .mf-step.is-view .is-late { color: var(--erp-danger, #b91c1c); }
+    .mf-step-foot { display: flex; align-items: center; margin: 2px 0 0 28px; }
     .mf-label { font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); margin-bottom: 3px; }
     .mf-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 0.9rem; color: var(--erp-ink, #1f2937); }
     .mf-text.is-none { color: var(--erp-muted, #9ca3af); }
@@ -55,7 +64,8 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     .mf-pnl tr.sum th, .mf-pnl tr.sum td { font-weight: 600; background: #f8f9fa; }
     .mf-follow { padding: 7px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); display: flex; align-items: baseline; gap: 8px; font-size: 0.92rem; }
     .mf-follow:last-child { border-bottom: 0; }
-    @media (max-width: 760px) { .mf-cols, .mf-kpis { grid-template-columns: minmax(0, 1fr); } .mf-pair { grid-template-columns: 20px minmax(0, 1fr) 110px 30px; } }
+    @media (max-width: 760px) { .mf-cols, .mf-kpis { grid-template-columns: minmax(0, 1fr); } .mf-pair { grid-template-columns: 20px minmax(0, 1fr) 110px 30px; }
+        .mf-step { grid-template-columns: minmax(0, 1fr) 118px 90px 30px; } .mf-step.is-view { grid-template-columns: minmax(0, 1fr) 100px 80px; } }
 </style>
 {% elif part == 'topics' %}
 <div class="mf-section">안건별 추진 현황{% if topics %}<span class="side">{{ topics|length }}건</span>{% endif %}</div>
@@ -76,11 +86,11 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     <div class="mf-cols">
         <div><label class="mf-label" for="mfPlan{{ topic.pk }}">추진 계획</label><textarea id="mfPlan{{ topic.pk }}" class="form-control" maxlength="4000" data-live="plan">{{ topic.plan }}</textarea></div>
         <div><label class="mf-label" for="mfProgress{{ topic.pk }}">진척 현황</label><textarea id="mfProgress{{ topic.pk }}" class="form-control" maxlength="4000" data-live="progress">{{ topic.progress }}</textarea></div>
-        <div><label class="mf-label" for="mfNext{{ topic.pk }}">후속업무 진행 계획</label><textarea id="mfNext{{ topic.pk }}" class="form-control" maxlength="4000" data-live="next_plan">{{ topic.next_plan }}</textarea></div>
     </div>
-    <div class="mf-form-row">
-        <div><label for="mfDue{{ topic.pk }}">목표 일정</label><input type="date" id="mfDue{{ topic.pk }}" class="form-control" value="{{ topic.due_value }}" data-live="due_date"></div>
-        <div><label for="mfOwner{{ topic.pk }}">담당자</label><input type="text" id="mfOwner{{ topic.pk }}" class="form-control" maxlength="60" value="{{ topic.owner }}" data-live="owner"></div>
+    <div class="mf-step is-head"><span class="mf-label">후속업무 진행 계획</span><span class="mf-label">목표 일정</span><span class="mf-label">담당자</span><span></span></div>
+    <div class="mf-steps"></div>
+    <div class="mf-step-foot">
+        <button type="button" class="mf-add mf-step-add"><i class="bi bi-plus-lg"></i> 후속업무 추가</button>
         <span class="mf-by">{% if topic.reported_at %}{{ topic.reported_by }} · {{ topic.reported_at|date:"m/d H:i" }}{% endif %}</span>
     </div>
     {% else %}
@@ -88,15 +98,18 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
         <div class="mf-cols">
             <div><div class="mf-label">추진 계획</div><div class="mf-text {% if not topic.plan %}is-none{% endif %}">{{ topic.plan|default:"-" }}</div></div>
             <div><div class="mf-label">진척 현황</div><div class="mf-text {% if not topic.progress %}is-none{% endif %}">{{ topic.progress|default:"-" }}</div></div>
-            <div><div class="mf-label">후속업무 진행 계획</div><div class="mf-text {% if not topic.next_plan %}is-none{% endif %}">{{ topic.next_plan|default:"-" }}</div></div>
         </div>
-        {% if topic.due_date or topic.owner or topic.reported_at %}
-        <div class="mf-meta">
-            {% if topic.due_date %}<span class="{% if topic.overdue %}is-late{% endif %}">목표 일정 {{ topic.due_date|date:"Y-m-d" }}{% if topic.overdue %} · 지남{% endif %}</span>{% endif %}
-            {% if topic.owner %}<span>담당자 {{ topic.owner }}</span>{% endif %}
-            {% if topic.reported_at %}<span class="by">{{ topic.reported_by }} · {{ topic.reported_at|date:"m/d H:i" }}</span>{% endif %}
+        {% if topic.step_rows %}
+        <div class="mf-step is-view is-head" style="border-top: 0;"><span class="mf-label">후속업무 진행 계획</span><span class="mf-label">목표 일정</span><span class="mf-label">담당자</span></div>
+        {% for step in topic.step_rows %}
+        <div class="mf-step is-view">
+            <span class="mf-text">{{ step.text|default:"-" }}</span>
+            <span class="{% if step.overdue %}is-late{% endif %}">{% if step.due_date %}{{ step.due_date|date:"Y-m-d" }}{% if step.overdue %} · 지남{% endif %}{% else %}-{% endif %}</span>
+            <span>{{ step.owner|default:"-" }}</span>
         </div>
+        {% endfor %}
         {% endif %}
+        {% if topic.reported_at %}<div class="mf-meta"><span class="by">{{ topic.reported_by }} · {{ topic.reported_at|date:"m/d H:i" }}</span></div>{% endif %}
     </div>
     {% endif %}
 </div>

@@ -36,7 +36,9 @@
     .grid th, .grid td { border: 1px solid #111827; padding: 5px 9px; font-size: 12px; line-height: 1.6; vertical-align: top; }
     .grid th { background: #f3f4f6; font-weight: 600; text-align: center; }
     .grid td { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .grid td.meta { white-space: normal; color: #374151; }
+    .grid.steps { margin-top: -1px; }
+    .grid.steps th:nth-child(2), .grid.steps th:nth-child(3) { width: 30mm; }
+    .grid.steps td:nth-child(2), .grid.steps td:nth-child(3) { text-align: center; white-space: nowrap; }
     .grid.num td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .grid.num td:first-child, .grid.num th:first-child { text-align: left; width: 30mm; }
     .grid.num tr.sum td { font-weight: 600; background: #f3f4f6; }
@@ -96,9 +98,13 @@
         <div class="topic">
             <div class="name">{{ forloop.counter }}. {{ topic.title }}{% if topic.source_label %} [{{ topic.source_label }}]{% endif %}<span>{% if topic.dept %}{{ topic.dept }} · {% endif %}{{ topic.status_label }}</span></div>
             <table class="grid">
-                <tr><th>추진 계획</th><th>진척 현황</th><th>후속업무 진행 계획</th></tr>
-                <tr><td>{{ topic.plan|default:"-" }}</td><td>{{ topic.progress|default:"-" }}</td><td>{{ topic.next_plan|default:"-" }}</td></tr>
-                <tr><td colspan="3" class="meta">목표 일정: {% if topic.due_date %}{{ topic.due_date|date:"Y-m-d" }}{% else %}-{% endif %} &nbsp;·&nbsp; 담당자: {{ topic.owner|default:"-" }}</td></tr>
+                <tr><th>추진 계획</th><th>진척 현황</th></tr>
+                <tr><td>{{ topic.plan|default:"-" }}</td><td>{{ topic.progress|default:"-" }}</td></tr>
+            </table>
+            <table class="grid steps">
+                <tr><th>후속업무 진행 계획</th><th>목표 일정</th><th>담당자</th></tr>
+                {% for step in topic.step_rows %}<tr><td>{{ step.text|default:"-" }}</td><td>{% if step.due_date %}{{ step.due_date|date:"Y-m-d" }}{% else %}-{% endif %}</td><td>{{ step.owner|default:"-" }}</td></tr>
+                {% empty %}<tr><td>-</td><td>-</td><td>-</td></tr>{% endfor %}
             </table>
         </div>
         {% endfor %}

@@ -1,7 +1,7 @@
 """[업무포털] 회의 보기 화면에서 함께 쓰기: 저장 단추 없이 고치는 대로 저장하고, 다른 참석자 화면에 몇 초 안에 반영한다.
 
 - 화면은 몇 초마다 live()로 지금 내용을 받아, 자기가 붙잡고 있지 않은 칸을 바꿔 그린다.
-- 칸 하나를 고칠 때마다 live_save()로 그 칸만 보낸다(안건 추진 현황의 칸, 손익 숫자 한 칸, 다음 회의 보고 안건 목록).
+- 칸 하나를 고칠 때마다 live_save()로 그 칸만 보낸다(안건 추진 현황의 칸, 안건의 후속업무 줄 목록, 손익 숫자 한 칸, 다음 회의 보고 안건 목록).
 - 회의록은 통짜 글이라 한 번에 한 사람만 쓴다. 쓰는 사람이 WRITER_SECONDS 동안 고치지 않거나 칸을 떠나면 다음 사람이 이어 쓴다.
   쓰는 사람은 [작성 완료]로 차례를 넘긴다. 비회원 링크로 들어온 사람도 회의록은 쓴다(material/meeting_guest.py).
 - 소집자가 [회의록 확정]을 누르면(상태 '회의록 완료') 아무도 고칠 수 없다. 소집자가 확정을 풀면 다시 고칠 수 있다.
@@ -19,10 +19,11 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import meeting_format, meeting_items
-from .models import Meeting, MeetingFollowup, MeetingImage, MeetingTopic
+from .models import Meeting, MeetingFollowup, MeetingImage, MeetingTopic, MeetingTopicStep
 
 WRITER_SECONDS = 20
-TOPIC_TEXTS = ('plan', 'progress', 'next_plan')
+TOPIC_TEXTS = ('plan', 'progress')
+STEP_LIMIT = 30
 
 
 def user_key(user):
@@ -44,10 +45,10 @@ def state(meeting, key, have_rev=None, shown=None):
         body['html'] = shown(meeting.body) if shown else meeting.body
     return {
         'locked': meeting.status != 'PLANNED',
-        'topics': [{'id': t.pk, 'plan': t.plan, 'progress': t.progress, 'next_plan': t.next_plan, 'owner': t.owner, 'status': t.status,
-                    'due_date': t.due_date.isoformat() if t.due_date else '',
+        'topics': [{'id': t.pk, 'plan': t.plan, 'progress': t.progress, 'status': t.status,
+                    'steps': [meeting_format.step_data(step) for step in t.steps.all()],
                     'by': f'{t.reported_by} · {timezone.localtime(t.reported_at):%m/%d %H:%M}' if t.reported_at else ''}
-                   for t in meeting.topics.all()],
+                   for t in meeting.topics.prefetch_related('steps')],
         'pnl': meeting_format.pnl_view(meeting)['form'],
         'followups': [{'title': f.title, 'dept': f.dept} for f in meeting.followups.all()],
         'body': body,
@@ -94,20 +95,38 @@ def _save_topic(request, meeting):
     field, value = request.POST.get('field', ''), request.POST.get('value', '')
     if field in TOPIC_TEXTS:
         value = value.strip()[:4000]
-    elif field == 'owner':
-        value = value.strip()[:60]
     elif field == 'status':
         value = value if value in dict(MeetingTopic.STATUS_CHOICES) else ''
-    elif field == 'due_date':
-        try:
-            value = datetime.strptime(value, '%Y-%m-%d').date()
-        except ValueError:
-            value = None
     else:
         return False
     topic_id = request.POST.get('id', '')
     return bool(topic_id.isdigit() and MeetingTopic.objects.filter(pk=int(topic_id), meeting=meeting).update(
         **{field: value}, reported_by=person_name(request.user)[:60], reported_at=timezone.now()))
+
+
+def _save_steps(request, meeting):
+    """안건의 후속업무 줄(할 일 / 목표 일정 / 담당자)을 통째로 바꾼다. 셋 다 빈 줄은 버린다."""
+    from .meetings import person_name
+    topic_id, rows = request.POST.get('id', ''), json.loads(request.POST.get('rows') or '[]')
+    topic = MeetingTopic.objects.filter(pk=int(topic_id), meeting=meeting).first() if topic_id.isdigit() else None
+    if not topic or not isinstance(rows, list):
+        return False
+    kept = []
+    for row in rows[:STEP_LIMIT]:
+        if not isinstance(row, dict):
+            continue
+        try:
+            due = datetime.strptime(str(row.get('due_date') or ''), '%Y-%m-%d').date()
+        except ValueError:
+            due = None
+        text, owner = str(row.get('text') or '').strip()[:2000], str(row.get('owner') or '').strip()[:60]
+        if text or due or owner:
+            kept.append(MeetingTopicStep(topic=topic, order=len(kept), text=text, due_date=due, owner=owner))
+    with transaction.atomic():
+        topic.steps.all().delete()
+        MeetingTopicStep.objects.bulk_create(kept)
+        MeetingTopic.objects.filter(pk=topic.pk).update(reported_by=person_name(request.user)[:60], reported_at=timezone.now())
+    return True
 
 
 def _save_pnl(request, meeting):
@@ -138,6 +157,8 @@ def _live_save(request, meeting):
     try:
         if what == 'topic':
             done = _save_topic(request, meeting)
+        elif what == 'steps':
+            done = _save_steps(request, meeting)
         elif what == 'pnl':
             done = _save_pnl(request, meeting)
         elif what == 'followups':

@@ -77,7 +77,7 @@
     <div class="gv-card">{% include "material/_meeting_format_view.html" with part='topics' can_report=False %}</div>
 
     {% if is_pnl %}
-    <div class="gv-card">{% include "material/_meeting_format_view.html" with part='pnl' %}</div>
+    <div class="gv-card">{% include "material/_meeting_format_view.html" with part='pnl' can_report=False %}</div>
     {% endif %}
 
     {% if can_write %}
@@ -95,7 +95,7 @@
     {% endif %}
 
     {% if followups %}
-    <div class="gv-card">{% include "material/_meeting_format_view.html" with part='followups' %}</div>
+    <div class="gv-card">{% include "material/_meeting_format_view.html" with part='followups' can_report=False %}</div>
     {% endif %}
 
     {% if files %}

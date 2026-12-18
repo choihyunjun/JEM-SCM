@@ -250,7 +250,7 @@ def meeting_list(request):
     if word:
         rows = rows.filter(
             Q(title__icontains=word) | Q(agenda__icontains=word) | Q(body__icontains=word)
-            | Q(pk__in=MeetingTopic.objects.filter(Q(plan__icontains=word) | Q(progress__icontains=word) | Q(next_plan__icontains=word))
+            | Q(pk__in=MeetingTopic.objects.filter(Q(plan__icontains=word) | Q(progress__icontains=word) | Q(steps__text__icontains=word))
                 .values('meeting_id')))
     if scope == 'mine':
         rows = rows.filter(Q(author=request.user) | Q(attendees=request.user)).distinct()
@@ -381,6 +381,7 @@ def _detail_context(request, meeting):
         'is_pnl': meeting.kind == 'PNL', 'pnl': meeting_format.pnl_view(meeting), 'period_text': meeting_format.period_text(meeting),
         'can_report': meeting_format.can_report(request.user, meeting), 'status_choices': MeetingTopic.STATUS_CHOICES,
         'body_rev': meeting.body_rev, 'followups_data': [{'title': f.title, 'dept': f.dept} for f in rows['followups']],
+        'steps_data': {str(t.pk): [meeting_format.step_data(step) for step in t.step_rows] for t in rows['topics']},
         'previous': previous if previous and can_view(request.user, previous) else None,
         'following': following if following and can_view(request.user, following) else None,
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),

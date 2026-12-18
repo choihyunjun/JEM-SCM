@@ -265,6 +265,7 @@
 </script>
 {% if can_report %}
 {{ followups_data|json_script:"mdFollowData" }}
+{{ steps_data|json_script:"mdStepData" }}
 {% include "material/_meeting_minutes_live.html" %}
 <script>
 // 함께 쓰기: 고치는 대로 그 칸만 저장하고, 몇 초마다 다른 사람이 고친 것을 받아 자기가 붙잡고 있지 않은 칸에 그린다 (material/meeting_live.py)
@@ -316,6 +317,57 @@
         if (el.tagName === 'TEXTAREA') { grow(el); el.addEventListener('input', () => grow(el)); }
         bind(el, () => post({ what: 'topic', id: card.dataset.topic, field: el.dataset.live, value: el.value }));
     }));
+
+    // ── 후속업무 줄(할 일 / 목표 일정 / 담당자): 줄을 고칠 때마다 그 안건의 줄 목록을 통째로 보낸다 ──
+    const stepData = JSON.parse(document.getElementById('mdStepData').textContent), stepLists = [];
+    function el(tag, cls) { const made = document.createElement(tag); if (cls) made.className = cls; return made; }
+    function stepList(card) {
+        const box = card.querySelector('.mf-steps'), list = { dirty: false, timer: null, shown: '' };
+        function fit(area) { area.style.height = 'auto'; area.style.height = Math.max(36, area.scrollHeight + 2) + 'px'; }
+        function rows() {
+            return Array.from(box.children).map(row => ({ text: row.querySelector('.s').value.trim(), due_date: row.querySelector('.u').value, owner: row.querySelector('.o').value.trim() }))
+                .filter(row => row.text || row.due_date || row.owner);
+        }
+        function send() {
+            clearTimeout(list.timer); list.timer = null;
+            const sent = JSON.stringify(rows());
+            post({ what: 'steps', id: card.dataset.topic, rows: sent }).then(state => {
+                if (!state) return;
+                if (JSON.stringify(rows()) === sent) { list.dirty = false; list.shown = sent; }
+                apply(state);
+            });
+        }
+        function soon(now) { list.dirty = true; clearTimeout(list.timer); list.timer = setTimeout(send, now ? 0 : 700); }
+        function add(data, focus) {
+            const row = el('div', 'mf-step'), text = el('textarea', 'form-control s'), due = el('input', 'form-control u'), owner = el('input', 'form-control o'), off = el('button', 'mf-x');
+            text.rows = 1; text.maxLength = 2000; text.value = data.text || ''; text.setAttribute('aria-label', '후속업무 진행 계획');
+            due.type = 'date'; due.value = data.due_date || ''; due.setAttribute('aria-label', '목표 일정');
+            owner.type = 'text'; owner.maxLength = 60; owner.value = data.owner || ''; owner.setAttribute('aria-label', '담당자');
+            off.type = 'button'; off.title = '이 줄 지우기'; off.innerHTML = '&times;';
+            off.addEventListener('click', () => { row.remove(); if (!box.children.length) add({}); soon(true); });
+            text.addEventListener('input', () => { fit(text); soon(false); });
+            [due, owner].forEach(input => input.addEventListener('input', () => soon(false)));
+            due.addEventListener('change', () => soon(true));
+            [text, due, owner, off].forEach(part => row.appendChild(part));
+            box.appendChild(row);
+            fit(text);
+            if (focus) text.focus();
+        }
+        list.render = function (data) {
+            box.textContent = '';
+            data.forEach(row => add(row));
+            if (!box.children.length) add({});
+            list.shown = JSON.stringify(data);
+        };
+        list.take = function (data) {                               // 다른 사람이 고친 줄: 내가 붙잡고 있지 않을 때만 바꿔 그린다
+            if (!list.dirty && !box.contains(document.activeElement) && JSON.stringify(data) !== list.shown) list.render(data);
+        };
+        list.flush = function () { if (list.timer) send(); };
+        card.querySelector('.mf-step-add').addEventListener('click', () => add({}, true));
+        list.render(stepData[card.dataset.topic] || []);
+        return list;
+    }
+    cards.forEach(card => stepLists.push(stepList(card)));
 
     // ── 손익 표: 금액은 원 단위 정수, 영업이익 = 매출 − 나머지 합 ──
     const pnlInputs = Array.from(document.querySelectorAll('#mfPnl [data-pnl]'));
@@ -393,7 +445,7 @@
     if (editor) minutes = window.MeetingMinutes({ rev: {{ body_rev }}, post: post, after: state => apply(state) });
 
     // ── 받아 온 내용 그리기 ──
-    function busy() { const el = document.activeElement; return dirty.size || followDirty || (minutes && minutes.busy()) || (el && (el.matches('input, textarea, select') || el.isContentEditable)); }
+    function busy() { const el = document.activeElement; return dirty.size || followDirty || stepLists.some(list => list.dirty) || (minutes && minutes.busy()) || (el && (el.matches('input, textarea, select') || el.isContentEditable)); }
     function apply(state) {
         if (!state || !state.topics) return;
         const ids = state.topics.map(topic => String(topic.id)).join(','), shown = cards.map(card => card.dataset.topic).join(',');
@@ -401,6 +453,7 @@
         state.topics.forEach((topic, i) => {
             cards[i].querySelectorAll('[data-live]').forEach(el => put(el, topic[el.dataset.live] || ''));
             cards[i].querySelector('.mf-by').textContent = topic.by;
+            stepLists[i].take(topic.steps || []);
         });
         let moved = false;
         pnlInputs.forEach(input => { const number = (state.pnl[input.dataset.pnl] || [])[+input.dataset.col]; moved = put(input, number == null ? '' : pnlText(number)) || moved; });
@@ -415,7 +468,7 @@
             .then(state => { if (asked === seq && !pending) apply(state); if (failed) { failed = false; paint(); } })
             .catch(() => {});
     }, 3000);
-    window.addEventListener('pagehide', () => { timers.forEach((timer, el) => el.dispatchEvent(new Event('change'))); if (followTimer) followSend(); if (minutes) minutes.send(); });
+    window.addEventListener('pagehide', () => { timers.forEach((timer, el) => el.dispatchEvent(new Event('change'))); if (followTimer) followSend(); stepLists.forEach(list => list.flush()); if (minutes) minutes.send(); });
     paint();
 })();
 </script>

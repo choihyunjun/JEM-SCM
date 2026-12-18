@@ -114,15 +114,26 @@ def can_report(user, meeting):
     return meeting.status == 'PLANNED' and can_view(user, meeting)
 
 
+def step_data(step):
+    return {'text': step.text, 'due_date': step.due_date.isoformat() if step.due_date else '', 'owner': step.owner}
+
+
 def decorate_topics(topics):
     today = timezone.localdate()
     for topic in topics:
         topic.pill = STATUS_PILL.get(topic.status, 'slate')
         topic.status_label = topic.get_status_display()
         topic.source_label = topic.get_source_display()
-        topic.overdue = bool(topic.due_date and topic.due_date < today and topic.status != 'DONE')
-        topic.due_value = topic.due_date.isoformat() if topic.due_date else ''
+        topic.step_rows = list(topic.steps.all())                  # 후속업무 줄: 할 일 / 목표 일정 / 담당자
+        for step in topic.step_rows:
+            step.overdue = bool(step.due_date and step.due_date < today and topic.status != 'DONE')
     return topics
+
+
+def step_line(step):
+    """다음 회의로 넘길 때 후속업무 한 줄을 글로: '할 일 (담당자, 12/24까지)'"""
+    side = ', '.join(part for part in (step.owner, f'{step.due_date:%m/%d}까지' if step.due_date else '') if part)
+    return f'{step.text} ({side})' if side and step.text else step.text or side
 
 
 # ── 다음 회의 소집 ──
@@ -133,12 +144,13 @@ def carried_topics(meeting):
         if topic.status == 'DONE' or topic.title in seen:
             continue
         seen.add(topic.title)
-        rows.append({'title': topic.title, 'dept': topic.dept, 'plan': topic.next_plan or topic.plan,
-                     'owner': topic.owner, 'due_date': topic.due_date, 'source': 'CARRY'})
+        # 후속업무 줄이 새 회의의 추진 계획이 된다
+        rows.append({'title': topic.title, 'dept': topic.dept, 'source': 'CARRY',
+                     'plan': '\n'.join(step_line(step) for step in topic.steps.all()) or topic.plan})
     for item in meeting.followups.all():
         if item.title not in seen:
             seen.add(item.title)
-            rows.append({'title': item.title, 'dept': item.dept, 'plan': '', 'owner': '', 'due_date': None, 'source': 'MUST'})
+            rows.append({'title': item.title, 'dept': item.dept, 'plan': '', 'source': 'MUST'})
     return rows
 
 

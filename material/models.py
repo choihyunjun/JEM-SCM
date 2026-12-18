@@ -2197,9 +2197,6 @@ class MeetingTopic(models.Model):
     dept = models.CharField("실행부서", max_length=60, blank=True)
     plan = models.TextField("추진 계획", blank=True)
     progress = models.TextField("진척 현황", blank=True)
-    next_plan = models.TextField("후속업무 진행 계획", blank=True)
-    due_date = models.DateField("목표 일정", null=True, blank=True)
-    owner = models.CharField("담당자", max_length=60, blank=True)
     status = models.CharField("진행 상태", max_length=10, blank=True, choices=STATUS_CHOICES)
     source = models.CharField("어디서 왔나", max_length=10, blank=True, choices=SOURCE_CHOICES)   # 이전 회의에서 넘어온 안건
     reported_by = models.CharField("적은 사람", max_length=60, blank=True)
@@ -2209,6 +2206,20 @@ class MeetingTopic(models.Model):
         ordering = ['order', 'id']
         verbose_name = "회의 안건"
         verbose_name_plural = "회의 안건"
+
+
+class MeetingTopicStep(models.Model):
+    """안건의 후속업무 한 줄: 할 일, 목표 일정, 담당자. 안건 하나에 여러 줄을 적는다."""
+    topic = models.ForeignKey(MeetingTopic, on_delete=models.CASCADE, related_name='steps')
+    order = models.PositiveIntegerField("순서", default=0)
+    text = models.TextField("후속업무 진행 계획", blank=True)
+    due_date = models.DateField("목표 일정", null=True, blank=True)
+    owner = models.CharField("담당자", max_length=60, blank=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = "회의 안건 후속업무"
+        verbose_name_plural = "회의 안건 후속업무"
 
 
 class MeetingFollowup(models.Model):

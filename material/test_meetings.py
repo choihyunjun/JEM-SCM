@@ -246,8 +246,9 @@ class MeetingFormatTests(TestCase):
         return rows
 
     def report(self, topic, **over):
-        data = {'plan': '주 2회 점검', 'progress': '12월 물량 확인', 'next_plan': '1월 계획 수립', 'due_date': '2026-12-01',
-                'owner': '김참석', 'status': 'DOING'}
+        data = {'plan': '주 2회 점검', 'progress': '12월 물량 확인', 'status': 'DOING'}
+        steps = over.pop('steps', [{'text': '1월 계획 수립', 'due_date': '2026-12-01', 'owner': '김참석'}])   # 후속업무 줄: 할 일 / 목표 일정 / 담당자
+        self.live(topic.meeting_id, what='steps', id=topic.pk, rows=json.dumps(steps))
         data.update(over)
         for field, value in data.items():                                      # 보기 화면은 고친 칸 하나씩 보낸다
             response = self.live(topic.meeting_id, what='topic', id=topic.pk, field=field, value=value)
@@ -270,9 +271,11 @@ class MeetingFormatTests(TestCase):
         self.report(meeting.topics.first())
         shown = self.client.get(reverse('material:meeting_detail', args=[meeting.pk]))
         self.assertEqual(shown.context['followups_data'], [{'title': '금형 수리 일정', 'dept': '금형개발팀'}])   # 보고 안건은 화면 스크립트가 그린다
+        topic_pk = str(meeting.topics.first().pk)                               # 후속업무 줄도 화면 스크립트가 그린다
+        self.assertEqual(shown.context['steps_data'][topic_pk], [{'text': '1월 계획 수립', 'due_date': '2026-12-01', 'owner': '김참석'}])
         page = shown.content.decode()
-        for text in ('안건별 추진 현황', '납기 점검', '생산1팀', '12월 물량 확인', '주 2회 점검', '1월 계획 수립', 'value="2026-12-01"',
-                     'value="김참석"', '다음 회의 필수 보고 안건', 'id="mfFollowups"', '홍길동 부장 (경신)', '다음 회의 소집', '회의록 확정', 'id="mtArea"'):
+        for text in ('안건별 추진 현황', '납기 점검', '생산1팀', '12월 물량 확인', '주 2회 점검', 'class="mf-steps"', '후속업무 추가',
+                     '다음 회의 필수 보고 안건', 'id="mfFollowups"', '홍길동 부장 (경신)', '다음 회의 소집', '회의록 확정', 'id="mtArea"'):
             self.assertIn(text, page)
         for gone in ('결정 사항', '내 할 일', 'md-task', '손익 참고자료'):             # 없앤 칸, 일반 회의에는 없는 손익 칸
             self.assertNotIn(gone, page)
@@ -304,9 +307,17 @@ class MeetingFormatTests(TestCase):
         self.assertEqual(topic.progress, '')
         self.client.force_login(self.kim)
         self.assertIn('data-live="progress"', self.client.get(detail).content.decode())   # 참석자에게는 바로 적는 칸으로 나온다
-        state = self.report(topic, status='아무 값', due_date='날짜 아님').json()
+        state = self.report(topic, status='아무 값', steps=[{'text': '금형 온도 재설정', 'due_date': '날짜 아님', 'owner': '이생산'}, {'text': ' ', 'due_date': '', 'owner': ''},
+                                                         {'text': '2주 추적', 'due_date': '2026-12-30', 'owner': ''}, '줄이 아님']).json()
         topic.refresh_from_db()
-        self.assertEqual((topic.progress, topic.status, topic.due_date, topic.reported_by), ('12월 물량 확인', '', None, '김참석'))
+        self.assertEqual((topic.progress, topic.status, topic.reported_by), ('12월 물량 확인', '', '김참석'))
+        # 후속업무는 여러 줄: 빈 줄은 버리고, 틀린 날짜는 비운다
+        self.assertEqual([(s.text, s.due_date and s.due_date.isoformat(), s.owner) for s in topic.steps.all()],
+                         [('금형 온도 재설정', None, '이생산'), ('2주 추적', '2026-12-30', '')])
+        self.assertEqual(state['topics'][0]['steps'][1], {'text': '2주 추적', 'due_date': '2026-12-30', 'owner': ''})
+        self.assertFalse(self.live(meeting.pk, what='steps', id=999999, rows='[]').json()['ok'])
+        printed = self.client.get(reverse('material:meeting_print', args=[meeting.pk])).content.decode()
+        self.assertIn('<td>2주 추적</td><td>2026-12-30</td><td>-</td>', printed)
         self.assertEqual((state['ok'], state['locked'], state['topics'][0]['progress']), (True, False, '12월 물량 확인'))
         self.assertFalse(self.live(meeting.pk, what='topic', id=topic.pk, field='title', value='제목 바꾸기').json()['ok'])   # 정해진 칸만 받는다
         self.live(meeting.pk, what='followups', rows=json.dumps([{'title': '새 보고 안건', 'dept': '영업팀'}, {'title': ' ', 'dept': 'x'}]))
@@ -485,7 +496,7 @@ class MeetingFormatTests(TestCase):
         self.assertEqual([g.name for g in new.guests.all()], ['홍길동', '박외부'])
         # 끝나지 않은 안건(이월)이 먼저, 그다음 필수 보고 안건. 제목이 같은 것은 한 번만. 후속 계획이 새 회의의 추진 계획이 된다
         self.assertEqual([(t.title, t.dept, t.source, t.plan, t.progress, t.status) for t in new.topics.all()],
-                         [('납기 점검', '생산1팀', 'CARRY', '1월 계획 수립', '', ''), ('금형 수리 일정', '', 'CARRY', '', '', '')])
+                         [('납기 점검', '생산1팀', 'CARRY', '1월 계획 수립 (김참석, 12/01까지)', '', ''), ('금형 수리 일정', '', 'CARRY', '', '', '')])
         previous_link = f'href="{reverse("material:meeting_detail", args=[meeting.pk])}" target="_blank"'
         form = self.client.get(reverse('material:meeting_edit', args=[new.pk])).content.decode()
         self.assertIn(previous_link, form)                                     # 새 회의에서 이전 회의록을 새 탭으로 연다
