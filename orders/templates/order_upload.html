@@ -78,11 +78,9 @@
                                 <td class="text-start">{{ row.part_name|default:"-" }}</td>
                                 <td class="fw-bold vendor-cell">
                                     {% if row.error_type == 'vendor_not_assigned' %}
-                                    <div class="position-relative" style="min-width:170px;">
+                                    <div style="min-width:170px;">
                                         <input type="text" class="form-control form-control-sm vendor-link-input"
                                                placeholder="업체 검색 후 연결..." autocomplete="off">
-                                        <div class="vendor-link-dropdown position-absolute bg-white border rounded shadow-sm"
-                                             style="display:none;z-index:1060;width:100%;max-height:180px;overflow-y:auto;top:100%;left:0;"></div>
                                     </div>
                                     {% else %}
                                     {{ row.vendor|default:"-" }}
@@ -168,6 +166,7 @@
 
 </div>
 
+{% include "_search_pick_script.html" %}
 <script>
 // 최종 등록 확정 - 현재(인라인 연결 반영된) 카운트로 확인창 표시
 function confirmFinalSubmit() {
@@ -183,40 +182,12 @@ function confirmFinalSubmit() {
 
     document.querySelectorAll('.vendor-link-input').forEach(function(input) {
         var row = input.closest('tr.upload-row');
-        var dropdown = row.querySelector('.vendor-link-dropdown');
-        var searchTimer = null;
-
-        input.addEventListener('input', function() {
-            clearTimeout(searchTimer);
-            var q = input.value.trim();
-            if (q.length < 1) { dropdown.style.display = 'none'; return; }
-            searchTimer = setTimeout(function() {
-                fetch('/api/vendors/search/?q=' + encodeURIComponent(q))
-                    .then(function(r) { return r.json(); })
-                    .then(function(data) {
-                        var results = data.results || [];
-                        if (!results.length) {
-                            dropdown.innerHTML = '<div class="px-2 py-2 text-muted small">검색 결과 없음</div>';
-                        } else {
-                            dropdown.innerHTML = results.map(function(v) {
-                                return '<div class="px-2 py-2 small border-bottom vendor-link-option" style="cursor:pointer;" data-id="' + v.id + '" data-name="' + v.name.replace(/"/g, '&quot;') + '">'
-                                    + '<span class="text-muted">[' + v.code + ']</span> ' + v.name + '</div>';
-                            }).join('');
-                        }
-                        dropdown.style.display = 'block';
-                    });
-            }, 250);
-        });
-
-        input.addEventListener('blur', function() {
-            setTimeout(function() { dropdown.style.display = 'none'; }, 200);
-        });
-
-        dropdown.addEventListener('mousedown', function(e) {
-            var opt = e.target.closest('.vendor-link-option');
-            if (!opt) return;
-            e.preventDefault();
-            linkVendor(row, opt.dataset.id, opt.dataset.name);
+        ErpSearchPick.attach(input, {
+            url: "{% url 'api_vendor_search' %}",
+            map: function (v) { return {code: v.name, also: v.code, name: '', id: v.id}; },
+            minLength: 1,
+            stay: true,
+            onPick: function (item) { linkVendor(row, item.id, item.code); }
         });
     });
 

@@ -194,12 +194,9 @@
                         <div class="col-12" id="createOrgField" style="display: none;">
                             <label class="form-label small fw-bold">소속 조직 (협력사)</label>
                             <div class="input-group">
-                                <input type="text" id="createOrgName" class="form-control" placeholder="협력사 검색..." readonly>
+                                <input type="text" id="createOrgName" class="form-control" placeholder="협력사명 입력">
                                 <input type="hidden" name="org_id" id="createOrgId">
-                                <button type="button" class="btn btn-outline-secondary" onclick="openOrgSearchModal('create')">
-                                    <i class="bi bi-search"></i>
-                                </button>
-                                <button type="button" class="btn btn-outline-danger" onclick="clearOrg('create')" title="초기화">
+                                <button type="button" class="btn btn-outline-danger" onclick="clearOrg('create')" title="초기화" tabindex="-1">
                                     <i class="bi bi-x-lg"></i>
                                 </button>
                             </div>
@@ -264,12 +261,9 @@
                         <div class="col-12" id="editOrgField" style="display: none;">
                             <label class="form-label small fw-bold">소속 조직 (협력사)</label>
                             <div class="input-group">
-                                <input type="text" id="editOrgName" class="form-control" placeholder="협력사 검색..." readonly>
+                                <input type="text" id="editOrgName" class="form-control" placeholder="협력사명 입력">
                                 <input type="hidden" name="org_id" id="editOrgId">
-                                <button type="button" class="btn btn-outline-secondary" onclick="openOrgSearchModal('edit')">
-                                    <i class="bi bi-search"></i>
-                                </button>
-                                <button type="button" class="btn btn-outline-danger" onclick="clearOrg('edit')" title="초기화">
+                                <button type="button" class="btn btn-outline-danger" onclick="clearOrg('edit')" title="초기화" tabindex="-1">
                                     <i class="bi bi-x-lg"></i>
                                 </button>
                             </div>
@@ -314,45 +308,18 @@
     </div>
 </div>
 
-<!-- 협력사 검색 모달 -->
-<div class="modal fade" id="orgSearchModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header bg-info text-white">
-                <h5 class="modal-title fw-bold"><i class="bi bi-search me-2"></i>협력사 검색</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <div class="input-group mb-3">
-                    <input type="text" id="orgSearchInput" class="form-control" placeholder="협력사명 입력..." autofocus>
-                    <button type="button" class="btn btn-dark" onclick="searchOrganization()">
-                        <i class="bi bi-search me-1"></i>검색
-                    </button>
-                </div>
-                <div id="orgSearchResults" style="max-height: 400px; overflow-y: auto;">
-                    <div class="text-center text-muted py-5">
-                        <i class="bi bi-building fs-1 d-block mb-2"></i>
-                        협력사명을 입력하고 검색하세요
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
+{% include "_search_pick_script.html" %}
 
 <script>
-let currentSearchTarget = 'create'; // 'create' or 'edit'
-let orgSearchModal = null;
-
-document.addEventListener('DOMContentLoaded', function() {
-    orgSearchModal = new bootstrap.Modal(document.getElementById('orgSearchModal'));
-
-    // Enter 키로 검색
-    document.getElementById('orgSearchInput').addEventListener('keypress', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            searchOrganization();
-        }
+const orgPicks = {};
+['create', 'edit'].forEach(function (mode) {
+    orgPicks[mode] = ErpSearchPick.choose(document.getElementById(mode + 'OrgName'), {
+        hidden: document.getElementById(mode + 'OrgId'),
+        url: "{% url 'api_organization_search' %}",
+        map: function (row) { return {code: row.name, name: '', id: row.id}; },
+        minLength: 1,
+        emptyText: '찾는 협력사가 없습니다',
+        message: '소속 협력사를 목록에서 골라 주세요.'
     });
 });
 
@@ -362,80 +329,8 @@ function toggleOrgField(mode) {
     orgField.style.display = (accountType === 'VENDOR') ? 'block' : 'none';
 }
 
-function openOrgSearchModal(target) {
-    currentSearchTarget = target;
-    document.getElementById('orgSearchInput').value = '';
-    document.getElementById('orgSearchResults').innerHTML = `
-        <div class="text-center text-muted py-5">
-            <i class="bi bi-building fs-1 d-block mb-2"></i>
-            협력사명을 입력하고 검색하세요
-        </div>
-    `;
-    orgSearchModal.show();
-    setTimeout(() => document.getElementById('orgSearchInput').focus(), 300);
-}
-
-function searchOrganization() {
-    const query = document.getElementById('orgSearchInput').value.trim();
-    if (query.length < 1) {
-        alert('검색어를 입력해주세요.');
-        return;
-    }
-
-    document.getElementById('orgSearchResults').innerHTML = `
-        <div class="text-center py-4">
-            <div class="spinner-border text-primary" role="status"></div>
-            <div class="mt-2">검색 중...</div>
-        </div>
-    `;
-
-    fetch(`/api/organizations/search/?q=${encodeURIComponent(query)}`)
-        .then(response => response.json())
-        .then(data => {
-            const results = data.results;
-            if (results.length === 0) {
-                document.getElementById('orgSearchResults').innerHTML = `
-                    <div class="text-center text-muted py-5">
-                        <i class="bi bi-inbox fs-1 d-block mb-2"></i>
-                        검색 결과가 없습니다.
-                    </div>
-                `;
-                return;
-            }
-
-            let html = '<div class="list-group">';
-            results.forEach(org => {
-                html += `
-                    <button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                            onclick="selectOrganization(${org.id}, '${org.name.replace(/'/g, "\\'")}')">
-                        <div>
-                            <i class="bi bi-building me-2 text-primary"></i>
-                            <span class="fw-bold">${org.name}</span>
-                        </div>
-                        <i class="bi bi-check-circle text-success"></i>
-                    </button>
-                `;
-            });
-            html += '</div>';
-            document.getElementById('orgSearchResults').innerHTML = html;
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            document.getElementById('orgSearchResults').innerHTML = `
-                <div class="alert alert-danger">검색 중 오류가 발생했습니다.</div>
-            `;
-        });
-}
-
-function selectOrganization(orgId, orgName) {
-    document.getElementById(currentSearchTarget + 'OrgId').value = orgId;
-    document.getElementById(currentSearchTarget + 'OrgName').value = orgName;
-    orgSearchModal.hide();
-}
-
 function clearOrg(target) {
-    document.getElementById(target + 'OrgId').value = '';
-    document.getElementById(target + 'OrgName').value = '';
+    orgPicks[target].clear();
 }
 
 function openEditModal(userId, username, displayName, department, role, accountType, orgId, orgName) {
@@ -445,8 +340,7 @@ function openEditModal(userId, username, displayName, department, role, accountT
     document.getElementById('editDepartment').value = department;
     document.getElementById('editRole').value = role;
     document.getElementById('editAccountType').value = accountType;
-    document.getElementById('editOrgId').value = orgId || '';
-    document.getElementById('editOrgName').value = orgName || '';
+    orgPicks.edit.set(orgName || '', orgId || '');
     toggleOrgField('edit');
     new bootstrap.Modal(document.getElementById('userEditModal')).show();
 }

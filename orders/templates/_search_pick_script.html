@@ -57,7 +57,7 @@
 
     /* attach(입력 칸, 설정)
        설정.items     화면에 이미 있는 목록에서 찾을 때: [{code, name, also}, ...]  (code = 칸에 들어갈 값, also = 함께 찾을 다른 코드)
-       설정.url       서버에 물어 찾을 때의 주소. 답은 {results: [...]} 모양이어야 한다
+       설정.url       서버에 물어 찾을 때의 주소. 답은 {results: [...]} 모양이어야 한다 (목록이 다른 이름으로 오면 설정.listKey에 그 이름)
        설정.map       서버가 준 한 줄을 {code, name, also}로 바꾸는 함수 (없으면 part_no·part_name을 쓴다)
        설정.minLength 몇 글자부터 찾을지 (기본: 화면 목록 1, 서버 2)
        설정.emptyText 찾은 것이 없을 때 보일 글
@@ -166,7 +166,7 @@
                 .then(function (response) { return response.json(); })
                 .then(function (data) {
                     if (mine !== asked) { return; }             // 그 사이 글자가 바뀌었으면 늦게 온 답은 버린다
-                    var list = ranked(((data && data.results) || []).map(map), text, true);
+                    var list = ranked(((data && data[options.listKey || 'results']) || []).map(map), text, true);
                     var how = wanted;
                     wanted = null;
                     if (how && list.length) { pick(list[0], how); if (!options.stay) { moveOn(); } return; }   // Tab·Enter를 먼저 눌러 둔 경우
@@ -246,7 +246,56 @@
         window.addEventListener('resize', place);
         window.addEventListener('scroll', function (event) { if (event.target !== menu) { place(); } }, true);
 
-        return {close: close};
+        return {close: close, remove: function () { close(); menu.remove(); }};   // remove: 칸을 지울 때 목록도 같이 없앤다
+    }
+
+    /* choose(입력 칸, 설정): 반드시 목록에서 골라야 하는 칸 (협력사·담당자처럼 고른 줄의 번호를 함께 보내는 칸).
+       attach 설정을 그대로 받고, 더해서
+       설정.hidden  고른 줄의 id를 넣어 둘 숨은 칸 (없어도 된다. map이 돌려주는 줄에 id가 있어야 한다)
+       설정.onClear 고른 것이 풀렸을 때(글자를 고치거나 지웠을 때) 부를 함수
+       설정.message 고르지 않은 글자가 남은 채 저장하려 할 때 보일 글
+       고른 뒤 글자를 고치면 숨은 칸을 비우고, 고르지 않은 글자가 남아 있으면 그 칸이 든 양식의 저장을 막는다.
+       돌려주는 것: set(글자, id) = 화면이 직접 값을 넣을 때, clear() = 비울 때, picked() = 지금 고른 글자 */
+    function choose(input, options) {
+        options = options || {};
+        var hidden = options.hidden || null;
+        var picked = input.value.trim();                        // 고쳐 쓰는 화면에서 이미 들어 있는 값은 고른 것으로 본다
+        var settings = {};
+        Object.keys(options).forEach(function (key) { settings[key] = options[key]; });
+        settings.onPick = function (item, how) {
+            picked = String(item.code).trim();
+            if (hidden) { hidden.value = (item.id === undefined || item.id === null) ? '' : item.id; }
+            if (options.onPick) { options.onPick(item, how); }
+        };
+        attach(input, settings);
+        function drop() {
+            var had = picked || (hidden && hidden.value);
+            picked = '';
+            if (hidden) { hidden.value = ''; }
+            if (had && options.onClear) { options.onClear(); }
+        }
+        input.addEventListener('input', function () {
+            if (input.value.trim() !== picked) { drop(); }
+        });
+        if (input.form) {
+            input.form.addEventListener('submit', function (event) {
+                var text = input.value.trim();
+                if (!text || text === picked || !input.getClientRects().length) { return; }   // 숨겨 둔 칸은 따지지 않는다
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                alert(options.message || '목록에서 골라 주세요.');
+                input.focus();
+            }, true);
+        }
+        return {
+            set: function (text, id) {
+                input.value = text || '';
+                picked = input.value.trim();
+                if (hidden) { hidden.value = (id === undefined || id === null) ? '' : id; }
+            },
+            clear: function () { input.value = ''; drop(); },
+            picked: function () { return picked; }
+        };
     }
 
     function attachMarked() {                                   // data-search-pick 표시가 있는 칸에 붙인다
@@ -269,7 +318,7 @@
         });
     }
 
-    window.ErpSearchPick = {attach: attach, ranked: ranked};
+    window.ErpSearchPick = {attach: attach, choose: choose, ranked: ranked};
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', attachMarked); } else { attachMarked(); }
 })();
 </script>

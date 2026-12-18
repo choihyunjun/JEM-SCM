@@ -5,7 +5,7 @@
 import json
 
 from django.contrib.auth.models import User
-from django.template.loader import render_to_string
+from django.template.loader import get_template, render_to_string
 from django.test import TestCase
 from django.urls import reverse
 
@@ -34,6 +34,53 @@ class SearchPickTests(TestCase):
         self.assertContains(response, 'url: "%s"' % reverse('material:api_part_search'))
         self.assertNotContains(response, 'partSearchDropdown')                  # 화면에 따로 만들어 둔 옛 목록은 남기지 않는다
         self.assertNotContains(response, 'selectPart(')
+
+    def test_process_tag_form_part_field_uses_the_shared_search(self):
+        response = self.client.get(reverse('material:process_tag_form'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'window.ErpSearchPick = {attach: attach', count=1)
+        self.assertContains(response, 'ErpSearchPick.attach(selectedPartNo')
+        self.assertContains(response, 'url: "%s"' % reverse('material:api_part_search'))
+        for gone in ('partSearchModal', 'openPartSearchModal', 'selectPart('):   # 따로 뜨던 검색 창은 남기지 않는다
+            self.assertNotContains(response, gone)
+
+    def test_registration_screens_no_longer_open_their_own_search_popups(self):
+        # 2026-12-18: 협력사·품번·직원을 팝업 창이나 화면마다 따로 만든 목록으로 찾던 화면들을 공용 검색 기능으로 바꿨다.
+        gone = ('SearchModal', 'openVendorSearchModal', 'searchVendor(', 'searchParts(', 'searchEmployees(',
+                'searchOrganization(', 'searchAssignee(', 'autocomplete-list', 'vendor-link-dropdown', 'vl-dropdown',
+                'userSearchResults')
+        pages = [
+            ('qms:capa_create', 'api_organization_search'), ('qms:nc_create', 'api_organization_search'),
+            ('qms:isir_create', 'api_organization_search'), ('qms:rating_create', 'api_organization_search'),
+            ('qms:claim_create', 'api_part_search'), ('qms:m4_create', 'api_employee_search'),
+            ('user_manage', 'api_organization_search'), ('vendor_manage', 'vendor_search_users'),
+            ('admin_app:notification_manage', 'api_employee_search'), ('material:bom_calculate', None),
+        ]
+        for name, search in pages:
+            with self.subTest(page=name):
+                response = self.client.get(reverse(name))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, 'window.ErpSearchPick = {attach: attach', count=1)
+                if search:
+                    self.assertContains(response, 'url: "%s"' % reverse(search))
+                for word in gone:
+                    if name == 'admin_app:notification_manage' and word == 'SearchModal':
+                        continue                                                # 수신자 추가 창 자체는 그대로 둔다 (안의 검색만 바꿨다)
+                    self.assertNotContains(response, word)
+        # 띄우려면 자료가 있어야 하는 화면은 파일 내용으로 확인한다
+        for template in ('qms/nc_detail.html', 'order_upload.html'):
+            with self.subTest(template=template):
+                with open(get_template(template).origin.name, encoding='utf-8') as source:
+                    text = source.read()
+                self.assertIn('{% include "_search_pick_script.html" %}', text)
+                for word in gone:
+                    self.assertNotIn(word, text)
+
+    def test_user_search_for_vendor_link_answers_under_the_name_the_screen_reads(self):
+        User.objects.create(username='link-me', first_name='Kim')
+        found = json.loads(self.client.get(reverse('vendor_search_users'), {'q': 'link'}).content)
+        self.assertIn('link-me', [row['username'] for row in found['users']])    # 화면은 listKey: 'users'로 읽는다
+        self.assertTrue(all('id' in row for row in found['users']))
 
     def test_transfer_history_filter_box_is_marked_for_the_shared_search(self):
         response = self.client.get(reverse('material:transfer_history'))

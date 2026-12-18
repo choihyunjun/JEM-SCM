@@ -35,11 +35,8 @@
                 <div class="mb-3">
                     <label class="form-label">품번 검색 <span class="text-danger">*</span></label>
                     <div class="input-group">
-                        <input type="text" id="selectedPartNo" name="part_no" class="form-control form-control-lg" placeholder="품번을 검색하세요..." readonly required>
-                        <button type="button" class="btn btn-dark" onclick="openPartSearchModal()">
-                            <i class="bi bi-search"></i>
-                        </button>
-                        <button type="button" class="btn btn-outline-secondary" onclick="clearPart()" title="초기화">
+                        <input type="text" id="selectedPartNo" name="part_no" class="form-control form-control-lg" placeholder="품번 또는 품명" autocomplete="off" required>
+                        <button type="button" class="btn btn-outline-secondary" onclick="clearPart()" title="초기화" tabindex="-1">
                             <i class="bi bi-x-lg"></i>
                         </button>
                     </div>
@@ -47,7 +44,7 @@
 
                 <div class="mb-0">
                     <label class="form-label">선택된 품명</label>
-                    <input type="text" id="selectedPartName" name="part_name" class="form-control bg-light" readonly>
+                    <input type="text" id="selectedPartName" name="part_name" class="form-control bg-light" readonly tabindex="-1">
                 </div>
             </div>
         </div>
@@ -162,50 +159,14 @@
     </form>
 </div>
 
-<!-- 품번 검색 모달 -->
-<div class="modal fade" id="partSearchModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header" style="background:#2b2f36;">
-                <h5 class="modal-title fw-bold text-white"><i class="bi bi-search me-2"></i>품번 검색</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <div class="input-group mb-3">
-                    <input type="text" id="partSearchInput" class="form-control form-control-lg" placeholder="품번 또는 품명 입력..." autofocus>
-                    <button type="button" class="btn btn-dark btn-lg" onclick="searchPart()">
-                        <i class="bi bi-search me-1"></i>검색
-                    </button>
-                </div>
-                <div id="partSearchResults" style="max-height: 400px; overflow-y: auto;">
-                    <div class="text-center text-muted py-5">
-                        <i class="bi bi-box-seam fs-1 d-block mb-2"></i>
-                        품번 또는 품명을 입력하고 검색하세요
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
+{% include "_search_pick_script.html" %}
 <script>
 
-let partSearchModal = null;
 const selectedPartNo = document.getElementById('selectedPartNo');
 const selectedPartName = document.getElementById('selectedPartName');
 const lotInput = document.getElementById('lotInput');
 
 document.addEventListener('DOMContentLoaded', function() {
-    partSearchModal = new bootstrap.Modal(document.getElementById('partSearchModal'));
-
-    // 검색 입력창에서 Enter 키 처리
-    document.getElementById('partSearchInput').addEventListener('keypress', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            searchPart();
-        }
-    });
-
     // 페이지 로드 시 오늘 날짜를 LOT에 기본값으로
     const today = new Date();
     const yyyy = today.getFullYear();
@@ -214,91 +175,24 @@ document.addEventListener('DOMContentLoaded', function() {
     lotInput.value = yyyy + '-' + mm + '-' + dd;
 });
 
-// 모달 열기
-function openPartSearchModal() {
-    document.getElementById('partSearchInput').value = '';
-    document.getElementById('partSearchResults').innerHTML = `
-        <div class="text-center text-muted py-5">
-            <i class="bi bi-box-seam fs-1 d-block mb-2"></i>
-            품번 또는 품명을 입력하고 검색하세요
-        </div>
-    `;
-    partSearchModal.show();
-    setTimeout(() => document.getElementById('partSearchInput').focus(), 300);
-}
-
-// 품번 검색 (AJAX)
-function searchPart() {
-    const query = document.getElementById('partSearchInput').value.trim();
-
-    if (query.length < 2) {
-        alert('검색어를 2자 이상 입력해주세요.');
-        return;
-    }
-
-    document.getElementById('partSearchResults').innerHTML = `
-        <div class="text-center py-4">
-            <div class="spinner-border text-primary" role="status"></div>
-            <div class="mt-2">검색 중...</div>
-        </div>
-    `;
-
-    fetch('{% url "material:api_part_search" %}?q=' + encodeURIComponent(query))
-        .then(r => r.json())
-        .then(data => {
-            const results = data.results || [];
-            if (results.length === 0) {
-                document.getElementById('partSearchResults').innerHTML = `
-                    <div class="text-center text-muted py-5">
-                        <i class="bi bi-inbox fs-1 d-block mb-2"></i>
-                        검색 결과가 없습니다.
-                    </div>
-                `;
-                return;
-            }
-
-            let html = '<div class="list-group">';
-            results.forEach(part => {
-                html += `
-                    <button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-3"
-                            onclick="selectPart('${part.part_no.replace(/'/g, "\\'")}', '${part.part_name.replace(/'/g, "\\'")}')">
-                        <div>
-                            <div class="fw-bold text-primary">${part.part_no}</div>
-                            <div class="small text-muted">${part.part_name}</div>
-                        </div>
-                        <i class="bi bi-check-circle text-success fs-5"></i>
-                    </button>
-                `;
-            });
-            html += '</div>';
-
-            if (results.length >= 30) {
-                html += '<div class="text-center text-muted py-2 small">검색 결과가 많습니다. 더 구체적인 검색어를 입력하세요.</div>';
-            }
-
-            document.getElementById('partSearchResults').innerHTML = html;
-        })
-        .catch(() => {
-            document.getElementById('partSearchResults').innerHTML = `
-                <div class="text-center text-danger py-4">검색 중 오류가 발생했습니다.</div>
-            `;
-        });
-}
-
-// 품목 선택
-function selectPart(partNo, partName) {
-    selectedPartNo.value = partNo;
-    selectedPartName.value = partName;
-    partSearchModal.hide();
-
-    // 다음 입력으로 포커스 이동
-    document.querySelector('input[name="quantity"]').focus();
-}
+// 품번 검색 (공용 검색 기능): 두 글자부터 목록이 뜨고, Tab·Enter로 맨 위(또는 화살표로 고른) 품번이 들어간다
+let pickedPartNo = '';
+ErpSearchPick.attach(selectedPartNo, {
+    url: "{% url 'material:api_part_search' %}",
+    map: function (row) { return {code: row.part_no, name: row.part_name}; },
+    onPick: function (item) { pickedPartNo = item.code; selectedPartName.value = item.name || ''; }
+});
+// 고른 뒤에 품번을 다시 고치면 품명을 비운다 (목록에서 고른 품번만 발행한다)
+selectedPartNo.addEventListener('input', function () {
+    if (selectedPartNo.value.trim() !== pickedPartNo) { pickedPartNo = ''; selectedPartName.value = ''; }
+});
 
 // 품번 초기화
 function clearPart() {
+    pickedPartNo = '';
     selectedPartNo.value = '';
     selectedPartName.value = '';
+    selectedPartNo.focus();
 }
 
 // LOT 입력 포맷팅
@@ -333,6 +227,7 @@ function toggleSerial() {
 
 // 폼 초기화
 function resetForm() {
+    pickedPartNo = '';
     selectedPartNo.value = '';
     selectedPartName.value = '';
 
@@ -346,10 +241,10 @@ function resetForm() {
 
 // 폼 제출 검증
 document.querySelector('form').addEventListener('submit', function(e) {
-    if (!selectedPartNo.value) {
+    if (!selectedPartNo.value.trim() || selectedPartNo.value.trim() !== pickedPartNo) {
         e.preventDefault();
-        alert('품번을 선택해주세요!');
-        openPartSearchModal();
+        alert('품번을 목록에서 골라 주세요.');
+        selectedPartNo.focus();
         return false;
     }
 });

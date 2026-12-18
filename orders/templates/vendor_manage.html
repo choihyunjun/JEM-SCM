@@ -187,12 +187,8 @@
                 <input type="hidden" id="linkUserId" name="user_id" value="">
                 <div class="modal-body">
                     <p><strong id="linkVendorName"></strong>에 연결할 사용자를 선택하세요.</p>
-                    <div class="position-relative">
-                        <input type="text" id="userSearchInput" class="form-control"
-                               placeholder="사용자명 검색..." autocomplete="off">
-                        <div id="userSearchResults" class="list-group position-absolute w-100 shadow"
-                             style="z-index: 1000; max-height: 200px; overflow-y: auto; display: none;"></div>
-                    </div>
+                    <input type="text" id="userSearchInput" class="form-control"
+                           placeholder="아이디 또는 이름" autocomplete="off">
                     <div id="selectedUserDisplay" class="mt-2" style="display: none;">
                         <span class="badge bg-primary fs-6 px-3 py-2">
                             <span id="selectedUserName"></span>
@@ -210,6 +206,7 @@
     </div>
 </div>
 
+{% include "_search_pick_script.html" %}
 <script>
 function openEditModal(vendorId) {
     fetch(`{% url 'vendor_detail' 0 %}`.replace('0', vendorId))
@@ -249,7 +246,6 @@ function openLinkUserModal(vendorId, vendorName) {
     // 초기화
     clearSelectedUser();
     document.getElementById('userSearchInput').value = '';
-    document.getElementById('userSearchResults').style.display = 'none';
     new bootstrap.Modal(document.getElementById('linkUserModal')).show();
 }
 
@@ -267,40 +263,14 @@ function unlinkUser(vendorId, vendorName) {
     }
 }
 
-// 사용자 검색 기능
-let searchTimeout = null;
-const userSearchInput = document.getElementById('userSearchInput');
-const userSearchResults = document.getElementById('userSearchResults');
-
-userSearchInput.addEventListener('input', function() {
-    clearTimeout(searchTimeout);
-    const query = this.value.trim();
-
-    if (query.length < 1) {
-        userSearchResults.style.display = 'none';
-        return;
-    }
-
-    searchTimeout = setTimeout(() => {
-        fetch(`/vendor/search-users/?q=${encodeURIComponent(query)}`)
-            .then(response => response.json())
-            .then(data => {
-                userSearchResults.innerHTML = '';
-                if (data.users.length === 0) {
-                    userSearchResults.innerHTML = '<div class="list-group-item text-muted">검색 결과가 없습니다</div>';
-                } else {
-                    data.users.forEach(user => {
-                        const item = document.createElement('button');
-                        item.type = 'button';
-                        item.className = 'list-group-item list-group-item-action';
-                        item.innerHTML = `<strong>${user.username}</strong>${user.name ? ' (' + user.name + ')' : ''}`;
-                        item.onclick = () => selectUser(user.id, user.username, user.name);
-                        userSearchResults.appendChild(item);
-                    });
-                }
-                userSearchResults.style.display = 'block';
-            });
-    }, 300);
+// 사용자 검색
+ErpSearchPick.attach(document.getElementById('userSearchInput'), {
+    url: "{% url 'vendor_search_users' %}",
+    listKey: 'users',
+    map: function (user) { return {code: user.username, name: user.name || '', id: user.id}; },
+    minLength: 1,
+    stay: true,
+    onPick: function (item) { selectUser(item.id, item.code, item.name); }
 });
 
 function selectUser(userId, username, name) {
@@ -308,7 +278,6 @@ function selectUser(userId, username, name) {
     document.getElementById('selectedUserName').textContent = username + (name ? ' (' + name + ')' : '');
     document.getElementById('selectedUserDisplay').style.display = 'block';
     document.getElementById('userSearchInput').style.display = 'none';
-    document.getElementById('userSearchResults').style.display = 'none';
     document.getElementById('linkUserSubmitBtn').disabled = false;
 }
 
@@ -319,12 +288,5 @@ function clearSelectedUser() {
     document.getElementById('userSearchInput').value = '';
     document.getElementById('linkUserSubmitBtn').disabled = true;
 }
-
-// 외부 클릭 시 검색 결과 닫기
-document.addEventListener('click', function(e) {
-    if (!userSearchInput.contains(e.target) && !userSearchResults.contains(e.target)) {
-        userSearchResults.style.display = 'none';
-    }
-});
 </script>
 {% endblock %}

@@ -67,15 +67,13 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <input type="text" class="form-control form-control-sm mb-2" id="empSearchInput" placeholder="이름 또는 부서명 검색..." autofocus>
-                <div id="empSearchResults" style="max-height:350px;overflow-y:auto;">
-                    <div class="text-center text-muted py-3">이름 또는 부서명으로 검색하세요</div>
-                </div>
+                <input type="text" class="form-control form-control-sm mb-2" id="empSearchInput" placeholder="이름 또는 부서명">
             </div>
         </div>
     </div>
 </div>
 
+{% include "_search_pick_script.html" %}
 <style>
 .rule-card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 0.75rem; background: #fff; transition: box-shadow 0.2s; }
 .rule-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
@@ -188,34 +186,8 @@ function removeRecipientFromRule(ruleId, userId) {
 function openAddRecipient(ruleId) {
     currentEditRuleId = ruleId;
     document.getElementById('empSearchInput').value = '';
-    document.getElementById('empSearchResults').innerHTML = '<div class="text-center text-muted py-3">이름 또는 부서명으로 검색하세요</div>';
     new bootstrap.Modal(document.getElementById('recipientSearchModal')).show();
     setTimeout(() => document.getElementById('empSearchInput').focus(), 300);
-}
-
-function searchEmployees() {
-    var q = document.getElementById('empSearchInput').value.trim();
-    if (q.length < 1) return;
-    fetch('/api/employees/search/?q=' + encodeURIComponent(q))
-        .then(r => r.json())
-        .then(data => {
-            var results = data.results || [];
-            var container = document.getElementById('empSearchResults');
-            if (!results.length) {
-                container.innerHTML = '<div class="text-center text-muted py-3">검색 결과가 없습니다</div>';
-                return;
-            }
-            container.innerHTML = results.map(emp =>
-                `<button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                         onclick="addRecipientToRule(${emp.id}, '${escapeHtml(emp.label)}')">
-                    <div>
-                        ${emp.department ? `<span class="badge bg-secondary me-2">${escapeHtml(emp.department)}</span>` : ''}
-                        <span class="fw-bold">${escapeHtml(emp.display_name)}</span>
-                    </div>
-                    <span class="badge bg-primary">추가</span>
-                </button>`
-            ).join('');
-        });
 }
 
 function addRecipientToRule(userId, label) {
@@ -273,8 +245,13 @@ function loadLogs() {
 }
 
 // 이벤트
-document.getElementById('empSearchInput').addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') { e.preventDefault(); searchEmployees(); }
+ErpSearchPick.attach(document.getElementById('empSearchInput'), {
+    url: "{% url 'api_employee_search' %}",
+    map: function (row) { return {code: row.label, name: '', id: row.id}; },
+    minLength: 1,
+    emptyText: '찾는 직원이 없습니다',
+    stay: true,
+    onPick: function (item) { addRecipientToRule(item.id, item.code); }
 });
 document.querySelector('a[href="#tabLogs"]').addEventListener('shown.bs.tab', loadLogs);
 loadRules();
