@@ -79,7 +79,7 @@
             <span class="text-muted small">제목·일시·참석자·안건을 적어 저장합니다. 회의록은 저장한 뒤 보기 화면에서 참석자가 함께 씁니다.</span>
         </div>
         <div class="d-flex gap-2">
-            {% if meeting.previous_id %}<a href="{% url 'material:meeting_detail' meeting.previous_id %}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>이전 회의록 보기</a>{% endif %}
+            {% if meeting.previous_id %}<a href="{% url 'material:meeting_detail' meeting.previous_id %}" target="_blank" rel="noopener" onclick="window.open(this.href, 'mtPrevious', 'width=1200,height=900,resizable=yes,scrollbars=yes'); return false;" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>이전 회의록 보기</a>{% endif %}
             <a href="{% if is_new %}{% url 'material:meeting_list' %}{% else %}{% url 'material:meeting_detail' meeting.pk %}{% endif %}" class="btn btn-outline-secondary btn-sm">돌아가기</a>
         </div>
     </div>
@@ -100,7 +100,7 @@
                     <label for="mtKind">양식</label>
                     <select name="kind" id="mtKind" class="form-select">
                         <option value="" {% if meeting.kind != 'PNL' %}selected{% endif %}>일반 회의</option>
-                        <option value="PNL" {% if meeting.kind == 'PNL' %}selected{% endif %}>손익거점회의</option>
+                        <option value="PNL" {% if meeting.kind == 'PNL' %}selected{% endif %}>경영점검회의</option>
                     </select>
                 </div>
                 <div class="col-md-4 mt-field">
@@ -348,7 +348,7 @@
     form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('.mr-card input')) e.preventDefault(); });   // 칸 안의 Enter가 저장으로 넘어가지 않게
     renderRows(JSON.parse(document.getElementById('mtRowsData').textContent));
 
-    // ── 양식: 손익거점회의일 때만 거점·손익 대상 기간 칸이 보인다 ──
+    // ── 양식: 경영점검회의일 때만 거점·손익 대상 기간 칸이 보인다 ──
     const kindBox = document.getElementById('mtKind');
     function kindPaint() { form.classList.toggle('is-pnl', kindBox.value === 'PNL'); }
     kindBox.addEventListener('change', kindPaint);

@@ -1,0 +1,44 @@
+{% comment %}
+회의록 함께 쓰기. _meeting_editor.html 다음에 넣는다. 화면에 #mdWriter(누가 쓰는 중인지)와 #mdDone([작성 완료] 단추)이 있어야 한다.
+MeetingMinutes({ rev, post(data) → Promise(받은 내용 | null), after(받은 내용), blocked() → 지금 쓰면 안 되는지 })
+한 번에 한 사람만 쓴다. 쓰는 동안 1초쯤마다 저장하고, [작성 완료]를 누르거나 한동안 안 치면 다음 사람에게 넘어간다.
+{% endcomment %}
+<script>
+window.MeetingMinutes = function (opt) {
+    const editor = window.MeetingEditor, writerBox = document.getElementById('mdWriter'), doneBtn = document.getElementById('mdDone');
+    let rev = opt.rev, dirty = false, timer = null, writing = false, lastTyped = 0, last = { rev: opt.rev, writer: '', mine: false };
+    function send() {
+        clearTimeout(timer); timer = null;
+        if (!dirty) return Promise.resolve();
+        dirty = false;
+        return opt.post({ what: 'body', html: editor.html() }).then(state => {
+            if (!state || !state.body) { dirty = true; return; }
+            if (state.ok) rev = state.body.rev;
+            else writing = false;                                   // 다른 사람이 먼저 쓰기 시작했다: 그 사람 글을 받아 그린다
+            opt.after(state);
+        });
+    }
+    function finish() {                                             // [작성 완료]: 마지막 글을 저장하고 차례를 넘긴다
+        send().then(() => {
+            writing = false;
+            return opt.post({ what: 'body_release' });
+        }).then(state => { if (state && state.body) opt.after(state); else apply(Object.assign({}, last, { mine: false, html: undefined })); });
+    }
+    function apply(body) {
+        if (writing && Date.now() - lastTyped > 15000 && !dirty) writing = false;     // 한동안 안 쳤으면 차례를 놓은 것으로 본다
+        const other = !!(body.writer && !body.mine), mine = !other && (writing || body.mine);
+        if (!writing && !dirty && body.html !== undefined && body.rev !== rev) { editor.set(body.html); rev = body.rev; }
+        last = { rev: body.rev, writer: body.writer, mine: body.mine };
+        editor.lock(other || !!(opt.blocked && opt.blocked()));
+        writerBox.textContent = other ? body.writer + ' 님이 작성 중입니다' : mine ? '작성 중' : '';
+        doneBtn.classList.toggle('d-none', !mine);
+    }
+    editor.onChange(() => {
+        dirty = true; writing = true; lastTyped = Date.now();
+        writerBox.textContent = '작성 중'; doneBtn.classList.remove('d-none');
+        if (!timer) timer = setTimeout(send, 900);
+    });
+    doneBtn.addEventListener('click', finish);
+    return { apply: apply, send: send, refresh() { apply(Object.assign({}, last, { html: undefined })); }, rev() { return rev; }, busy() { return dirty; } };
+};
+</script>

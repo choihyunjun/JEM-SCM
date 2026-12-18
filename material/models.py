@@ -2106,8 +2106,8 @@ class CustomerShipListEvent(models.Model):
 
 class Meeting(models.Model):
     """[업무포털] 회의: 소집(주제·안건을 먼저 배포) → 사전 의견 → 회의록 작성 → 인쇄."""
-    STATUS_CHOICES = [('PLANNED', '소집'), ('DONE', '회의록 완료')]
-    KIND_CHOICES = [('', '일반 회의'), ('PNL', '손익거점회의')]
+    STATUS_CHOICES = [('PLANNED', '소집'), ('DONE', '회의록 완료'), ('CLOSED', '종결')]
+    KIND_CHOICES = [('', '일반 회의'), ('PNL', '경영점검회의')]
 
     title = models.CharField("회의 제목", max_length=120)
     kind = models.CharField("양식", max_length=10, blank=True, choices=KIND_CHOICES)
@@ -2119,6 +2119,8 @@ class Meeting(models.Model):
     # 회의록은 한 번에 한 사람만 쓴다: 지금 쓰는 사람과 마지막으로 고친 시각, 고칠 때마다 올라가는 번호. material/meeting_live.py
     body_writer = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="회의록 쓰는 사람")
     body_writer_at = models.DateTimeField("회의록 쓰는 중", null=True, blank=True)
+    body_writer_key = models.CharField("회의록 쓰는 사람 표", max_length=48, blank=True)     # 직원은 'u번호', 비회원은 'g'+접속 표
+    body_writer_name = models.CharField("회의록 쓰는 사람 이름", max_length=60, blank=True)
     body_rev = models.PositiveIntegerField("회의록 번호", default=0)
     meeting_at = models.DateTimeField("회의 일시", null=True, blank=True)
     place = models.CharField("장소", max_length=80, blank=True)

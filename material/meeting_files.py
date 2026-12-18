@@ -45,7 +45,9 @@ def clean_name(name):
 
 
 def can_delete(user, item):
-    return bool(user.is_authenticated and (user.is_superuser or item.uploaded_by_id == user.pk or item.meeting.author_id == user.pk))
+    if not user.is_authenticated or (item.meeting.status == 'CLOSED' and not user.is_superuser):
+        return False
+    return bool(user.is_superuser or item.uploaded_by_id == user.pk or item.meeting.author_id == user.pk)
 
 
 def file_rows(meeting, user=None, guest_key=''):
@@ -131,7 +133,9 @@ def _upload(request, pk):
     if blocked:
         return blocked
     uploads = request.FILES.getlist('files')
-    if not uploads:
+    if meeting.status == 'CLOSED' and not request.user.is_superuser:
+        messages.error(request, '종결한 회의에는 첨부를 올릴 수 없습니다.')
+    elif not uploads:
         messages.error(request, '올릴 파일을 골라 주세요.')
     else:
         added, errors = add_files(meeting, uploads, request.user)

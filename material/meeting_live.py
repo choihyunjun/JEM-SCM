@@ -3,7 +3,9 @@
 - 화면은 몇 초마다 live()로 지금 내용을 받아, 자기가 붙잡고 있지 않은 칸을 바꿔 그린다.
 - 칸 하나를 고칠 때마다 live_save()로 그 칸만 보낸다(안건 추진 현황의 칸, 손익 숫자 한 칸, 다음 회의 보고 안건 목록).
 - 회의록은 통짜 글이라 한 번에 한 사람만 쓴다. 쓰는 사람이 WRITER_SECONDS 동안 고치지 않거나 칸을 떠나면 다음 사람이 이어 쓴다.
-- 작성자가 [회의록 확정]을 누르면(상태 '회의록 완료') 아무도 고칠 수 없다. 작성자가 확정을 풀면 다시 고칠 수 있다.
+  쓰는 사람은 [작성 완료]로 차례를 넘긴다. 비회원 링크로 들어온 사람도 회의록은 쓴다(material/meeting_guest.py).
+- 소집자가 [회의록 확정]을 누르면(상태 '회의록 완료') 아무도 고칠 수 없다. 소집자가 확정을 풀면 다시 고칠 수 있다.
+- 확정한 회의를 소집자가 [회의 종결]하면(상태 '종결') 관리자만 종결을 풀 수 있다.
 """
 import json
 from datetime import datetime, timedelta
@@ -23,22 +25,25 @@ WRITER_SECONDS = 20
 TOPIC_TEXTS = ('plan', 'progress', 'next_plan')
 
 
+def user_key(user):
+    return f'u{user.pk}'
+
+
 def writer_of(meeting):
-    """지금 회의록을 쓰고 있는 사람. 없거나 시간이 지났으면 None."""
-    if meeting.body_writer_id and meeting.body_writer_at and meeting.body_writer_at >= timezone.now() - timedelta(seconds=WRITER_SECONDS):
-        return meeting.body_writer
-    return None
+    """지금 회의록을 쓰고 있는 사람의 (표, 이름). 없거나 시간이 지났으면 ('', '')."""
+    if meeting.body_writer_key and meeting.body_writer_at and meeting.body_writer_at >= timezone.now() - timedelta(seconds=WRITER_SECONDS):
+        return meeting.body_writer_key, meeting.body_writer_name
+    return '', ''
 
 
-def state(request, meeting, have_rev=None):
-    """화면이 받아 가는 지금 내용. have_rev가 지금 회의록 번호와 같으면 회의록 글은 빼고 보낸다."""
-    from .meetings import person_name
-    writer = writer_of(meeting)
-    body = {'rev': meeting.body_rev, 'writer': person_name(writer) if writer else '', 'mine': bool(writer and writer.pk == request.user.pk)}
+def state(meeting, key, have_rev=None, shown=None):
+    """화면이 받아 가는 지금 내용. have_rev가 지금 회의록 번호와 같으면 회의록 글은 빼고 보낸다. shown은 회의록 글을 보여 줄 모양으로 바꾸는 함수."""
+    writer_key, writer_name = writer_of(meeting)
+    body = {'rev': meeting.body_rev, 'writer': writer_name, 'mine': bool(writer_key and writer_key == key)}
     if have_rev != meeting.body_rev:
-        body['html'] = meeting.body
+        body['html'] = shown(meeting.body) if shown else meeting.body
     return {
-        'locked': meeting.status == 'DONE',
+        'locked': meeting.status != 'PLANNED',
         'topics': [{'id': t.pk, 'plan': t.plan, 'progress': t.progress, 'next_plan': t.next_plan, 'owner': t.owner, 'status': t.status,
                     'due_date': t.due_date.isoformat() if t.due_date else '',
                     'by': f'{t.reported_by} · {timezone.localtime(t.reported_at):%m/%d %H:%M}' if t.reported_at else ''}
@@ -55,14 +60,33 @@ def _rev(request):
 
 
 def _live(request, meeting):
-    return JsonResponse(state(request, meeting, _rev(request)))
+    return JsonResponse(state(meeting, user_key(request.user), _rev(request)))
 
 
-def _take_body(meeting, user):
+def _take_body(meeting, key, name, user=None):
     """회의록을 쓸 차례를 잡는다. 다른 사람이 쓰고 있으면 False."""
-    free = Q(body_writer__isnull=True) | Q(body_writer=user) | Q(body_writer_at__isnull=True) | Q(
+    free = Q(body_writer_key='') | Q(body_writer_key=key) | Q(body_writer_at__isnull=True) | Q(
         body_writer_at__lt=timezone.now() - timedelta(seconds=WRITER_SECONDS))
-    return bool(Meeting.objects.filter(pk=meeting.pk).filter(free).update(body_writer=user, body_writer_at=timezone.now()))
+    return bool(Meeting.objects.filter(pk=meeting.pk).filter(free).update(
+        body_writer=user, body_writer_key=key, body_writer_name=name[:60], body_writer_at=timezone.now()))
+
+
+def save_body(meeting, key, name, html, user=None):
+    """차례를 잡고 회의록을 저장한다. 다른 사람이 쓰는 중이면 False."""
+    from .meetings import body_image_ids, clean_html
+    if not _take_body(meeting, key, name, user):
+        return False
+    body = clean_html(html)
+    Meeting.objects.filter(pk=meeting.pk).update(body=body, body_rev=F('body_rev') + 1, updated_at=timezone.now())
+    if user:
+        MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True, uploaded_by=user).update(meeting=meeting)
+    return True
+
+
+def release_body(meeting, key):
+    """[작성 완료]: 다음 사람이 바로 쓸 수 있게 차례를 놓는다."""
+    Meeting.objects.filter(pk=meeting.pk, body_writer_key=key).update(body_writer=None, body_writer_at=None, body_writer_key='', body_writer_name='')
+    return True
 
 
 def _save_topic(request, meeting):
@@ -106,20 +130,10 @@ def _save_followups(request, meeting):
     return True
 
 
-def _save_body(request, meeting):
-    from .meetings import body_image_ids, clean_html
-    if not _take_body(meeting, request.user):
-        return False
-    body = clean_html(request.POST.get('html', ''))
-    Meeting.objects.filter(pk=meeting.pk).update(body=body, body_rev=F('body_rev') + 1, updated_at=timezone.now())
-    MeetingImage.objects.filter(pk__in=body_image_ids(body), meeting__isnull=True, uploaded_by=request.user).update(meeting=meeting)
-    return True
-
-
 @require_POST
 def _live_save(request, meeting):
     if not meeting_format.can_report(request.user, meeting):
-        return JsonResponse({'ok': False, **state(request, meeting)}, status=403)
+        return JsonResponse({'ok': False, **state(meeting, user_key(request.user))}, status=403)
     what = request.POST.get('what', '')
     try:
         if what == 'topic':
@@ -129,27 +143,40 @@ def _live_save(request, meeting):
         elif what == 'followups':
             done = _save_followups(request, meeting)
         elif what == 'body':
-            done = _save_body(request, meeting)
-        elif what == 'body_release':                               # 칸을 떠났다: 다음 사람이 바로 쓸 수 있게 놓는다
-            done = bool(Meeting.objects.filter(pk=meeting.pk, body_writer=request.user).update(body_writer=None, body_writer_at=None)) or True
+            from .meetings import person_name
+            done = save_body(meeting, user_key(request.user), person_name(request.user), request.POST.get('html', ''), request.user)
+        elif what == 'body_release':
+            done = release_body(meeting, user_key(request.user))
         else:
             done = False
     except ValueError:
         done = False
-    meeting = Meeting.objects.select_related('body_writer', 'body_writer__profile').get(pk=meeting.pk)
+    meeting = Meeting.objects.get(pk=meeting.pk)
     # 방금 내가 보낸 회의록은 다시 받을 필요가 없다. 남이 쓰는 중이라 못 넣었으면 그 사람 글을 받아 간다
     have = meeting.body_rev if what == 'body' and done else _rev(request)
-    return JsonResponse({'ok': bool(done), **state(request, meeting, have)})
+    return JsonResponse({'ok': bool(done), **state(meeting, user_key(request.user), have)})
+
+
+# 상태 바꾸기: (지금 상태, 바꿀 상태, 관리자만, 알림 글)
+STEPS = {
+    'close': ('PLANNED', 'DONE', False, '회의록을 확정했습니다. 이제 아무도 고칠 수 없습니다.'),
+    'reopen': ('DONE', 'PLANNED', False, '확정을 풀었습니다. 참석자가 다시 고칠 수 있습니다.'),
+    'end': ('DONE', 'CLOSED', False, '회의를 종결했습니다. 관리자만 종결을 풀 수 있습니다.'),
+    'unend': ('CLOSED', 'DONE', True, '종결을 풀었습니다.'),
+}
 
 
 @require_POST
-def _close(request, meeting, done):
+def _step(request, meeting, step):
     from .meetings import can_manage
-    if not can_manage(request.user, meeting):
-        messages.error(request, '작성자만 회의록을 확정하거나 확정을 풀 수 있습니다.')
-    else:
-        Meeting.objects.filter(pk=meeting.pk).update(status='DONE' if done else 'PLANNED', body_writer=None, body_writer_at=None)
-        messages.success(request, '회의록을 확정했습니다. 이제 아무도 고칠 수 없습니다.' if done else '확정을 풀었습니다. 참석자가 다시 고칠 수 있습니다.')
+    before, after, admin_only, done_text = STEPS[step]
+    if admin_only and not request.user.is_superuser:
+        messages.error(request, '종결한 회의는 관리자만 되돌릴 수 있습니다.')
+    elif not can_manage(request.user, meeting):
+        messages.error(request, '소집자만 할 수 있습니다.')
+    elif Meeting.objects.filter(pk=meeting.pk, status=before).update(
+            status=after, body_writer=None, body_writer_at=None, body_writer_key='', body_writer_name=''):
+        messages.success(request, done_text)
     return redirect('material:meeting_detail', pk=meeting.pk)
 
 
@@ -162,5 +189,7 @@ def _viewers(view, **more):
 
 meeting_live = _viewers(_live)
 meeting_live_save = _viewers(_live_save)
-meeting_close = _viewers(_close, done=True)
-meeting_reopen = _viewers(_close, done=False)
+meeting_close = _viewers(_step, step='close')
+meeting_reopen = _viewers(_step, step='reopen')
+meeting_end = _viewers(_step, step='end')
+meeting_unend = _viewers(_step, step='unend')

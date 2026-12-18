@@ -46,20 +46,16 @@
         <div>
             <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none"><i class="bi bi-arrow-left me-1"></i>회의 관리</a>
             <div class="md-title mt-1">{{ meeting.title }}
-                {% if meeting.status == 'DONE' %}<span class="dtl-pill green align-middle ms-1">회의록 완료</span>{% else %}<span class="dtl-pill amber align-middle ms-1">소집</span>{% endif %}
-                {% if is_pnl %}<span class="dtl-pill slate align-middle ms-1">손익거점회의</span>{% endif %}
+                {% if meeting.status == 'CLOSED' %}<span class="dtl-pill slate align-middle ms-1">종결</span>{% elif meeting.status == 'DONE' %}<span class="dtl-pill green align-middle ms-1">회의록 완료</span>{% else %}<span class="dtl-pill amber align-middle ms-1">소집</span>{% endif %}
+                {% if is_pnl %}<span class="dtl-pill slate align-middle ms-1">경영점검회의</span>{% endif %}
             </div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
             {% if can_report %}<span class="small text-muted me-1" id="mdLive"></span>{% endif %}
-            {% if previous %}<a href="{% url 'material:meeting_detail' previous.pk %}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>이전 회의록 보기</a>{% endif %}
+            {% if previous %}<a href="{% url 'material:meeting_detail' previous.pk %}" target="_blank" rel="noopener" onclick="window.open(this.href, 'mtPrevious', 'width=1200,height=900,resizable=yes,scrollbars=yes'); return false;" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>이전 회의록 보기</a>{% endif %}
             {% if following %}<a href="{% url 'material:meeting_detail' following.pk %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-right me-1"></i>다음 회의 열기</a>
             {% elif can_manage %}
-            <form method="post" action="{% url 'material:meeting_next' meeting.pk %}"
-                  onsubmit="return confirm('다음 회의를 새로 만들까요?\n끝나지 않은 안건과 필수 보고 안건이 새 회의의 안건으로 들어갑니다.');">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-calendar-plus me-1"></i>다음 회의 소집</button>
-            </form>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#mdNext"><i class="bi bi-calendar-plus me-1"></i>다음 회의 소집</button>
             {% endif %}
             <a href="{% url 'material:meeting_print' meeting.pk %}" target="_blank" class="btn btn-outline-secondary btn-sm"><i class="bi bi-printer me-1"></i>인쇄 / PDF</a>
             {% if can_manage %}
@@ -68,32 +64,66 @@
                 {% csrf_token %}
                 <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-envelope me-1"></i>소집 메일 {% if meeting.invited_at %}다시 {% endif %}보내기</button>
             </form>
+            {% if meeting.status == 'PLANNED' %}
             <a href="{% url 'material:meeting_edit' meeting.pk %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-pencil me-1"></i>개요·안건 고치기</a>
-            {% if meeting.status == 'DONE' %}
+            <form method="post" action="{% url 'material:meeting_close' meeting.pk %}" onsubmit="return confirm('회의록을 확정할까요?\n확정하면 아무도 고칠 수 없습니다. (소집자는 나중에 확정을 풀 수 있습니다)');">
+                {% csrf_token %}
+                <button type="submit" class="dtl-btn-dark btn-sm"><i class="bi bi-lock me-1"></i>회의록 확정</button>
+            </form>
+            {% elif meeting.status == 'DONE' %}
             <form method="post" action="{% url 'material:meeting_reopen' meeting.pk %}" onsubmit="return confirm('확정을 풀까요? 참석자가 다시 고칠 수 있게 됩니다.');">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-unlock me-1"></i>확정 풀기</button>
             </form>
-            {% else %}
-            <form method="post" action="{% url 'material:meeting_close' meeting.pk %}" onsubmit="return confirm('회의록을 확정할까요?\n확정하면 아무도 고칠 수 없습니다. (작성자는 나중에 확정을 풀 수 있습니다)');">
+            <form method="post" action="{% url 'material:meeting_end' meeting.pk %}" onsubmit="return confirm('회의를 종결할까요?\n종결하면 관리자만 되돌릴 수 있습니다.');">
                 {% csrf_token %}
-                <button type="submit" class="dtl-btn-dark btn-sm"><i class="bi bi-lock me-1"></i>회의록 확정</button>
+                <button type="submit" class="dtl-btn-dark btn-sm"><i class="bi bi-check2-circle me-1"></i>회의 종결</button>
+            </form>
+            {% elif can_unend %}
+            <form method="post" action="{% url 'material:meeting_unend' meeting.pk %}" onsubmit="return confirm('종결을 풀까요?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-unlock me-1"></i>종결 풀기</button>
             </form>
             {% endif %}
+            {% if can_delete %}
             <form method="post" action="{% url 'material:meeting_delete' meeting.pk %}" onsubmit="return confirm('이 회의를 지울까요? 의견과 그림도 함께 지워지며 되돌릴 수 없습니다.');">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash me-1"></i>지우기</button>
             </form>
             {% endif %}
+            {% endif %}
         </div>
     </div>
+
+    {% if can_manage and not following %}
+    <div class="modal fade" id="mdNext" tabindex="-1" aria-labelledby="mdNextTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form method="post" action="{% url 'material:meeting_next' meeting.pk %}" class="modal-content">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h5 class="modal-title fs-6 fw-bold" id="mdNextTitle">다음 회의 소집</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+                </div>
+                <div class="modal-body">
+                    <label class="form-label small fw-semibold" for="mdNextAt">다음 회의 일시</label>
+                    <input type="datetime-local" name="meeting_at" id="mdNextAt" class="form-control" required>
+                    <div class="small text-muted mt-3">끝나지 않은 안건과 필수 보고 안건이 새 회의로 넘어갑니다.{% if meeting.status == 'PLANNED' %} 이 회의록은 확정됩니다.{% endif %}</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">취소</button>
+                    <button type="submit" class="dtl-btn-dark btn-sm">소집</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
 
     <div class="dtl-card mb-3">
         <div class="p-3 p-md-4">
             <dl class="md-info mb-0">
                 <dt>회의 일시</dt><dd>{% if meeting.meeting_at %}{{ meeting.meeting_at|date:"Y년 m월 d일 (D) H:i" }}{% else %}미정{% endif %}</dd>
                 <dt>장소</dt><dd>{{ meeting.place|default:"-" }}</dd>
-                <dt>작성자</dt><dd>{{ author_name }}</dd>
+                <dt>소집자</dt><dd>{{ author_name }}</dd>
                 {% if meeting.organizer %}<dt>소집부서</dt><dd>{{ meeting.organizer }}</dd>{% endif %}
                 {% if is_pnl and meeting.site %}<dt>거점</dt><dd>{{ meeting.site }}</dd>{% endif %}
                 {% if is_pnl and period_text %}<dt>손익 기간</dt><dd>{{ period_text }}</dd>{% endif %}
@@ -136,7 +166,7 @@
 
     <div class="dtl-card mb-3" id="minutes">
         <div class="p-3 p-md-4">
-            <div class="mf-section">회의록<span class="side" id="mdWriter"></span></div>
+            <div class="mf-section">회의록<span class="side"><span id="mdWriter"></span>{% if can_report %}<button type="button" class="mf-add d-none ms-2" id="mdDone">작성 완료</button>{% endif %}</span></div>
             {% if can_report %}{% include "material/_meeting_editor.html" with short=is_pnl %}
             {% elif meeting.body %}<div class="mt-body">{{ body_html|safe }}</div>{% else %}<div class="md-empty">작성된 회의록이 없습니다.</div>{% endif %}
         </div>
@@ -161,6 +191,7 @@
                 {% endif %}
             </div>
             {% endfor %}
+            {% if frozen %}{% if not files %}<div class="md-empty">첨부가 없습니다.</div>{% endif %}{% else %}
             <form method="post" action="{% url 'material:meeting_file_upload' meeting.pk %}" enctype="multipart/form-data" class="md-file-add" id="mdFileForm"
                   data-file-max="{{ file_limits.file }}" data-request-max="{{ file_limits.request }}" data-file-text="{{ file_limits.file_text }}" data-request-text="{{ file_limits.request_text }}">
                 {% csrf_token %}
@@ -168,6 +199,7 @@
                 <button type="submit" class="dtl-btn-dark btn-sm">올리기</button>
                 <div class="md-file-error d-none" id="mdFileError"></div>
             </form>
+            {% endif %}
         </div>
     </div>
 
@@ -230,13 +262,14 @@
 </script>
 {% if can_report %}
 {{ followups_data|json_script:"mdFollowData" }}
+{% include "material/_meeting_minutes_live.html" %}
 <script>
 // 함께 쓰기: 고치는 대로 그 칸만 저장하고, 몇 초마다 다른 사람이 고친 것을 받아 자기가 붙잡고 있지 않은 칸에 그린다 (material/meeting_live.py)
 (function () {
     const liveUrl = "{% url 'material:meeting_live' meeting.pk %}", saveUrl = "{% url 'material:meeting_live_save' meeting.pk %}", csrf = '{{ csrf_token }}';
     const stateBox = document.getElementById('mdLive'), editor = window.MeetingEditor;
     const dirty = new Set(), timers = new Map();
-    let bodyRev = {{ body_rev }}, pending = 0, failed = false, seq = 0, savedAt = '';
+    let minutes = null, pending = 0, failed = false, seq = 0, savedAt = '';
     function two(n) { return String(n).padStart(2, '0'); }
     function paint() {
         stateBox.textContent = failed ? '저장하지 못했습니다. 연결을 확인해 주세요' : pending ? '저장 중…' : savedAt ? '자동 저장됨 ' + savedAt : '고치면 바로 저장됩니다';
@@ -245,7 +278,7 @@
     function post(data) {
         pending++; seq++; paint();
         const body = new URLSearchParams(data);
-        body.set('rev', bodyRev);
+        body.set('rev', minutes ? minutes.rev() : 0);
         const text = body.toString();
         return fetch(saveUrl, { method: 'POST', headers: { 'X-CSRFToken': csrf, 'Content-Type': 'application/x-www-form-urlencoded' }, body: text, keepalive: text.length < 60000 })
             .then(r => r.json()).then(state => { failed = false; const now = new Date(); savedAt = two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds()); return state; })
@@ -353,39 +386,11 @@
         document.getElementById('mfFollowAdd').addEventListener('click', () => { followRow({}, true); followNumber(); });
     }
 
-    // ── 회의록: 한 번에 한 사람만 쓴다. 쓰는 동안 1초쯤마다 저장하고, 칸을 떠나면 다음 사람에게 넘긴다 ──
-    const writerBox = document.getElementById('mdWriter');
-    let bodyDirty = false, bodyTimer = null, writing = false, lastTyped = 0;
-    function bodySend() {
-        clearTimeout(bodyTimer); bodyTimer = null;
-        if (!bodyDirty) return Promise.resolve();
-        bodyDirty = false;
-        return post({ what: 'body', html: editor.html() }).then(state => {
-            if (!state) { bodyDirty = true; return; }
-            if (state.ok) bodyRev = state.body.rev;
-            else writing = false;                                   // 다른 사람이 먼저 쓰기 시작했다: 그 사람 글을 받아 그린다
-            apply(state);
-        });
-    }
-    if (editor) {
-        editor.onChange(() => { bodyDirty = true; writing = true; lastTyped = Date.now(); if (!bodyTimer) bodyTimer = setTimeout(bodySend, 900); });
-        editor.box.addEventListener('focusout', e => {
-            if (e.relatedTarget && editor.box.contains(e.relatedTarget)) return;
-            if (!writing) return;
-            bodySend().then(() => { writing = false; post({ what: 'body_release' }).then(state => { if (state) apply(state); }); });
-        });
-    }
-    function bodyApply(body) {
-        if (!editor) return;
-        if (writing && Date.now() - lastTyped > 15000 && !bodyDirty) writing = false;     // 한동안 안 쳤으면 차례를 놓은 것으로 본다
-        const other = body.writer && !body.mine;
-        if (!writing && !bodyDirty && body.html !== undefined && body.rev !== bodyRev) { editor.set(body.html); bodyRev = body.rev; }
-        editor.lock(other);
-        writerBox.textContent = other ? body.writer + ' 님이 작성 중입니다' : '';
-    }
+    // ── 회의록: 한 번에 한 사람만 쓴다 (_meeting_minutes_live.html) ──
+    if (editor) minutes = window.MeetingMinutes({ rev: {{ body_rev }}, post: post, after: state => apply(state) });
 
     // ── 받아 온 내용 그리기 ──
-    function busy() { const el = document.activeElement; return dirty.size || followDirty || bodyDirty || (el && (el.matches('input, textarea, select') || el.isContentEditable)); }
+    function busy() { const el = document.activeElement; return dirty.size || followDirty || (minutes && minutes.busy()) || (el && (el.matches('input, textarea, select') || el.isContentEditable)); }
     function apply(state) {
         if (!state || !state.topics) return;
         const ids = state.topics.map(topic => String(topic.id)).join(','), shown = cards.map(card => card.dataset.topic).join(',');
@@ -398,16 +403,16 @@
         pnlInputs.forEach(input => { const number = (state.pnl[input.dataset.pnl] || [])[+input.dataset.col]; moved = put(input, number == null ? '' : pnlText(number)) || moved; });
         if (moved) pnlPaint();
         if (followBox && !followDirty && !followBox.contains(document.activeElement) && JSON.stringify(state.followups) !== followShown) followRender(state.followups);
-        bodyApply(state.body);
+        if (minutes) minutes.apply(state.body);
     }
     setInterval(() => {
         if (document.hidden || pending) return;
         const asked = seq;
-        fetch(liveUrl + '?rev=' + bodyRev, { headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(r => r.json())
+        fetch(liveUrl + '?rev=' + (minutes ? minutes.rev() : 0), { headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(r => r.json())
             .then(state => { if (asked === seq && !pending) apply(state); if (failed) { failed = false; paint(); } })
             .catch(() => {});
     }, 3000);
-    window.addEventListener('pagehide', () => { timers.forEach((timer, el) => el.dispatchEvent(new Event('change'))); if (followTimer) followSend(); if (bodyTimer) bodySend(); });
+    window.addEventListener('pagehide', () => { timers.forEach((timer, el) => el.dispatchEvent(new Event('change'))); if (followTimer) followSend(); if (minutes) minutes.send(); });
     paint();
 })();
 </script>

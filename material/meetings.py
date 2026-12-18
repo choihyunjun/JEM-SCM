@@ -198,6 +198,15 @@ def can_manage(user, meeting):
     return user.is_superuser or meeting.author_id == user.pk
 
 
+def can_change(user, meeting):
+    """개요·안건 고치기, 지우기: 소집 상태에서는 소집자·관리자, 회의록을 확정한 뒤에는 확정을 풀어야 하고, 종결하면 관리자만 지울 수 있다."""
+    return can_manage(user, meeting) and meeting.status == 'PLANNED'
+
+
+def can_delete(user, meeting):
+    return can_manage(user, meeting) and (meeting.status != 'CLOSED' or user.is_superuser)
+
+
 def can_view(user, meeting):
     """회의는 작성자·참석자·관리자만 본다."""
     if not is_internal(user):
@@ -262,7 +271,10 @@ def meeting_list(request):
 def meeting_edit(request, pk=None):
     meeting = get_object_or_404(Meeting, pk=pk) if pk else None
     if meeting and not can_manage(request.user, meeting):
-        messages.error(request, '작성자만 고칠 수 있습니다.')
+        messages.error(request, '소집자만 고칠 수 있습니다.')
+        return redirect('material:meeting_detail', pk=meeting.pk)
+    if meeting and not can_change(request.user, meeting):
+        messages.error(request, '회의록을 확정한 회의는 고칠 수 없습니다. 확정을 풀고 고쳐 주세요.')
         return redirect('material:meeting_detail', pk=meeting.pk)
     if request.method == 'POST':
         title = request.POST.get('title', '').strip()
@@ -296,8 +308,6 @@ def meeting_edit(request, pk=None):
         # 회의록·상태·손익은 보기 화면에서 고친다(material/meeting_live.py). 작성 화면이 보내지 않으면 건드리지 않는다
         if 'body' in request.POST:
             values['body'] = body
-        if 'status' in request.POST:
-            values['status'] = 'DONE' if request.POST.get('status') == 'DONE' else 'PLANNED'
         if 'pnl' in request.POST:
             values['pnl'] = meeting_format.posted_pnl(request.POST.get('pnl'))
         if error:
@@ -374,6 +384,9 @@ def _detail_context(request, meeting):
         'previous': previous if previous and can_view(request.user, previous) else None,
         'following': following if following and can_view(request.user, following) else None,
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),
+        'can_change': can_change(request.user, meeting), 'can_delete': can_delete(request.user, meeting),
+        'can_unend': meeting.status == 'CLOSED' and request.user.is_superuser,
+        'frozen': meeting.status == 'CLOSED' and not request.user.is_superuser,       # 종결한 회의는 첨부도 못 바꾼다
         'author_name': person_name(meeting.author), 'body_html': meeting.body,
         'files': meeting_files.file_rows(meeting, request.user), 'file_limits': FILE_LIMITS,
         'guest_link': meeting_guest.gate_url(request, meeting) if meeting.guest_key else '',
@@ -392,16 +405,26 @@ def meeting_detail(request, meeting):
 def meeting_print(request, meeting):
     context = _detail_context(request, meeting)
     context['attendee_text'] = attendee_text(meeting)
-    context['with_comments'] = request.GET.get('comments') == '1'
+    context.update(print_options(request))
     return render(request, 'material/meeting_print.html', context)
+
+
+def print_options(request):
+    """인쇄 화면에서 고르는 것: 의견 넣기, 결재칸 넣기(기본은 둘 다 뺀다). 고른 것은 주소에 남는다."""
+    on = {name: request.GET.get(name) == '1' for name in ('comments', 'sign')}
+
+    def link(flip):
+        kept = [name for name in on if on[name] != (name == flip)]
+        return '?' + '&'.join(f'{name}=1' for name in kept)
+    return {'with_comments': on['comments'], 'with_sign': on['sign'], 'comments_url': link('comments'), 'sign_url': link('sign')}
 
 
 @internal_required
 @require_POST
 def meeting_delete(request, pk):
     meeting = get_object_or_404(Meeting, pk=pk)
-    if not can_manage(request.user, meeting):
-        messages.error(request, '작성자만 지울 수 있습니다.')
+    if not can_delete(request.user, meeting):
+        messages.error(request, '종결한 회의는 관리자만 지울 수 있습니다.' if can_manage(request.user, meeting) else '소집자만 지울 수 있습니다.')
         return redirect('material:meeting_detail', pk=pk)
     for image in meeting.images.all():
         image.file.delete(save=False)

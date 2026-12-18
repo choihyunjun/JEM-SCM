@@ -29,7 +29,7 @@
     .mt-ctx button { height: 28px; min-height: 0; padding: 0 8px; border: 1px solid #cfd6de; border-radius: 6px; background: #fff; font-size: 0.8rem; color: #374151; }
     .mt-ctx button:hover { background: #eef1f4; }
     .mt-area { min-height: 560px; padding: 22px 28px; outline: none; }
-    .mt-editor.is-short .mt-area { min-height: 240px; }             /* 손익거점회의는 손익 표가 들어가므로 회의록 칸을 작게 */
+    .mt-editor.is-short .mt-area { min-height: 240px; }             /* 경영점검회의는 손익 표가 들어가므로 회의록 칸을 작게 */
     .mt-editor.is-off .mt-tools, .mt-editor.is-off .mt-ctx { display: none; }      /* 고칠 수 없을 때는 도구를 감춘다 */
     .mt-area:empty::before { content: attr(data-placeholder); color: #9ca3af; }
     .mt-area img.is-picked { outline: 2px solid #2563eb; outline-offset: 2px; }
@@ -92,8 +92,8 @@
                 <button type="button" class="mt-b" data-act="table" title="표 넣기"><i class="bi bi-table"></i> 표</button>
                 <button type="button" class="mt-b" data-act="link" title="고른 글에 링크 걸기"><i class="bi bi-link-45deg"></i> 링크</button>
                 <span class="mt-sep"></span>
-                <button type="button" class="mt-b" data-act="image" title="그림 파일 넣기 (캡처한 그림은 Ctrl+V로 바로 붙여 넣을 수 있습니다)"><i class="bi bi-image"></i> 이미지 추가</button>
-                <span class="mt-sep"></span>
+                {% if not no_image %}<button type="button" class="mt-b" data-act="image" title="그림 파일 넣기 (캡처한 그림은 Ctrl+V로 바로 붙여 넣을 수 있습니다)"><i class="bi bi-image"></i> 이미지 추가</button>
+                <span class="mt-sep"></span>{% endif %}
                 <button type="button" class="mt-b" data-act="break" title="인쇄할 때 여기서 다음 쪽으로 넘깁니다"><i class="bi bi-file-break"></i> 쪽 나누기</button>
                 <input type="file" id="mtImageFile" accept="image/png,image/jpeg,image/gif,image/webp" class="d-none">
                 <div class="mt-pop d-none" id="mtTablePop" style="top:38px; left:46px;">
@@ -122,12 +122,12 @@
             <button type="button" data-w="100%">100%</button><button type="button" data-w="">원래 크기</button><button type="button" data-w="del">그림 지우기</button>
         </div>
         <div class="mt-area mt-body" id="mtArea" contenteditable="true" spellcheck="false" data-placeholder="회의에서 나온 이야기를 여기에 적습니다">{{ body_html|safe }}</div>
-        <div class="mt-foot"><span id="mtNote">Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.</span><span id="mtCount"></span></div>
+        <div class="mt-foot"><span id="mtNote">{% if not no_image %}Ctrl+V로 캡처 그림을 바로 붙여 넣을 수 있습니다.{% endif %}</span><span id="mtCount"></span></div>
     </div>
 <script>
 window.MeetingEditor = (function () {
     const area = document.getElementById('mtArea'), box = document.getElementById('mtEditor');
-    const uploadUrl = "{% url 'material:meeting_image_upload' %}", csrf = '{{ csrf_token }}';
+    const uploadUrl = "{% if not no_image %}{% url 'material:meeting_image_upload' %}{% endif %}", csrf = '{{ csrf_token }}';
     const note = document.getElementById('mtNote');
     let saved = null, pickedImage = null, extraNote = '';
     const listeners = [];
@@ -304,7 +304,7 @@ window.MeetingEditor = (function () {
 
     // ── 그림: 파일 고르기, 붙여넣기, 끌어다 놓기 ──
     async function addImage(file) {
-        if (!file || !/^image\//.test(file.type)) return;
+        if (!uploadUrl || !file || !/^image\//.test(file.type)) return;
         if (file.size > 5 * 1024 * 1024) { alert('그림은 5MB까지 넣을 수 있습니다.'); return; }
         note.textContent = '그림을 올리는 중입니다…';
         const data = new FormData();

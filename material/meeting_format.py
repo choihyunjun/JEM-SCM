@@ -1,9 +1,10 @@
 """[업무포털] 회의 양식(거점 운영회의 방식): 안건별 추진 현황, 손익 참고자료, 다음 회의 소집.
 
 - 추진 현황·손익·회의록은 그 회의를 볼 수 있는 내부 직원(참석자)이 보기 화면에서 함께 적는다(material/meeting_live.py).
-  작성자가 회의록을 확정하면('회의록 완료') 확정을 풀 때까지 아무도 고치지 못한다.
-- 손익 참고자료는 양식이 '손익거점회의'일 때만 쓴다. 금액은 원 단위 정수. 영업이익 = 매출 − (재료비+불량비+노무비+경비+판관비).
-- [다음 회의 소집]은 새 회의를 만들고, 끝나지 않은 안건과 '다음 회의 필수 보고 안건'을 새 회의의 안건으로 옮긴다.
+  소집자가 회의록을 확정하면('회의록 완료') 확정을 풀 때까지 아무도 고치지 못한다. 그 뒤 [회의 종결]을 하면 관리자만 되돌린다.
+- 손익 참고자료는 양식이 '경영점검회의'일 때만 쓴다. 금액은 원 단위 정수. 영업이익 = 매출 − (재료비+불량비+노무비+경비+판관비).
+- [다음 회의 소집]은 일시를 받아 새 회의를 만들고, 끝나지 않은 안건과 '다음 회의 필수 보고 안건'을 새 회의의 안건으로 옮긴다.
+  이때 지금 회의록은 확정된다.
 """
 import json
 from datetime import datetime
@@ -110,7 +111,7 @@ def clean_period(text):
 def can_report(user, meeting):
     """보기 화면의 칸(추진 현황·손익·회의록·다음 회의 보고 안건)은 회의를 볼 수 있는 사람이 적는다. 확정되면 아무도 못 고친다."""
     from .meetings import can_view
-    return meeting.status != 'DONE' and can_view(user, meeting)
+    return meeting.status == 'PLANNED' and can_view(user, meeting)
 
 
 def decorate_topics(topics):
@@ -141,27 +142,43 @@ def carried_topics(meeting):
     return rows
 
 
+def chain_start(meeting):
+    """이어진 회의 가운데 맨 처음 회의. (이전 회의를 거슬러 올라간다)"""
+    seen = {meeting.pk}
+    while meeting.previous_id and meeting.previous_id not in seen:
+        seen.add(meeting.previous_id)
+        meeting = meeting.previous
+    return meeting
+
+
 @require_POST
 def _next(request, pk):
     from .meetings import can_manage
     meeting = get_object_or_404(Meeting, pk=pk)
     if not can_manage(request.user, meeting):
-        messages.error(request, '작성자만 다음 회의를 소집할 수 있습니다.')
+        messages.error(request, '소집자만 다음 회의를 소집할 수 있습니다.')
         return redirect('material:meeting_list')
     made = meeting.next_meetings.order_by('id').first()
     if made:                                                    # 두 번 눌러도 회의는 하나만 생긴다
         return redirect('material:meeting_detail', pk=made.pk)
+    try:
+        when = timezone.make_aware(datetime.strptime(request.POST.get('meeting_at', '').strip(), '%Y-%m-%dT%H:%M'))
+    except ValueError:
+        when = None
     with transaction.atomic():
         rows = carried_topics(meeting)
         new = Meeting.objects.create(
-            title=meeting.title, kind=meeting.kind, site=meeting.site, organizer=meeting.organizer, place=meeting.place,
+            title=meeting.title, kind=meeting.kind, site=meeting.site, organizer=meeting.organizer, place=meeting.place, meeting_at=when,
             agenda='\n'.join(row['title'] for row in rows), other_attendees=meeting.other_attendees, extra_emails=meeting.extra_emails,
             author=request.user, previous=meeting)
         new.attendees.set(set(meeting.attendees.values_list('pk', flat=True)) | {request.user.pk})
         MeetingTopic.objects.bulk_create([MeetingTopic(meeting=new, order=i, **row) for i, row in enumerate(rows)])
         MeetingGuest.objects.bulk_create([MeetingGuest(meeting=new, order=g.order, company=g.company, name=g.name, title=g.title)
                                           for g in meeting.guests.all()])
-    messages.success(request, f'다음 회의를 만들고 안건 {len(rows)}건을 옮겼습니다. 일시를 정해 저장해 주세요.')
+        # 다음 회의를 소집하면 지금 회의록은 확정된다
+        Meeting.objects.filter(pk=meeting.pk, status='PLANNED').update(status='DONE', body_writer=None, body_writer_at=None,
+                                                                      body_writer_key='', body_writer_name='')
+    messages.success(request, f'다음 회의를 만들고 안건 {len(rows)}건을 옮겼습니다. 이전 회의록은 확정했습니다.')
     return redirect('material:meeting_edit', pk=new.pk)
 
 

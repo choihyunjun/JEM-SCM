@@ -59,7 +59,8 @@
 <body>
 <div class="bar">
     <button type="button" class="main" onclick="window.print()">인쇄 / PDF로 저장</button>
-    {% if with_comments %}<a href="?">의견 빼고 보기</a>{% else %}<a href="?comments=1">의견도 넣기</a>{% endif %}
+    <a href="{{ sign_url }}">{% if with_sign %}결재칸 빼기{% else %}결재칸 넣기{% endif %}</a>
+    <a href="{{ comments_url }}">{% if with_comments %}의견 빼기{% else %}의견 넣기{% endif %}</a>
     <span class="grow">인쇄 창에서 대상을 "PDF로 저장"으로 고르면 PDF 파일로 남습니다.</span>
     <button type="button" onclick="window.close()">닫기</button>
 </div>
@@ -69,10 +70,12 @@
             <img src="{% static 'images/LOGO.png' %}" alt="JEM">
             <h1>회의록</h1>
         </div>
+        {% if with_sign %}
         <table class="sign">
             <tr><td>작성</td><td>검토</td><td>승인</td></tr>
             <tr><td></td><td></td><td></td></tr>
         </table>
+        {% endif %}
     </div>
     <table class="info">
         <tr><th>회의명</th><td colspan="3">{{ meeting.title }}</td></tr>
@@ -105,7 +108,7 @@
     <div class="box agenda">{{ meeting.agenda|default:"-" }}</div>
     {% endif %}
 
-    {% if is_pnl and pnl.filled %}
+    {% if is_pnl %}
     <div class="label">손익 참고자료 (단위: 원)</div>
     <table class="grid num">
         <tr><th>항목</th><th>예상실적</th><th>확정실적</th><th>변동 (확정 − 예상)</th></tr>

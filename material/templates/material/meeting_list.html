@@ -76,10 +76,10 @@
         </div>
         <div class="ml-side">
             {% if sees_all and meeting.mine %}<span class="ml-mine">내 회의</span>{% endif %}
-            {% if meeting.kind == 'PNL' %}<span class="ml-mine">손익거점</span>{% endif %}
+            {% if meeting.kind == 'PNL' %}<span class="ml-mine">경영점검</span>{% endif %}
             {% if meeting.topic_count %}<span title="안건 (완료 / 전체)"><i class="bi bi-check2-square me-1"></i>{{ meeting.topic_done }}/{{ meeting.topic_count }}</span>{% endif %}
             {% if meeting.comment_count %}<span title="의견"><i class="bi bi-chat-left-text me-1"></i>{{ meeting.comment_count }}</span>{% endif %}
-            {% if meeting.status == 'DONE' %}<span class="dtl-pill green">회의록 완료</span>{% else %}<span class="dtl-pill amber">소집</span>{% endif %}
+            {% if meeting.status == 'CLOSED' %}<span class="dtl-pill slate">종결</span>{% elif meeting.status == 'DONE' %}<span class="dtl-pill green">회의록 완료</span>{% else %}<span class="dtl-pill amber">소집</span>{% endif %}
         </div>
     </a>
     {% empty %}

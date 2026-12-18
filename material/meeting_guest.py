@@ -1,25 +1,23 @@
 """[업무포털] 회의 비회원 보기: 소집 메일의 링크를 가진 사람은 로그인 없이 그 회의 하나만 본다.
 
 - 링크에 든 긴 열쇠(guest_key)가 곧 출입증이다. 회의 번호만으로는 열리지 않는다.
-- 비회원은 보기·의견 남기기·인쇄만 한다. 다른 회의나 메뉴로 가는 길은 화면에 없고, 주소를 쳐도 로그인 화면으로 간다.
+- 비회원은 보기·인쇄와 회의록 쓰기만 한다(이름을 적고 쓴다. 안건 칸·손익·의견은 못 적는다). 다른 회의나 메뉴로 가는 길은 화면에 없고,
+  주소를 쳐도 로그인 화면으로 간다.
 - 링크는 기한 없이 열려 있어 나중에도 회의록을 볼 수 있다. 작성자가 [다시 만들기]를 누르면 예전 링크는 바로 못 쓰게 된다.
 - 로그인한 내부 직원이라도 참석자가 아니면 이 링크로 비회원처럼 본다.
 """
 import mimetypes
 import secrets
-from datetime import timedelta
 
 from django.contrib import messages
-from django.http import FileResponse
+from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import meeting_files
-from .models import Meeting, MeetingComment, MeetingFile, MeetingImage
+from . import meeting_files, meeting_live
+from .models import Meeting, MeetingFile, MeetingImage
 
-COMMENTS_PER_HOUR = 20             # 한 회의에 비회원 의견이 한 시간에 이보다 많이 달리면 잠시 받지 않는다
 IMAGE_PATH = '/wms/portal/meetings/image/'
 
 
@@ -52,16 +50,29 @@ def _closed(request):
 
 
 def _context(request, meeting):
-    from .meetings import _detail_context, attendee_text
+    from .meetings import _detail_context, attendee_text, print_options
     context = _detail_context(request, meeting)
     key = meeting.guest_key
     context.update({
         'guest_key': key, 'can_manage': False, 'attendee_text': attendee_text(meeting),
         'files': meeting_files.file_rows(meeting, guest_key=key),
-        # 그림 주소를 비회원용 주소로 바꾼다 (원래 주소는 내부 직원만 열 수 있다)
-        'body_html': meeting.body.replace(f'src="{IMAGE_PATH}', f'src="{reverse("material:meeting_guest", args=[key])}image/'),
+        'body_html': _shown(key)(meeting.body), 'body_rev': meeting.body_rev,
+        'can_write': meeting.status == 'PLANNED',                # 비회원도 회의록은 쓴다. 확정하면 못 쓴다
+        **print_options(request),
     })
     return context
+
+
+def _shown(key):
+    """회의록의 그림 주소를 비회원용 주소로 바꾼다 (원래 주소는 내부 직원만 열 수 있다)."""
+    return lambda html: html.replace(f'src="{IMAGE_PATH}', f'src="{reverse("material:meeting_guest", args=[key])}image/')
+
+
+def _guest_key(request):
+    """비회원 한 사람(한 접속)을 가리는 표. 회의록 쓸 차례를 잡을 때 쓴다."""
+    if not request.session.get('meeting_guest_id'):
+        request.session['meeting_guest_id'] = secrets.token_hex(12)
+    return 'g' + request.session['meeting_guest_id']
 
 
 def meeting_guest(request, key):
@@ -93,27 +104,38 @@ def meeting_guest_print(request, key):
     meeting = _find(key)
     if not meeting:
         return _closed(request)
-    context = _context(request, meeting)
-    context['with_comments'] = request.GET.get('comments') == '1'
-    return _sealed(render(request, 'material/meeting_print.html', context))
+    return _sealed(render(request, 'material/meeting_print.html', _context(request, meeting)))
+
+
+def meeting_guest_live(request, key):
+    meeting = _find(key)
+    if not meeting:
+        return JsonResponse({}, status=404)
+    rev = request.GET.get('rev', '')
+    return _sealed(JsonResponse(meeting_live.state(meeting, _guest_key(request), int(rev) if rev.isdigit() else None, _shown(key))))
 
 
 @require_POST
-def meeting_guest_comment(request, key):
+def meeting_guest_live_save(request, key):
+    """비회원은 회의록만 쓴다: 쓰기(body)와 작성 완료(body_release)."""
     meeting = _find(key)
     if not meeting:
-        return _closed(request)
-    name, text = request.POST.get('name', '').strip()[:40], request.POST.get('text', '').strip()
-    back = reverse('material:meeting_guest_view', args=[key]) + '#comments'
-    recent = MeetingComment.objects.filter(meeting=meeting, author__isnull=True, created_at__gte=timezone.now() - timedelta(hours=1)).count()
-    if not name or not text:
-        messages.error(request, '이름과 의견을 모두 적어 주세요.')
-    elif recent >= COMMENTS_PER_HOUR:
-        messages.error(request, '의견이 너무 많이 들어왔습니다. 잠시 뒤에 다시 남겨 주세요.')
-    else:
-        MeetingComment.objects.create(meeting=meeting, author=None, guest_name=name, text=text[:4000])
-        request.session['meeting_guest_name'] = name            # 다음 의견 때 이름을 다시 적지 않게
-    return redirect(back)
+        return JsonResponse({}, status=404)
+    me, what, done = _guest_key(request), request.POST.get('what', ''), False
+    name = request.POST.get('name', '').strip()[:40]
+    if meeting.status != 'PLANNED':
+        return _sealed(JsonResponse({'ok': False, **meeting_live.state(meeting, me, None, _shown(key))}, status=403))
+    if what == 'body' and name:
+        request.session['meeting_guest_name'] = name
+        # 화면에 보인 비회원용 그림 주소를 원래 주소로 되돌려 저장한다
+        html = request.POST.get('html', '').replace(f'src="{reverse("material:meeting_guest", args=[key])}image/', f'src="{IMAGE_PATH}')
+        done = meeting_live.save_body(meeting, me, f'{name} (비회원)', html)
+    elif what == 'body_release':
+        done = meeting_live.release_body(meeting, me)
+    meeting = Meeting.objects.get(pk=meeting.pk)
+    rev = request.POST.get('rev', '')
+    have = meeting.body_rev if what == 'body' and done else int(rev) if rev.isdigit() else None
+    return _sealed(JsonResponse({'ok': bool(done), **meeting_live.state(meeting, me, have, _shown(key))}))
 
 
 def meeting_guest_image(request, key, pk):
@@ -141,7 +163,7 @@ def _guest_reset(request, pk):
     from .meetings import can_manage
     meeting = get_object_or_404(Meeting, pk=pk)
     if not can_manage(request.user, meeting):
-        messages.error(request, '작성자만 비회원 링크를 바꿀 수 있습니다.')
+        messages.error(request, '소집자만 비회원 링크를 바꿀 수 있습니다.')
     else:
         had = bool(meeting.guest_key)
         Meeting.objects.filter(pk=pk).update(guest_key=secrets.token_urlsafe(32))
