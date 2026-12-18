@@ -10,6 +10,19 @@ from .models import MeetingFollowup, MeetingGuest, MeetingTopic
 
 MAX_ROWS = 60
 
+# 필수 안건: 안건 주제 칸에서 골라 넣는 목록 (부문, 안건들). 목록에 없는 안건은 지금처럼 직접 적는다.
+REQUIRED_TOPICS = [
+    ('생산부문', ['가동률 계획대비 실적', '불량률 계획대비 실적', '불량이슈 현황']),
+    ('영업부문', ['릴레이 단가인하 방어 추진현황', 'RFQ 진척현황']),
+    ('연구부문', ['현재 연구개발 진행 현황', '연구개발 이슈사항', '추가비용발생 안건', '양산품 개선활동 현황']),
+    ('공통', ['출장 및 내방객 현황']),
+]
+
+
+def required_topic_items():
+    """화면의 공용 검색 기능에 넘길 모양: [{code: 안건, name: 부문}]"""
+    return [{'code': title, 'name': group} for group, titles in REQUIRED_TOPICS for title in titles]
+
 
 def _text(value, limit):
     return str(value or '').strip()[:limit]

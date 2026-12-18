@@ -163,6 +163,7 @@
         </div>
     </div>
     {{ rows|json_script:"mtRowsData" }}
+    {{ required_topics|json_script:"mtRequiredData" }}
     <input type="hidden" name="rows" id="mtRows">
 
     <div class="dtl-card mb-3 mr-card">
@@ -294,8 +295,15 @@
     function removeButton(row) {
         const off = node('button', 'mr-x');
         off.type = 'button'; off.title = '이 줄 지우기'; off.innerHTML = '&times;';
-        off.addEventListener('click', () => { row.remove(); rowsChanged(); });
+        off.addEventListener('click', () => { if (row.pick) row.pick.remove(); row.remove(); rowsChanged(); });
         return off;
+    }
+    // 필수 안건: 안건 주제 칸에 들어가면 목록이 뜨고, 고르면 실행부서에 부문이 들어간다. 이미 넣은 것은 목록에서 빠진다. 목록에 없는 안건은 그냥 적는다
+    const required = JSON.parse(document.getElementById('mtRequiredData').textContent);
+    const requiredGroups = new Set(required.map(item => item.name));
+    function requiredLeft(input) {
+        const used = new Set(Array.from(topicBox.querySelectorAll('.mr-title')).filter(other => other !== input).map(other => other.value.trim()));
+        return required.filter(item => !used.has(item.code));
     }
     // 안건 주제 + 실행부서 한 줄. 안건은 번호(id)를 기억해 두어, 저장해도 참석자가 적은 추진 현황이 남는다
     function pairRow(box, data, focus, after) {
@@ -310,6 +318,8 @@
         dept.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); pairRow(box, {}, true, row); renumber(); } });   // 실행부서에서 Enter = 다음 안건
         [node('span', 'mr-no'), titleBox, dept, removeButton(row)].forEach(part => row.appendChild(part));
         place(box, row, after);
+        row.pick = ErpSearchPick.attach(title, { items: () => requiredLeft(title), showAll: true, suggest: true,
+            onPick: item => { if (!dept.value.trim() || requiredGroups.has(dept.value.trim())) dept.value = item.name; rowsChanged(); } });
         if (focus) title.focus();
     }
     function guestRow(data, focus, after) {
@@ -325,6 +335,7 @@
         if (focus) parts[0].focus();
     }
     function renderRows(data) {
+        Array.from(topicBox.children).forEach(row => { if (row.pick) row.pick.remove(); });
         [topicBox, guestBox].forEach(box => { box.textContent = ''; });
         (data.guests || []).forEach(guest => guestRow(guest));
         if (!guestBox.children.length) guestRow({});

@@ -65,12 +65,13 @@
        설정.stay      참이면 Enter·마우스로 고른 뒤에도 커서가 이 칸에 남는다 (여러 개를 이어서 고르는 칸)
        설정.tabStays  참이면 Tab으로 골랐을 때도 커서가 이 칸에 남는다 (목록이 없을 때의 Tab은 평소대로 다음 칸으로 간다)
        설정.limit     화면 목록(items)에서 찾을 때 보여 줄 최대 줄 수 (없으면 전부)
+       설정.showAll   참이면 빈 칸에 들어가거나 누르기만 해도 화면 목록(items) 전체가 뜬다 (items는 그때그때 목록을 돌려주는 함수여도 된다)
        설정.onPick    한 줄을 골랐을 때 부를 함수 (고른 줄, 'tab' | 'enter' | 'mouse') */
     function attach(input, options) {
         options = options || {};
         var remote = !!options.url;
         var suggest = !!options.suggest;
-        var minLength = options.minLength || (remote ? 2 : 1);
+        var minLength = options.showAll ? 0 : (options.minLength || (remote ? 2 : 1));
         var map = options.map || function (row) { return {code: row.part_no, name: row.part_name}; };
         var menu = document.createElement('div');
         var shown = [], active = -1;
@@ -156,7 +157,7 @@
         }
         function show(text) {                                   // 지금 친 글자로 목록을 띄운다. 서버 검색이면 물어보고, 답이 오면 띄운다
             if (!remote) {
-                var found = ranked(options.items || [], text);
+                var found = ranked((typeof options.items === 'function' ? options.items() : options.items) || [], text);
                 open(options.limit ? found.slice(0, options.limit) : found, text);
                 return;
             }
@@ -238,6 +239,11 @@
             event.preventDefault();                             // 누르는 동안 입력 칸이 포커스를 잃지 않게
             if (row) { pick(shown[parseInt(row.dataset.index, 10)], 'mouse'); if (!suggest && !options.stay) { moveOn(); } }
         });
+        if (options.showAll && !remote) {                       // 빈 칸에 들어가거나 누르면 전체 목록을 띄운다
+            ['focus', 'click'].forEach(function (name) {
+                input.addEventListener(name, function () { if (menu.hidden && !input.value.trim()) { show(''); } });
+            });
+        }
         input.addEventListener('blur', function () {
             setTimeout(function () {
                 if (document.activeElement !== input) { clearTimeout(timer); timer = null; typed = false; close(); }

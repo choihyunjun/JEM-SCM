@@ -531,6 +531,20 @@ class MeetingFormatTests(TestCase):
         self.assertEqual(meeting.organizer, '옛 이름 부서')
         self.assertIn('<option value="옛 이름 부서" selected', self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode())   # 목록에 없는 값도 지워지지 않는다
 
+    def test_required_topics_are_offered_in_the_topic_fields(self):
+        response = self.client.get(reverse('material:meeting_new'))
+        offered = [item['code'] for item in response.context['required_topics']]
+        for title in ('가동률 계획대비 실적', 'RFQ 진척현황', '양산품 개선활동 현황', '출장 및 내방객 현황'):
+            self.assertIn(title, offered)
+        self.assertEqual(len(offered), 10)
+        for part in ('id="mtRequiredData"', 'showAll: true'):
+            self.assertIn(part, response.content.decode())                     # 소집 화면의 안건 주제 칸에서 필수 안건을 고른다
+        self.save(self.rows())
+        view = self.client.get(reverse('material:meeting_detail', args=[Meeting.objects.get().pk]))
+        self.assertEqual([item['code'] for item in view.context['required_topics']], offered)
+        for part in ('id="mdRequiredData"', 'ErpSearchPick.attach(title'):
+            self.assertIn(part, view.content.decode())                         # 보기 화면의 다음 회의 필수 보고 안건 칸도 같다
+
     def test_broken_rows_do_not_break_saving(self):
         for raw in ('아무 글', '[1, 2]', json.dumps({'topics': 'x', 'followups': [3, {'title': 5}], 'guests': [[1]]})):
             url = reverse('material:meeting_new')

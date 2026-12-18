@@ -265,6 +265,8 @@
 </script>
 {% if can_report %}
 {{ followups_data|json_script:"mdFollowData" }}
+{{ required_topics|json_script:"mdRequiredData" }}
+{% include "_search_pick_script.html" %}
 {{ steps_data|json_script:"mdStepData" }}
 {% include "material/_meeting_minutes_live.html" %}
 <script>
@@ -421,15 +423,25 @@
         title.type = 'text'; title.maxLength = 200; title.value = data.title || ''; title.placeholder = '안건 주제'; title.setAttribute('aria-label', '안건 주제');
         dept.type = 'text'; dept.maxLength = 60; dept.value = data.dept || ''; dept.placeholder = '실행부서'; dept.setAttribute('aria-label', '실행부서');
         off.type = 'button'; off.title = '이 줄 지우기'; off.innerHTML = '&times;';
-        off.addEventListener('click', () => { row.remove(); followNumber(); followSoon(true); });
+        off.addEventListener('click', () => { row.pick.remove(); row.remove(); followNumber(); followSoon(true); });
         [title, dept].forEach(input => input.addEventListener('input', () => followSoon(false)));
         dept.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); followRow({}, true); followNumber(); } });
         [no, title, dept, off].forEach(part => row.appendChild(part));
         followBox.appendChild(row);
+        // 필수 안건 목록에서 고를 수 있다 (소집 화면의 안건 칸과 같다)
+        row.pick = ErpSearchPick.attach(title, { items: () => requiredLeft(title), showAll: true, suggest: true,
+            onPick: item => { if (!dept.value.trim() || requiredGroups.has(dept.value.trim())) dept.value = item.name; followSoon(true); } });
         if (focus) title.focus();
+    }
+    const required = JSON.parse(document.getElementById('mdRequiredData').textContent);
+    const requiredGroups = new Set(required.map(item => item.name));
+    function requiredLeft(input) {
+        const used = new Set(Array.from(followBox.querySelectorAll('.t')).filter(other => other !== input).map(other => other.value.trim()));
+        return required.filter(item => !used.has(item.code));
     }
     function followNumber() { followBox.querySelectorAll('.mf-no').forEach((no, i) => { no.textContent = i + 1; }); }
     function followRender(rows) {
+        Array.from(followBox.children).forEach(row => row.pick.remove());
         followBox.textContent = '';
         rows.forEach(row => followRow(row));
         if (!followBox.children.length) followRow({});

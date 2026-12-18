@@ -318,6 +318,7 @@ def meeting_edit(request, pk=None):
             return render(request, 'material/meeting_edit.html', {
                 'meeting': draft, 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
                 'rows': rows if rows is not None else meeting_items.form_rows(draft),
+                'required_topics': meeting_items.required_topic_items(),
                 'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
                 'pnl': meeting_format.pnl_view(draft), 'pnl_items': meeting_format.PNL_ITEMS,
                 'departments': department_choices(draft.organizer),
@@ -347,6 +348,7 @@ def meeting_edit(request, pk=None):
     return render(request, 'material/meeting_edit.html', {
         'meeting': meeting or Meeting(), 'is_new': meeting is None, 'staff': staff_choices(), 'chosen': chosen,
         'rows': meeting_items.form_rows(meeting),
+        'required_topics': meeting_items.required_topic_items(),
         'files': meeting_files.file_rows(meeting) if meeting else [], 'file_limits': FILE_LIMITS,
         'pnl': meeting_format.pnl_view(meeting or Meeting()), 'pnl_items': meeting_format.PNL_ITEMS,
         'departments': department_choices(meeting.organizer if meeting else ''),
@@ -380,6 +382,7 @@ def _detail_context(request, meeting):
         'guests': rows['guests'] or ([meeting.other_attendees.strip()] if meeting.other_attendees.strip() else []),
         'is_pnl': meeting.kind == 'PNL', 'pnl': meeting_format.pnl_view(meeting), 'period_text': meeting_format.period_text(meeting),
         'can_report': meeting_format.can_report(request.user, meeting), 'status_choices': MeetingTopic.STATUS_CHOICES,
+        'required_topics': meeting_items.required_topic_items(),
         'body_rev': meeting.body_rev, 'followups_data': [{'title': f.title, 'dept': f.dept} for f in rows['followups']],
         'steps_data': {str(t.pk): [meeting_format.step_data(step) for step in t.step_rows] for t in rows['topics']},
         'previous': previous if previous and can_view(request.user, previous) else None,
