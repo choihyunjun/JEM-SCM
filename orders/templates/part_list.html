@@ -1,8 +1,8 @@
-{% extends "base.html" %}
+{% extends "admin_app/admin_base.html" %}
 {% load humanize %}
 {% block title %}품목 마스터 관리{% endblock %}
 
-{% block content %}
+{% block admin_content %}
 <style>
     /* 글자는 두 단계(본문 / 보조), 색은 브랜드 색 하나와 '미연결' 경고에만 쓴다 */
     .pl, .pl-modal { --pl-ink: var(--erp-ink, #292b31); --pl-muted: var(--erp-muted, #69717b); --pl-line: var(--erp-line, #e2e4e8); --pl-edge: #c9ced6; color: var(--pl-ink); }

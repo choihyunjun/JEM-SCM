@@ -85,7 +85,7 @@
                 </a>
                 <ul class="dropdown-menu dropdown-menu-end shadow" aria-labelledby="navbarDropdown">
                     <li><div class="px-3 py-2 text-muted small">접속 계정: <strong>{{ user.username }}</strong></div></li>
-                    {% if user.is_superuser or user|has_perm:'can_scm_admin' %}
+                    {% if user.is_superuser or user|has_perm:'can_scm_admin' or user|has_perm:'can_wms_erp_sync' %}
                     <li><a class="dropdown-item" href="{% url 'admin_app:dashboard' %}"><i class="bi bi-gear me-2"></i>관리자 페이지</a></li>
                     {% endif %}
                     <li><hr class="dropdown-divider" /></li>
@@ -403,24 +403,6 @@
                             </div>
                             {% endif %}
 
-                            {# ERP 연동 #}
-                            {% if user|has_perm:'can_wms_erp_sync' %}
-                            <a class="nav-link collapsed {% if request.resolver_match.url_name == 'erp_stock_manage' %}active{% endif %}"
-                               href="#" data-bs-toggle="collapse" data-bs-target="#collapseERP"
-                               aria-expanded="{% if request.resolver_match.url_name == 'erp_stock_manage' %}true{% else %}false{% endif %}"
-                               aria-controls="collapseERP">
-                                <div class="sb-nav-link-icon"><i class="bi bi-cloud-upload"></i></div>
-                                ERP 연동
-                                <div class="sb-sidenav-collapse-arrow"><i class="fas fa-angle-down"></i></div>
-                            </a>
-                            <div class="collapse {% if request.resolver_match.url_name == 'erp_stock_manage' %}show{% endif %}"
-                                 id="collapseERP" data-bs-parent="#sidenavAccordion">
-                                <nav class="sb-sidenav-menu-nested nav">
-                                    <a class="nav-link {% if request.resolver_match.url_name == 'erp_stock_manage' %}active{% endif %}" href="{% url 'material:erp_stock_manage' %}">ERP 재고 관리</a>
-                                </nav>
-                            </div>
-                            {% endif %}
-
                             {# 보관관리 #}
                             {% if user|has_perm:'can_wms_storage_layout' or user|has_perm:'can_wms_storage_rack' or user|has_perm:'can_wms_storage_setting' or user|has_perm:'can_wms_storage_expiry' or user|has_perm:'can_wms_transfer_request' %}
                             <a class="nav-link collapsed {% if 'raw_material' in request.resolver_match.url_name or 'transfer_request' in request.resolver_match.url_name %}active{% endif %}"
@@ -519,25 +501,6 @@
                                 <div class="sb-nav-link-icon"><i class="bi bi-clipboard-data"></i></div>
                                 재고/소요 조회
                             </a>
-                            {% endif %}
-
-                            {# 기준정보 관리 - 관리자 전용 #}
-                            {% if user|has_perm:'can_scm_admin' %}
-                            <a class="nav-link collapsed {% if request.resolver_match.url_name in 'part_list,vendor_manage,erp_master_sync' %}active{% endif %}"
-                               href="#" data-bs-toggle="collapse" data-bs-target="#collapseMaster"
-                               aria-expanded="{% if request.resolver_match.url_name in 'part_list,vendor_manage,erp_master_sync' %}true{% else %}false{% endif %}">
-                                <div class="sb-nav-link-icon"><i class="bi bi-database"></i></div>
-                                기준정보 관리
-                                <div class="sb-sidenav-collapse-arrow"><i class="fas fa-angle-down"></i></div>
-                            </a>
-                            <div class="collapse {% if request.resolver_match.url_name in 'part_list,vendor_manage,erp_master_sync' %}show{% endif %}"
-                                 id="collapseMaster" data-bs-parent="#sidenavAccordion">
-                                <nav class="sb-sidenav-menu-nested nav">
-                                    <a class="nav-link {% if request.resolver_match.url_name == 'part_list' %}active{% endif %}" href="{% url 'part_list' %}">품목 관리</a>
-                                    <a class="nav-link {% if request.resolver_match.url_name == 'vendor_manage' %}active{% endif %}" href="{% url 'vendor_manage' %}">거래처 관리</a>
-                                    <a class="nav-link {% if request.resolver_match.url_name == 'erp_master_sync' %}active{% endif %}" href="{% url 'erp_master_sync' %}">ERP 마스터 동기화</a>
-                                </nav>
-                            </div>
                             {% endif %}
 
                             {# 리포트 #}

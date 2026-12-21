@@ -1,6 +1,8 @@
-from django.shortcuts import render
+from django.contrib import messages
+from django.shortcuts import redirect, render
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
+from orders.access import has_permission
 from orders.decorators import admin_required
 from .models import (
     NotificationRule, NotificationLog,
@@ -9,10 +11,20 @@ from .models import (
 import json
 
 
+# 관리자가 아닌 직원이 '관리자 페이지'를 눌렀을 때 보낼 곳: 그 사람이 볼 수 있는 첫 화면
+STAFF_PAGES = (('can_scm_admin', 'part_list'), ('can_wms_erp_sync', 'material:erp_stock_manage'))
+
+
 @login_required
-@admin_required
 def admin_dashboard(request):
     """관리자 대시보드"""
+    user = request.user
+    if not (user.is_superuser or getattr(getattr(user, 'profile', None), 'role', '') == 'ADMIN'):
+        for permission, page in STAFF_PAGES:
+            if has_permission(user, permission):
+                return redirect(page)
+        messages.error(request, '관리자 권한이 필요합니다.')
+        return redirect('home')
     from orders.models import Vendor, Part
     from django.contrib.auth.models import User
 

@@ -26,45 +26,55 @@
 </style>
 
 <div class="admin-sidebar">
+    {% with here=request.resolver_match.url_name %}
     <div class="nav-heading" style="padding-top:20px;">
         <i class="bi bi-gear-wide-connected me-1"></i> 관리자 메뉴
     </div>
 
-    <a href="{% url 'admin_app:dashboard' %}" class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
+    {% if user.is_superuser or user.profile.role == 'ADMIN' %}
+    <a href="{% url 'admin_app:dashboard' %}" class="nav-link {% if here == 'dashboard' %}active{% endif %}">
         <i class="bi bi-speedometer2 me-2"></i> 대시보드
     </a>
 
     <div class="nav-heading">시스템 관리</div>
-    <a href="{% url 'user_permission_manage' %}" class="nav-link" target="_blank">
-        <i class="bi bi-shield-lock me-2"></i> 권한 관리 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
+    <a href="{% url 'user_permission_manage' %}" class="nav-link {% if here == 'user_permission_manage' %}active{% endif %}">
+        <i class="bi bi-shield-lock me-2"></i> 권한 관리
     </a>
-    <a href="{% url 'user_manage' %}" class="nav-link" target="_blank">
-        <i class="bi bi-people me-2"></i> 사용자 관리 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
+    <a href="{% url 'user_manage' %}" class="nav-link {% if here == 'user_manage' %}active{% endif %}">
+        <i class="bi bi-people me-2"></i> 사용자 관리
     </a>
+    <a href="{% url 'signup_requests' %}" class="nav-link {% if here == 'signup_requests' %}active{% endif %}">
+        <i class="bi bi-person-plus me-2"></i> 계정 신청
+    </a>
+    {% endif %}
 
+    {% if user|has_perm:'can_scm_admin' %}
     <div class="nav-heading">기준정보 관리</div>
-    <a href="{% url 'part_list' %}" class="nav-link" target="_blank">
-        <i class="bi bi-box me-2"></i> 품목 관리 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
+    <a href="{% url 'part_list' %}" class="nav-link {% if here == 'part_list' %}active{% endif %}">
+        <i class="bi bi-box me-2"></i> 품목 관리
     </a>
-    <a href="{% url 'vendor_manage' %}" class="nav-link" target="_blank">
-        <i class="bi bi-building me-2"></i> 거래처 관리 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
+    <a href="{% url 'vendor_manage' %}" class="nav-link {% if here == 'vendor_manage' %}active{% endif %}">
+        <i class="bi bi-building me-2"></i> 거래처 관리
     </a>
+    {% endif %}
 
+    {% if user|has_perm:'can_wms_erp_sync' %}
     <div class="nav-heading">ERP 연동</div>
-    <a href="{% url 'erp_po_sync' %}" class="nav-link" target="_blank">
-        <i class="bi bi-arrow-left-right me-2"></i> ERP 발주 적용 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
+    <a href="{% url 'material:erp_stock_manage' %}" class="nav-link {% if here == 'erp_stock_manage' %}active{% endif %}">
+        <i class="bi bi-database me-2"></i> ERP 재고 관리
     </a>
-    <a href="{% url 'material:erp_stock_manage' %}" class="nav-link" target="_blank">
-        <i class="bi bi-database me-2"></i> ERP 재고 관리 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
+    <a href="{% url 'material:erp_master_sync' %}" class="nav-link {% if here == 'erp_master_sync' %}active{% endif %}">
+        <i class="bi bi-cloud-download me-2"></i> ERP 마스터 동기화
     </a>
-    <a href="{% url 'material:erp_master_sync' %}" class="nav-link" target="_blank">
-        <i class="bi bi-cloud-download me-2"></i> ERP 마스터 동기화 <i class="bi bi-box-arrow-up-right" style="font-size:0.6rem;opacity:0.5;"></i>
-    </a>
+    {% endif %}
 
+    {% if user.is_superuser or user.profile.role == 'ADMIN' %}
     <div class="nav-heading">알림 관리</div>
-    <a href="{% url 'admin_app:notification_manage' %}" class="nav-link {% if request.resolver_match.url_name == 'notification_manage' %}active{% endif %}">
+    <a href="{% url 'admin_app:notification_manage' %}" class="nav-link {% if here == 'notification_manage' %}active{% endif %}">
         <i class="bi bi-bell me-2"></i> 알림 설정
     </a>
+    {% endif %}
+    {% endwith %}
 </div>
 
 <div class="admin-content">
