@@ -262,7 +262,7 @@ def meeting_list(request):
         meeting.author_name = person_name(meeting.author)
         meeting.mine = meeting.author_id == request.user.pk or meeting.pk in attending
         meeting.is_past = bool(meeting.meeting_at and meeting.meeting_at < now)
-        meeting.section = '일시 미정' if not meeting.meeting_at else '지난 회의' if meeting.is_past else '예정된 회의'
+        meeting.when_group = '일시 미정' if not meeting.meeting_at else '지난 회의' if meeting.is_past else '예정된 회의'
     return render(request, 'material/meeting_list.html', {'page_obj': page, 'q': word, 'scope': scope,
                                                           'sees_all': request.user.is_superuser})
 
@@ -302,6 +302,7 @@ def meeting_edit(request, pk=None):
                                 else request.POST.get('other_attendees', '').strip()[:200]),
             'extra_emails': ', '.join(emails) if not wrong else request.POST.get('extra_emails', '').strip(),
             'kind': 'PNL' if request.POST.get('kind') == 'PNL' else '',
+            'section': request.POST.get('kind', '')[2:].strip()[:60] if request.POST.get('kind', '').startswith('G:') else '',   # 양식 목록의 부문별 회의
             'site': request.POST.get('site', '').strip()[:40], 'organizer': request.POST.get('organizer', '').strip()[:60],
             'pnl_period': meeting_format.clean_period(request.POST.get('pnl_period')),
         }

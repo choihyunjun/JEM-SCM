@@ -2111,6 +2111,7 @@ class Meeting(models.Model):
 
     title = models.CharField("회의 제목", max_length=120)
     kind = models.CharField("양식", max_length=10, blank=True, choices=KIND_CHOICES)
+    section = models.CharField("부문", max_length=60, blank=True)                # 부문별 회의로 소집했을 때의 부문 (material/meeting_presets.py)
     site = models.CharField("거점", max_length=40, blank=True)
     organizer = models.CharField("소집부서", max_length=60, blank=True)
     pnl_period = models.CharField("손익 대상 기간", max_length=7, blank=True)       # 'YYYY-MM'

@@ -183,7 +183,7 @@ def _next(request, pk):
     with transaction.atomic():
         rows = carried_topics(meeting)
         new = Meeting.objects.create(
-            title=meeting.title, kind=meeting.kind, site=meeting.site, organizer=meeting.organizer, place=meeting.place, meeting_at=when,
+            title=meeting.title, kind=meeting.kind, section=meeting.section, site=meeting.site, organizer=meeting.organizer, place=meeting.place, meeting_at=when,
             agenda='\n'.join(row['title'] for row in rows), other_attendees=meeting.other_attendees, extra_emails=meeting.extra_emails,
             author=request.user, previous=meeting)
         new.attendees.set(set(meeting.attendees.values_list('pk', flat=True)) | {request.user.pk})

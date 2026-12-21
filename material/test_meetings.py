@@ -555,6 +555,16 @@ class MeetingFormatTests(TestCase):
         self.client.post(url, {'groups': 'not json'})
         self.assertEqual(MeetingTopicPreset.objects.count(), 3)                # 읽지 못한 내용으로는 지우지 않는다
 
+    def test_a_department_meeting_remembers_its_department(self):
+        self.save(self.rows(), kind='G:생산부문')
+        meeting = Meeting.objects.get()
+        self.assertEqual((meeting.kind, meeting.section), ('', '생산부문'))
+        self.assertIn('data-section="생산부문"', self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode())
+        self.assertContains(self.client.get(reverse('material:meeting_list')), '<span class="ml-mine">생산부문</span>')
+        self.save(self.rows(), pk=meeting.pk, kind='PNL')
+        meeting.refresh_from_db()
+        self.assertEqual((meeting.kind, meeting.section), ('PNL', ''))            # 다른 양식으로 바꾸면 부문은 지워진다
+
     def test_required_topics_are_offered_in_the_topic_fields(self):
         from material import meeting_presets
         meeting_presets.save_groups(meeting_presets.DEFAULTS)
@@ -564,8 +574,8 @@ class MeetingFormatTests(TestCase):
             self.assertIn(title, offered)
         self.assertEqual(len(offered), 10)
         page = response.content.decode()
-        for part in ('id="mtRequiredData"', 'id="mtGroups"'):
-            self.assertIn(part, page)                                          # 소집 화면은 부문을 고르면 그 부문 안건이 들어간다
+        for part in ('id="mtRequiredData"', 'data-section=""', '부문별 회의'):
+            self.assertIn(part, page)                                          # 소집 화면은 양식 목록에서 부문을 고르면 그 부문 안건이 들어간다
         self.assertNotIn('ErpSearchPick.attach(title', page)                   # 안건 주제 칸의 고르는 목록은 없앴다
         self.save(self.rows())
         view = self.client.get(reverse('material:meeting_detail', args=[Meeting.objects.get().pk]))
