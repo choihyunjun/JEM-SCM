@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="{% static 'css/erp-workspaces.css' %}">
 </head>
 
-<body data-erp-page="{{ request.resolver_match.url_name }}" class="sb-nav-fixed {% if request.resolver_match.app_name != 'admin_app' %}erp-ui{% endif %} {% if request.resolver_match.app_name == 'qms' %}is-qms{% elif request.resolver_match.url_name|in_list:'production_main,molding_utilization,molding_analytics,molding_master_list,resin_yield,resin_order,market_price,customer_shipping,customer_shipping_labels,process_tag_form,stock_check,stock_check_result,mold_mt_dashboard,mold_repair_list,meeting_list,meeting_new,meeting_edit,meeting_detail,meeting_my_tasks,budget' %}is-production{% elif request.resolver_match.app_name == 'material' %}is-wms{% elif request.resolver_match.app_name == 'admin_app' %}is-admin{% else %}is-scm{% endif %}">
+<body data-erp-page="{{ request.resolver_match.url_name }}" class="sb-nav-fixed erp-ui {% if request.resolver_match.app_name == 'qms' %}is-qms{% elif request.resolver_match.url_name|in_list:'production_main,molding_utilization,molding_analytics,molding_master_list,resin_yield,resin_order,market_price,customer_shipping,customer_shipping_labels,process_tag_form,stock_check,stock_check_result,mold_mt_dashboard,mold_repair_list,meeting_list,meeting_new,meeting_edit,meeting_detail,meeting_my_tasks,budget' %}is-production{% elif request.resolver_match.app_name == 'material' %}is-wms{% elif request.resolver_match.app_name == 'admin_app' %}is-admin{% else %}is-scm{% endif %}">
     <script>
         // SB Admin이 저장한 메뉴 상태를 첫 화면 렌더링 전에 복원한다.
         try {

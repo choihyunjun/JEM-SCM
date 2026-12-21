@@ -5,73 +5,81 @@
 
 {% block content %}
 <style>
+    /* 관리자 틀. 색은 공용 테마 변수를 쓰고, 옆 메뉴 모양은 SCM 옆 메뉴에 맞춘다 */
     .admin-sidebar {
-        position: fixed; left: 0; top: 57px; bottom: 0; width: 220px;
-        background: #263238; overflow-y: auto; z-index: 100;
+        position: fixed; left: 0; top: 56px; bottom: 0; width: 224px; z-index: 100; overflow-y: auto;
+        padding: 16px 0 24px; background: var(--erp-surface, #fff); border-right: 1px solid var(--erp-line, #e2e4e8);
     }
+    .admin-sidebar .nav-title { padding: 4px 20px 12px; font-size: .8rem; color: var(--erp-muted, #69717b); }
+    .admin-sidebar .nav-heading { padding: 20px 20px 8px; font-size: .75rem; font-weight: 500; color: var(--erp-muted, #69717b); }
     .admin-sidebar .nav-link {
-        color: #b0bec5; padding: 10px 20px; font-size: 0.9rem; display: block; text-decoration: none;
+        display: flex; align-items: center; gap: 10px; height: 36px; margin: 2px 8px; padding: 0 12px; border-radius: 6px;
+        font-size: .875rem; color: var(--erp-ink, #292b31); text-decoration: none; transition: background-color .12s ease, color .12s ease;
     }
-    .admin-sidebar .nav-link:hover { color: #fff; background: #37474f; }
-    .admin-sidebar .nav-link.active { color: #fff; font-weight: bold; background: #455a64; border-left: 3px solid #4dd0e1; }
-    .admin-sidebar .nav-heading {
-        color: #78909c; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px;
-        padding: 15px 20px 5px; font-weight: bold;
-    }
-    .admin-content { margin-left: 220px; padding: 20px; }
+    .admin-sidebar .nav-link i { width: 16px; font-size: 1rem; line-height: 1; color: var(--erp-muted, #69717b); }
+    .admin-sidebar .nav-link:hover { background: var(--erp-hover, #fcf7f7); }
+    .admin-sidebar .nav-link:focus-visible { outline: 2px solid var(--erp-brand-focus, #b76565); outline-offset: 1px; }
+    .admin-sidebar .nav-link.active { background: var(--erp-brand-soft, #f8ecec); color: var(--erp-brand, #900000); font-weight: 600; }
+    .admin-sidebar .nav-link.active i { color: var(--erp-brand, #900000); }
+    .admin-sidebar .nav-link .n { margin-left: auto; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--erp-brand, #900000); }
+    .admin-content { margin-left: 224px; padding: 24px 28px 32px; }
 
     /* 기존 사이드바 숨기기 */
     #layoutSidenav_nav { display: none !important; }
     #layoutSidenav_content { margin-left: 0 !important; padding-left: 0 !important; }
+    #layoutSidenav_content footer { margin-left: 224px; }
+    @media (max-width: 991.98px) {
+        #layoutSidenav_content footer { margin-left: 0; }
+        .admin-sidebar { position: static; width: auto; border-right: 0; border-bottom: 1px solid var(--erp-line, #e2e4e8); }
+        .admin-content { margin-left: 0; padding: 16px; }
+    }
 </style>
 
 <div class="admin-sidebar">
     {% with here=request.resolver_match.url_name %}
-    <div class="nav-heading" style="padding-top:20px;">
-        <i class="bi bi-gear-wide-connected me-1"></i> 관리자 메뉴
-    </div>
+    <div class="nav-title">관리자 메뉴</div>
 
     {% if user.is_superuser or user.profile.role == 'ADMIN' %}
     <a href="{% url 'admin_app:dashboard' %}" class="nav-link {% if here == 'dashboard' %}active{% endif %}">
-        <i class="bi bi-speedometer2 me-2"></i> 대시보드
+        <i class="bi bi-speedometer2"></i>대시보드
     </a>
 
     <div class="nav-heading">시스템 관리</div>
     <a href="{% url 'user_permission_manage' %}" class="nav-link {% if here == 'user_permission_manage' %}active{% endif %}">
-        <i class="bi bi-shield-lock me-2"></i> 권한 관리
+        <i class="bi bi-shield-lock"></i>권한 관리
     </a>
     <a href="{% url 'user_manage' %}" class="nav-link {% if here == 'user_manage' %}active{% endif %}">
-        <i class="bi bi-people me-2"></i> 사용자 관리
+        <i class="bi bi-people"></i>사용자 관리
     </a>
     <a href="{% url 'signup_requests' %}" class="nav-link {% if here == 'signup_requests' %}active{% endif %}">
-        <i class="bi bi-person-plus me-2"></i> 계정 신청
+        <i class="bi bi-person-plus"></i>계정 신청
     </a>
     {% endif %}
 
     {% if user|has_perm:'can_scm_admin' %}
     <div class="nav-heading">기준정보 관리</div>
     <a href="{% url 'part_list' %}" class="nav-link {% if here == 'part_list' %}active{% endif %}">
-        <i class="bi bi-box me-2"></i> 품목 관리
+        <i class="bi bi-box"></i>품목 관리
     </a>
     <a href="{% url 'vendor_manage' %}" class="nav-link {% if here == 'vendor_manage' %}active{% endif %}">
-        <i class="bi bi-building me-2"></i> 거래처 관리
+        <i class="bi bi-building"></i>거래처 관리
     </a>
     {% endif %}
 
     {% if user|has_perm:'can_wms_erp_sync' %}
     <div class="nav-heading">ERP 연동</div>
     <a href="{% url 'material:erp_stock_manage' %}" class="nav-link {% if here == 'erp_stock_manage' %}active{% endif %}">
-        <i class="bi bi-database me-2"></i> ERP 재고 관리
+        <i class="bi bi-database"></i>ERP 재고 관리
     </a>
     <a href="{% url 'material:erp_master_sync' %}" class="nav-link {% if here == 'erp_master_sync' %}active{% endif %}">
-        <i class="bi bi-cloud-download me-2"></i> ERP 마스터 동기화
+        <i class="bi bi-cloud-download"></i>ERP 마스터 동기화
     </a>
     {% endif %}
 
     {% if user.is_superuser or user.profile.role == 'ADMIN' %}
     <div class="nav-heading">알림 관리</div>
     <a href="{% url 'admin_app:notification_manage' %}" class="nav-link {% if here == 'notification_manage' %}active{% endif %}">
-        <i class="bi bi-bell me-2"></i> 알림 설정
+        <i class="bi bi-bell"></i>알림 설정
     </a>
     {% endif %}
     {% endwith %}

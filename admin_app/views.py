@@ -25,10 +25,11 @@ def admin_dashboard(request):
                 return redirect(page)
         messages.error(request, '관리자 권한이 필요합니다.')
         return redirect('home')
-    from orders.models import Vendor, Part
+    from orders.models import Vendor, Part, SignupRequest
     from django.contrib.auth.models import User
 
     context = {
+        'signup_count': SignupRequest.objects.filter(status=SignupRequest.PENDING).count(),
         'vendor_count': Vendor.objects.count(),
         'part_count': Part.objects.count(),
         'user_count': User.objects.filter(is_active=True).count(),

@@ -1,69 +1,58 @@
 {% extends "admin_app/admin_base.html" %}
+{% load humanize %}
 {% block title %}관리자 대시보드{% endblock %}
 
 {% block admin_content %}
-<h4 class="fw-bold mb-4"><i class="bi bi-speedometer2 me-2"></i>관리자 대시보드</h4>
+<style>
+    .adm h1 { margin: 0 0 4px; font-size: 1.375rem; font-weight: 600; color: var(--erp-ink, #292b31); }
+    .adm .sub { margin-bottom: 24px; font-size: .875rem; color: var(--erp-muted, #69717b); }
+    .adm h2 { margin: 0 0 8px; font-size: .875rem; font-weight: 600; color: var(--erp-ink, #292b31); }
+    .adm .box { background: var(--erp-surface, #fff); border: 1px solid var(--erp-line, #e2e4e8); border-radius: 8px; }
+    .adm .todo { max-width: 720px; margin-bottom: 32px; }
+    .adm .todo a { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; color: var(--erp-ink, #292b31); text-decoration: none; transition: background-color .12s ease; }
+    .adm .todo a + a { border-top: 1px solid var(--erp-line, #e2e4e8); }
+    .adm .todo a:hover { background: var(--erp-hover, #fcf7f7); }
+    .adm .todo .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--erp-line, #e2e4e8); }
+    .adm .todo a.on .dot { background: var(--erp-brand, #900000); }
+    .adm .todo .what { font-size: .9rem; }
+    .adm .todo .n { margin-left: auto; font-size: .9rem; font-variant-numeric: tabular-nums; color: var(--erp-muted, #69717b); }
+    .adm .todo a.on .n { font-weight: 600; color: var(--erp-brand, #900000); }
+    .adm .todo .go { font-size: .8rem; color: var(--erp-muted, #69717b); }
+    .adm .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 720px; }
+    .adm .stats a { display: block; padding: 16px 20px; color: inherit; text-decoration: none; transition: background-color .12s ease; }
+    .adm .stats a + a { border-left: 1px solid var(--erp-line, #e2e4e8); }
+    .adm .stats a:hover { background: var(--erp-hover, #fcf7f7); }
+    .adm .stats .l { font-size: .8rem; color: var(--erp-muted, #69717b); }
+    .adm .stats .v { margin-top: 4px; font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--erp-ink, #292b31); }
+    @media (max-width: 575.98px) {
+        .adm .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .adm .stats a:nth-child(3) { border-left: 0; }
+        .adm .stats a:nth-child(n+3) { border-top: 1px solid var(--erp-line, #e2e4e8); }
+    }
+</style>
 
-<div class="row g-3 mb-4">
-    <div class="col-md-3">
-        <div class="card border-0 shadow-sm">
-            <div class="card-body text-center">
-                <div class="text-muted small">활성 거래처</div>
-                <div class="fs-2 fw-bold text-primary">{{ vendor_count }}</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-3">
-        <div class="card border-0 shadow-sm">
-            <div class="card-body text-center">
-                <div class="text-muted small">등록 품목</div>
-                <div class="fs-2 fw-bold text-success">{{ part_count }}</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-3">
-        <div class="card border-0 shadow-sm">
-            <div class="card-body text-center">
-                <div class="text-muted small">활성 사용자</div>
-                <div class="fs-2 fw-bold text-info">{{ user_count }}</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-3">
-        <div class="card border-0 shadow-sm">
-            <div class="card-body text-center">
-                <div class="text-muted small">알림 규칙</div>
-                <div class="fs-2 fw-bold text-warning">{{ rule_count }}</div>
-            </div>
-        </div>
-    </div>
-</div>
+<div class="adm">
+    <h1>관리자</h1>
+    <div class="sub">계정·권한, 기준정보, ERP 연동, 알림</div>
 
-<div class="row g-3">
-    <div class="col-md-6">
-        <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white fw-bold">빠른 바로가기</div>
-            <div class="list-group list-group-flush">
-                <a href="{% url 'user_permission_manage' %}" class="list-group-item list-group-item-action"><i class="bi bi-shield-lock me-2"></i>권한 관리</a>
-                <a href="{% url 'admin_app:notification_manage' %}" class="list-group-item list-group-item-action"><i class="bi bi-bell me-2"></i>알림 설정</a>
-                <a href="{% url 'material:erp_master_sync' %}" class="list-group-item list-group-item-action"><i class="bi bi-cloud-download me-2"></i>ERP 마스터 동기화</a>
-                <a href="{% url 'vendor_manage' %}" class="list-group-item list-group-item-action"><i class="bi bi-building me-2"></i>거래처 관리</a>
-            </div>
-        </div>
+    <h2>확인할 일</h2>
+    <div class="box todo">
+        <a href="{% url 'signup_requests' %}" class="{% if signup_count %}on{% endif %}">
+            <span class="dot"></span><span class="what">승인을 기다리는 계정 신청</span>
+            <span class="n">{% if signup_count %}{{ signup_count|intcomma }}건{% else %}없음{% endif %}</span><i class="bi bi-chevron-right go"></i>
+        </a>
+        <a href="{% url 'admin_app:notification_manage' %}" class="{% if pending_count %}on{% endif %}">
+            <span class="dot"></span><span class="what">보내기를 기다리는 알림</span>
+            <span class="n">{% if pending_count %}{{ pending_count|intcomma }}건{% else %}없음{% endif %}</span><i class="bi bi-chevron-right go"></i>
+        </a>
     </div>
-    <div class="col-md-6">
-        <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white fw-bold">알림 현황</div>
-            <div class="card-body">
-                {% if pending_count > 0 %}
-                <div class="alert alert-warning py-2 mb-2">
-                    <i class="bi bi-clock me-1"></i> 대기 중 알림: <strong>{{ pending_count }}건</strong>
-                </div>
-                {% else %}
-                <p class="text-muted mb-0"><i class="bi bi-check-circle me-1"></i> 대기 중인 알림이 없습니다.</p>
-                {% endif %}
-            </div>
-        </div>
+
+    <h2>등록 현황</h2>
+    <div class="box stats">
+        <a href="{% url 'vendor_manage' %}"><div class="l">거래처</div><div class="v">{{ vendor_count|intcomma }}</div></a>
+        <a href="{% url 'part_list' %}"><div class="l">품목</div><div class="v">{{ part_count|intcomma }}</div></a>
+        <a href="{% url 'user_manage' %}"><div class="l">사용 중인 계정</div><div class="v">{{ user_count|intcomma }}</div></a>
+        <a href="{% url 'admin_app:notification_manage' %}"><div class="l">켜진 알림 규칙</div><div class="v">{{ rule_count|intcomma }}</div></a>
     </div>
 </div>
 {% endblock %}
