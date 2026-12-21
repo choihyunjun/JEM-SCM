@@ -9687,6 +9687,9 @@ def production_main(request):
         'mold_total': mold_total,
         'mt_need': mt_need,
     }
+    from . import portal_home                       # 오늘 확인할 일, 현황 숫자, 팀별 바로가기 (material/portal_home.py)
+    context['home'] = portal_home.build(request.user, today, molding_util=molding_util, molding_running=molding_today_count,
+                                        molding_machines=molding_machine_count, mt_need=mt_need, mold_total=mold_total)
     return render(request, 'material/production_main.html', context)
 
 
