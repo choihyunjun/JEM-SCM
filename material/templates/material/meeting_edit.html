@@ -40,6 +40,12 @@
     .mt-people-foot { border-top: 1px solid var(--erp-line, #e5e7eb); padding: 6px 10px; font-size: 0.8rem; color: var(--erp-muted, #6b7280); }
 
     #mtForm:not(.is-pnl) .pnl-only { display: none; }
+    .mt-groups { display: flex; flex-wrap: wrap; gap: 8px; }
+    #mtForm button.mt-group { height: 34px; min-height: 0; padding: 0 14px; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background: #fff; font-size: 0.86rem; font-weight: 600; color: var(--erp-ink, #111827); }
+    #mtForm button.mt-group:hover { background: #f3f4f6; }
+    #mtForm button.mt-group .n { margin-left: 6px; font-weight: 500; color: var(--erp-muted, #6b7280); }
+    #mtForm button.mt-group.on { border-color: var(--erp-brand, #900000); background: var(--erp-brand-soft, #f8ecec); color: var(--erp-brand, #900000); }
+    #mtForm button.mt-group.on .n { color: inherit; }
     .mt-actions { position: sticky; bottom: 0; background: rgba(255,255,255,.94); border-top: 1px solid var(--erp-line, #e5e7eb); padding: 10px 0; margin-top: 16px; z-index: 6; }
     /* 메일 주소: 확정된 주소는 이름표로, 형식이 틀리면 붉은 테두리와 안내 */
     .mt-people.is-wrong { border-color: var(--erp-danger, #b91c1c); }
@@ -102,6 +108,10 @@
                         <option value="" {% if meeting.kind != 'PNL' %}selected{% endif %}>일반 회의</option>
                         <option value="PNL" {% if meeting.kind == 'PNL' %}selected{% endif %}>경영점검회의</option>
                     </select>
+                </div>
+                <div class="col-md-8 mt-field pnl-only">
+                    <label>부문</label>
+                    <div class="mt-groups" id="mtGroups"></div>
                 </div>
                 <div class="col-md-4 mt-field">
                     <label for="mtWhen">회의 일시</label>
@@ -290,21 +300,40 @@
     const guestBox = document.getElementById('mtGuests');
     function node(tag, cls) { const el = document.createElement(tag); if (cls) el.className = cls; return el; }
     function renumber() { topicBox.querySelectorAll('.mr-no').forEach((no, i) => { no.textContent = i + 1; }); }
-    function rowsChanged() { dirty = true; draftSoon(); renumber(); }
+    function rowsChanged() { dirty = true; draftSoon(); renumber(); groupPaint(); }
     function place(box, row, after) { if (after) after.after(row); else box.appendChild(row); }
     function removeButton(row) {
         const off = node('button', 'mr-x');
         off.type = 'button'; off.title = '이 줄 지우기'; off.innerHTML = '&times;';
-        off.addEventListener('click', () => { if (row.pick) row.pick.remove(); row.remove(); rowsChanged(); });
+        off.addEventListener('click', () => { row.remove(); rowsChanged(); });
         return off;
     }
-    // 필수 안건: 안건 주제 칸에 들어가면 목록이 뜨고, 고르면 실행부서에 부문이 들어간다. 이미 넣은 것은 목록에서 빠진다. 목록에 없는 안건은 그냥 적는다
+    // 필수 안건: 경영점검회의에서 부문을 고르면 그 부문의 안건이 안건 줄에 들어간다(실행부서 = 부문). 들어간 줄은 고치거나 지울 수 있고, 부문을 다시 누르면 그 부문 안건을 뺀다
     const required = JSON.parse(document.getElementById('mtRequiredData').textContent);
-    const requiredGroups = new Set(required.map(item => item.name));
-    function requiredLeft(input) {
-        const used = new Set(Array.from(topicBox.querySelectorAll('.mr-title')).filter(other => other !== input).map(other => other.value.trim()));
-        return required.filter(item => !used.has(item.code));
+    const groupBox = document.getElementById('mtGroups'), groups = [];
+    required.forEach(item => { let group = groups.find(g => g.name === item.name); if (!group) { group = { name: item.name, titles: [] }; groups.push(group); } group.titles.push(item.code); });
+    function titleRows() { return Array.from(topicBox.children).map(row => [row, row.querySelector('.mr-title').value.trim()]); }
+    function groupPaint() {
+        const have = new Set(titleRows().map(pair => pair[1]));
+        groups.forEach(group => { const on = group.titles.every(title => have.has(title)); group.button.classList.toggle('on', on); group.button.setAttribute('aria-pressed', on); });
     }
+    groups.forEach(group => {
+        const button = node('button', 'mt-group'), count = node('span', 'n');
+        button.type = 'button'; button.textContent = group.name; count.textContent = group.titles.length; button.appendChild(count);
+        button.addEventListener('click', () => {
+            if (button.classList.contains('on')) {
+                titleRows().forEach(([row, title]) => { if (group.titles.includes(title)) row.remove(); });
+                if (!topicBox.children.length) pairRow(topicBox, {});
+            } else {
+                const have = new Set(titleRows().map(pair => pair[1]));
+                titleRows().forEach(([row, title]) => { if (!title && !row.querySelector('.mr-dept').value.trim() && !row.dataset.id) row.remove(); });   // 비어 있는 줄은 치우고 넣는다
+                group.titles.filter(title => !have.has(title)).forEach(title => pairRow(topicBox, { title: title, dept: group.name }));
+            }
+            rowsChanged();
+        });
+        group.button = button; groupBox.appendChild(button);
+    });
+    topicBox.addEventListener('input', groupPaint);
     // 안건 주제 + 실행부서 한 줄. 안건은 번호(id)를 기억해 두어, 저장해도 참석자가 적은 추진 현황이 남는다
     function pairRow(box, data, focus, after) {
         const row = node('div', 'mr-pair'), titleBox = node('div', 'mr-title-box');
@@ -318,8 +347,6 @@
         dept.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); pairRow(box, {}, true, row); renumber(); } });   // 실행부서에서 Enter = 다음 안건
         [node('span', 'mr-no'), titleBox, dept, removeButton(row)].forEach(part => row.appendChild(part));
         place(box, row, after);
-        row.pick = ErpSearchPick.attach(title, { items: () => requiredLeft(title), showAll: true, suggest: true,
-            onPick: item => { if (!dept.value.trim() || requiredGroups.has(dept.value.trim())) dept.value = item.name; rowsChanged(); } });
         if (focus) title.focus();
     }
     function guestRow(data, focus, after) {
@@ -335,13 +362,12 @@
         if (focus) parts[0].focus();
     }
     function renderRows(data) {
-        Array.from(topicBox.children).forEach(row => { if (row.pick) row.pick.remove(); });
         [topicBox, guestBox].forEach(box => { box.textContent = ''; });
         (data.guests || []).forEach(guest => guestRow(guest));
         if (!guestBox.children.length) guestRow({});
         (data.topics || []).forEach(topic => pairRow(topicBox, topic));
         if (!topicBox.children.length) pairRow(topicBox, {});                      // 비어 있으면 적을 칸을 하나씩 깔아 둔다
-        renumber();
+        renumber(); groupPaint();
     }
     function pairs(box) {
         return Array.from(box.children).map(row => ({ id: parseInt(row.dataset.id, 10) || null, source: row.dataset.source || '',

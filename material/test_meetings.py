@@ -531,14 +531,42 @@ class MeetingFormatTests(TestCase):
         self.assertEqual(meeting.organizer, '옛 이름 부서')
         self.assertIn('<option value="옛 이름 부서" selected', self.client.get(reverse('material:meeting_edit', args=[meeting.pk])).content.decode())   # 목록에 없는 값도 지워지지 않는다
 
+    def test_administrators_edit_the_departments_and_their_fixed_topics(self):
+        import json
+        from material import meeting_presets
+        from material.models import MeetingTopicPreset
+        meeting_presets.save_groups(meeting_presets.DEFAULTS)
+        url = reverse('material:meeting_presets')
+        self.assertEqual(len(meeting_presets.groups()), 4)                     # 처음에는 프로그램에 적혀 있던 목록이 들어 있다
+        self.assertNotIn(url, self.client.get(reverse('material:meeting_list')).content.decode())
+        self.assertEqual(self.client.get(url).status_code, 403)                # 관리자가 아니면 못 본다
+        self.assertEqual(self.client.post(url, {'groups': '[]'}).status_code, 403)
+        boss = User.objects.create_superuser('preset_boss', password='x')
+        self.client.force_login(boss)
+        self.assertIn(url, self.client.get(reverse('material:meeting_list')).content.decode())
+        self.assertEqual(self.client.get(url).context['groups'][0], {'name': '생산부문', 'titles': ['가동률 계획대비 실적', '불량률 계획대비 실적', '불량이슈 현황']})
+        wanted = [{'name': ' 품질부문 ', 'titles': ['고객 불만 현황', '', '고객 불만 현황', '공정 불량 추이']},
+                  {'name': '', 'titles': ['이름 없는 부문']}, {'name': '빈 부문', 'titles': []},
+                  {'name': '품질부문', 'titles': ['겹치는 부문']}, {'name': '공통', 'titles': ['출장 및 내방객 현황']}]
+        self.assertRedirects(self.client.post(url, {'groups': json.dumps(wanted)}), url)
+        self.assertEqual(meeting_presets.groups(), [('품질부문', ['고객 불만 현황', '공정 불량 추이']), ('공통', ['출장 및 내방객 현황'])])
+        offered = self.client.get(reverse('material:meeting_new')).context['required_topics']
+        self.assertEqual(offered[0], {'code': '고객 불만 현황', 'name': '품질부문'})    # 소집 화면이 고친 목록을 쓴다
+        self.client.post(url, {'groups': 'not json'})
+        self.assertEqual(MeetingTopicPreset.objects.count(), 3)                # 읽지 못한 내용으로는 지우지 않는다
+
     def test_required_topics_are_offered_in_the_topic_fields(self):
+        from material import meeting_presets
+        meeting_presets.save_groups(meeting_presets.DEFAULTS)
         response = self.client.get(reverse('material:meeting_new'))
         offered = [item['code'] for item in response.context['required_topics']]
         for title in ('가동률 계획대비 실적', 'RFQ 진척현황', '양산품 개선활동 현황', '출장 및 내방객 현황'):
             self.assertIn(title, offered)
         self.assertEqual(len(offered), 10)
-        for part in ('id="mtRequiredData"', 'showAll: true'):
-            self.assertIn(part, response.content.decode())                     # 소집 화면의 안건 주제 칸에서 필수 안건을 고른다
+        page = response.content.decode()
+        for part in ('id="mtRequiredData"', 'id="mtGroups"'):
+            self.assertIn(part, page)                                          # 소집 화면은 부문을 고르면 그 부문 안건이 들어간다
+        self.assertNotIn('ErpSearchPick.attach(title', page)                   # 안건 주제 칸의 고르는 목록은 없앴다
         self.save(self.rows())
         view = self.client.get(reverse('material:meeting_detail', args=[Meeting.objects.get().pk]))
         self.assertEqual([item['code'] for item in view.context['required_topics']], offered)

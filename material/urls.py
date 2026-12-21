@@ -17,6 +17,7 @@ from . import meeting_format
 from . import meeting_live
 from . import meeting_guest
 from . import meeting_items
+from . import meeting_presets
 from . import shipping_close
 from . import shipping_labels
 
@@ -263,6 +264,7 @@ urlpatterns = [
     path('portal/budget/links/', budget_links.budget_links, name='budget_links'),
     path('portal/meetings/', meetings.meeting_list, name='meeting_list'),
     path('portal/meetings/new/', meetings.meeting_edit, name='meeting_new'),
+    path('portal/meetings/settings/', meeting_presets.meeting_presets, name='meeting_presets'),
     path('portal/meetings/<int:pk>/live/', meeting_live.meeting_live, name='meeting_live'),
     path('portal/meetings/<int:pk>/live/save/', meeting_live.meeting_live_save, name='meeting_live_save'),
     path('portal/meetings/<int:pk>/close/', meeting_live.meeting_close, name='meeting_close'),

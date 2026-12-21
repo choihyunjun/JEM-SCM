@@ -39,7 +39,10 @@
             <span class="dtl-title d-block">회의 관리</span>
             <span class="text-muted small">회의를 소집해 안건을 미리 돌리고, 의견을 모은 뒤 회의록으로 남깁니다.</span>
         </div>
-        <a href="{% url 'material:meeting_new' %}" class="dtl-btn-dark"><i class="bi bi-plus-lg me-1"></i>회의 소집</a>
+        <div class="d-flex gap-2">
+            {% if request.user.is_superuser %}<a href="{% url 'material:meeting_presets' %}" class="dtl-btn-outline"><i class="bi bi-gear me-1"></i>회의 설정</a>{% endif %}
+            <a href="{% url 'material:meeting_new' %}" class="dtl-btn-dark"><i class="bi bi-plus-lg me-1"></i>회의 소집</a>
+        </div>
     </div>
 
     <div class="ml-bar">

@@ -2235,6 +2235,18 @@ class MeetingFollowup(models.Model):
         verbose_name_plural = "다음 회의 보고 안건"
 
 
+class MeetingTopicPreset(models.Model):
+    """회의 설정: 부문과 그 부문의 고정 안건 한 건. 관리자가 화면에서 고친다 (material/meeting_presets.py)."""
+    group = models.CharField("부문", max_length=60)
+    title = models.CharField("안건", max_length=200)
+    position = models.PositiveIntegerField("순서", default=0)
+
+    class Meta:
+        ordering = ['position', 'id']
+        verbose_name = "회의 고정 안건"
+        verbose_name_plural = "회의 고정 안건"
+
+
 class MeetingGuest(models.Model):
     """회의에 오는 외부 참석자 한 명."""
     meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='guests')

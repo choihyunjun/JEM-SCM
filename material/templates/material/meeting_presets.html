@@ -1,0 +1,102 @@
+{% extends "material/production_base.html" %}
+{% block title %}회의 설정{% endblock %}
+
+{% block production_content %}
+<style>
+    .mp-page { max-width: 880px; }
+    .mp-group { margin-bottom: 16px; }
+    .mp-head { display: grid; grid-template-columns: minmax(0, 280px) 1fr auto; gap: 8px; align-items: center; margin-bottom: 12px; }
+    .mp-head .cnt { font-size: 0.8rem; color: var(--erp-muted, #6b7280); }
+    .mp-label { font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); margin-bottom: 5px; }
+    .mp-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 30px; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .mp-no { text-align: center; font-size: 0.84rem; color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; }
+    #mpForm .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
+    #mpForm .mp-name { font-weight: 600; }
+    #mpForm button.mp-x { width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; background: none; font-size: 1.15rem; line-height: 1; color: #9ca3af; }
+    #mpForm button.mp-x:hover { color: var(--erp-danger, #b91c1c); }
+    #mpForm button.mp-add { height: 30px; min-height: 0; padding: 0 11px; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background: #fff; font-size: 0.82rem; color: #374151; }
+    #mpForm button.mp-add:hover { background: #f3f4f6; }
+    #mpForm button.mp-drop { height: 30px; min-height: 0; padding: 0 11px; border: 0; background: none; font-size: 0.82rem; color: var(--erp-muted, #6b7280); }
+    #mpForm button.mp-drop:hover { color: var(--erp-danger, #b91c1c); }
+    .mp-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 20px; }
+</style>
+
+<form method="post" id="mpForm" class="mp-page mx-auto">
+    {% csrf_token %}
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <span class="dtl-title d-block">회의 설정</span>
+            <span class="text-muted small">경영점검회의를 소집할 때 부문을 고르면 그 부문의 고정 안건이 들어갑니다.</span>
+        </div>
+        <a href="{% url 'material:meeting_list' %}" class="dtl-btn-outline"><i class="bi bi-arrow-left me-1"></i>회의 관리</a>
+    </div>
+
+    <div id="mpGroups"></div>
+
+    <div class="mp-foot">
+        <button type="button" class="mp-add" id="mpGroupAdd"><i class="bi bi-plus-lg"></i> 부문 추가</button>
+        <button type="submit" class="dtl-btn-dark"><i class="bi bi-check-lg me-1"></i>저장</button>
+    </div>
+    {{ groups|json_script:"mpData" }}
+    <input type="hidden" name="groups" id="mpValue">
+</form>
+
+<script>
+(function () {
+    const form = document.getElementById('mpForm'), box = document.getElementById('mpGroups');
+    let dirty = false;
+    function node(tag, cls) { const el = document.createElement(tag); if (cls) el.className = cls; return el; }
+    function repaint(card) {
+        const rows = card.querySelectorAll('.mp-row');
+        rows.forEach((row, i) => { row.querySelector('.mp-no').textContent = i + 1; });
+        card.querySelector('.cnt').textContent = '안건 ' + Array.from(rows).filter(row => row.querySelector('input').value.trim()).length + '건';
+    }
+    function titleRow(card, value, focus, after) {
+        const row = node('div', 'mp-row'), input = node('input', 'form-control mp-title'), off = node('button', 'mp-x');
+        input.type = 'text'; input.maxLength = 200; input.value = value || ''; input.setAttribute('aria-label', '안건');
+        off.type = 'button'; off.title = '이 안건 지우기'; off.innerHTML = '&times;';
+        off.addEventListener('click', () => { row.remove(); dirty = true; repaint(card); });
+        input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); titleRow(card, '', true, row); repaint(card); } });   // Enter = 다음 안건
+        [node('span', 'mp-no'), input, off].forEach(part => row.appendChild(part));
+        if (after) after.after(row); else card.querySelector('.mp-titles').appendChild(row);
+        if (focus) input.focus();
+    }
+    function groupCard(data, focus) {
+        const card = node('div', 'dtl-card mp-group'), inner = node('div', 'p-3 p-md-4'), head = node('div', 'mp-head');
+        const name = node('input', 'form-control mp-name'), drop = node('button', 'mp-drop'), add = node('button', 'mp-add');
+        name.type = 'text'; name.maxLength = 60; name.value = data.name || ''; name.setAttribute('aria-label', '부문 이름');
+        drop.type = 'button'; drop.textContent = '부문 지우기';
+        drop.addEventListener('click', () => {
+            if (card.querySelectorAll('.mp-title').length && !confirm('이 부문과 그 안건을 지울까요?')) return;
+            card.remove(); dirty = true;
+        });
+        add.type = 'button'; add.innerHTML = '<i class="bi bi-plus-lg"></i> 안건 추가';
+        add.addEventListener('click', () => { titleRow(card, '', true); repaint(card); });
+        const label = node('div', 'mp-label'); label.textContent = '고정 안건';
+        [name, node('span', 'cnt'), drop].forEach(part => head.appendChild(part));
+        [head, label, node('div', 'mp-titles'), add].forEach(part => inner.appendChild(part));
+        card.appendChild(inner); box.appendChild(card);
+        (data.titles || []).forEach(title => titleRow(card, title));
+        if (!(data.titles || []).length) titleRow(card, '');
+        repaint(card);
+        if (focus) name.focus();
+    }
+    JSON.parse(document.getElementById('mpData').textContent).forEach(group => groupCard(group));
+    if (!box.children.length) groupCard({});
+    document.getElementById('mpGroupAdd').addEventListener('click', () => { groupCard({}, true); dirty = true; });
+    box.addEventListener('input', e => { dirty = true; const card = e.target.closest('.mp-group'); if (card) repaint(card); });
+    form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('input')) e.preventDefault(); });   // 칸 안의 Enter가 저장으로 넘어가지 않게
+    form.addEventListener('submit', e => {
+        const groups = Array.from(box.children).map(card => ({ name: card.querySelector('.mp-name').value.trim(),
+            titles: Array.from(card.querySelectorAll('.mp-title')).map(input => input.value.trim()).filter(Boolean) }));
+        const nameless = groups.find(group => !group.name && group.titles.length);
+        if (nameless) { e.preventDefault(); alert('부문 이름을 적어 주세요.'); return; }
+        const names = groups.map(group => group.name).filter(Boolean);
+        if (new Set(names).size !== names.length) { e.preventDefault(); alert('같은 이름의 부문이 두 개 있습니다.'); return; }
+        document.getElementById('mpValue').value = JSON.stringify(groups);
+        dirty = false;
+    });
+    window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+})();
+</script>
+{% endblock %}

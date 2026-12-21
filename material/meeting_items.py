@@ -10,18 +10,14 @@ from .models import MeetingFollowup, MeetingGuest, MeetingTopic
 
 MAX_ROWS = 60
 
-# 필수 안건: 안건 주제 칸에서 골라 넣는 목록 (부문, 안건들). 목록에 없는 안건은 지금처럼 직접 적는다.
-REQUIRED_TOPICS = [
-    ('생산부문', ['가동률 계획대비 실적', '불량률 계획대비 실적', '불량이슈 현황']),
-    ('영업부문', ['릴레이 단가인하 방어 추진현황', 'RFQ 진척현황']),
-    ('연구부문', ['현재 연구개발 진행 현황', '연구개발 이슈사항', '추가비용발생 안건', '양산품 개선활동 현황']),
-    ('공통', ['출장 및 내방객 현황']),
-]
-
-
 def required_topic_items():
-    """화면의 공용 검색 기능에 넘길 모양: [{code: 안건, name: 부문}]"""
-    return [{'code': title, 'name': group} for group, titles in REQUIRED_TOPICS for title in titles]
+    """부문별 고정 안건(관리자가 회의 설정에서 고치는 목록). 화면에 넘길 모양: [{code: 안건, name: 부문}]
+
+    소집 화면에서는 경영점검회의의 부문을 고르면 그 부문 안건이 안건 줄에 들어가고,
+    보기 화면의 '다음 회의 필수 보고 안건' 칸에서는 목록에서 골라 넣는다. 목록에 없는 안건은 직접 적는다.
+    """
+    from . import meeting_presets
+    return [{'code': title, 'name': group} for group, titles in meeting_presets.groups() for title in titles]
 
 
 def _text(value, limit):
