@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     "qms",
     "material",
     "admin_app.apps.AdminAppConfig",
+    "shared_calendar.apps.SharedCalendarConfig",  # GLOW 공유캘린더 (SCM 화면 없음)
 ]
 
 MIDDLEWARE = [

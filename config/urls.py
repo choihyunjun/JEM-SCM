@@ -160,6 +160,9 @@ urlpatterns = [
     # 7. 관리자 (Admin App)
     # ------------------------------------------------------------------
     path('system/', include('admin_app.urls')),
+
+    # GLOW 공유캘린더: GLOW 프로그램만 쓰는 접속 창구 (SCM 화면·메뉴 없음)
+    path('glow/api/', include('shared_calendar.urls')),
     
     path('return/confirm/<int:pk>/', views.confirm_return, name='confirm_return'), # ✅ [신규] 반출 확인
 ]
