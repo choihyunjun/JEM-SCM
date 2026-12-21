@@ -146,7 +146,7 @@ def _event_row(event):
     return {'id': event.id, 'calendar': event.calendar_id, 'title': event.title,
             'start': event.start_date.isoformat(), 'end': event.end_date.isoformat(),
             'startTime': _time(event.start_time), 'endTime': _time(event.end_time), 'memo': event.memo,
-            'revision': event.revision, 'updatedBy': _name(event.updated_by),
+            'status': event.status, 'revision': event.revision, 'updatedBy': _name(event.updated_by),
             'updated': event.updated_at.isoformat() if event.updated_at else ''}
 
 
@@ -248,6 +248,9 @@ def calendar_leave(request, pk):
 
 
 # ---------------------------------------------------------------- 일정
+STATUSES = ('todo', 'doing', 'done')
+
+
 def _clock(value, label):
     value = str(value or '')
     if not value:
@@ -275,8 +278,14 @@ def _event_fields(data, user):
     memo = str(data.get('memo') or '')
     if len(memo) > 4000:
         raise Refused('메모는 4,000자 안으로 입력해 주세요.')
-    return {'calendar': calendar, 'title': title, 'start_date': start, 'end_date': end,
-            'start_time': start_time, 'end_time': end_time, 'memo': memo}
+    fields = {'calendar': calendar, 'title': title, 'start_date': start, 'end_date': end,
+              'start_time': start_time, 'end_time': end_time, 'memo': memo}
+    # 상태를 모르는 예전 GLOW는 이 값을 보내지 않는다. 그때는 저장된 상태를 그대로 둔다(새 일정은 '할 일').
+    if data.get('status') is not None:
+        if data['status'] not in STATUSES:
+            raise Refused('일정 상태가 올바르지 않습니다.')
+        fields['status'] = data['status']
+    return fields
 
 
 def _event(user, pk):

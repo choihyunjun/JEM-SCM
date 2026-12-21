@@ -171,6 +171,19 @@ class SharedCalendarApiTests(TestCase):
         self.assertEqual([e['title'] for e in self.state('kim')['events']], ['걸침', '12월'])
         self.assertEqual(self.call('kim', 'GET', 'state/', {'from': '2026-01-01', 'to': '2028-01-01'}).status_code, 400)
 
+    def test_event_status_is_kept_when_an_older_glow_leaves_it_out(self):
+        calendar = self.make_calendar()
+        made = self.call('lee', 'POST', 'events/', self.event(calendar)).json()['event']
+        self.assertEqual(made['status'], 'todo')
+        done = self.call('kim', 'POST', f"events/{made['id']}/", self.event(calendar, status='done', revision=1)).json()['event']
+        self.assertEqual((done['status'], done['revision']), ('done', 2))
+        # 상태를 모르는 예전 GLOW가 제목만 고쳐도 완료 표시는 남는다.
+        again = self.call('lee', 'POST', f"events/{made['id']}/", self.event(calendar, title='고객 감사(시간 변경)', revision=2)).json()['event']
+        self.assertEqual((again['status'], again['title']), ('done', '고객 감사(시간 변경)'))
+        self.assertEqual(self.state('kim')['events'][0]['status'], 'done')
+        self.assertEqual(self.call('kim', 'POST', f"events/{made['id']}/", self.event(calendar, status='끝', revision=3)).status_code, 400)
+        self.assertEqual(self.call('kim', 'POST', 'events/', self.event(calendar, status='doing')).json()['event']['status'], 'doing')
+
     def test_bad_event_values_are_refused(self):
         calendar = self.make_calendar()
         for bad in ({'title': ''}, {'start': '2026-12-12', 'end': '2026-12-11'}, {'start': '12/10'}, {'endTime': '10:00'},

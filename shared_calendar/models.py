@@ -34,6 +34,7 @@ class SharedEvent(models.Model):
     start_time = models.TimeField(null=True, blank=True)   # 비어 있으면 하루 종일
     end_time = models.TimeField(null=True, blank=True)
     memo = models.TextField(blank=True)
+    status = models.CharField(max_length=5, default='todo')   # todo 할 일 · doing 진행 중 · done 완료
     revision = models.PositiveIntegerField(default=1)      # 고칠 때마다 1씩 오른다. 두 사람이 같은 일정을 겹쳐 고치는 것을 막는다
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
     updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
