@@ -3,105 +3,129 @@
 {% block title %}업무포털{% endblock %}
 
 {% block production_content %}
-{# 자료는 material/portal_home.py 가 만든다. 팀마다 색 이름(tone)이 하나씩 있다. #}
+{# 틀은 SCM 대시보드(orders/templates/scm_alert_dashboard.html)와 같다. 자료는 material/portal_home.py 가 만든다. #}
 <style>
-    .t-meet { --c: #6b46c1; --bg: #f3ebff; }
-    .t-plan { --c: #2f855a; --bg: #e6f7ec; }
-    .t-molding { --c: #3182ce; --bg: #ebf4ff; }
-    .t-mold { --c: #e53e3e; --bg: #fff0f0; }
-    .t-common { --c: #c27c0e; --bg: #fff6dd; }
-    .t-budget { --c: #2c8a8a; --bg: #e2f7f6; }
-
-    /* 오늘 확인할 일 */
-    .hd-todo { background: linear-gradient(135deg, #742a2a 0%, #9b2c2c 100%); color: #fff; border-radius: 14px; padding: 18px 22px; margin-bottom: 22px; }
-    .hd-todo.none { background: linear-gradient(135deg, #22663f 0%, #2f855a 100%); }
-    .hd-todo .ttl { font-size: 1rem; font-weight: 800; margin-bottom: 12px; }
-    .hd-todo.none .ttl { margin-bottom: 0; }
-    .hd-pills { display: flex; flex-wrap: wrap; gap: 10px; }
-    .hd-pill {
-        background: #fff; color: #2d3748; border-radius: 10px; padding: 9px 14px; text-decoration: none;
-        display: flex; align-items: center; gap: 10px; font-size: 0.88rem; font-weight: 700; transition: all 0.2s;
-    }
-    .hd-pill:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,0.25); color: #2d3748; text-decoration: none; }
-    .hd-pill i { color: var(--c); font-size: 1.05rem; }
-    .hd-pill .note { font-weight: 500; color: #718096; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .hd-pill .cnt { background: #e53e3e; color: #fff; border-radius: 10px; padding: 0 9px; font-variant-numeric: tabular-nums; }
-
-    /* 팀별 묶음 */
-    .team-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 18px; }
-    .team { border-radius: 14px; background: #fff; border: 1px solid #e2e8f0; overflow: hidden; }
-    .team-head { background: var(--bg); color: var(--c); padding: 12px 20px; font-size: 1rem; font-weight: 800; display: flex; align-items: center; gap: 10px; }
-    .team-head .ic { width: 34px; height: 34px; border-radius: 9px; background: var(--c); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.05rem; }
-    .team-body { padding: 18px 20px; }
-    .team-figs { display: flex; flex-wrap: wrap; gap: 32px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px dashed #e2e8f0; }
-    .team-figs a { text-decoration: none; display: block; }
-    .fig-label { font-size: 0.8rem; color: #718096; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-    .fig-label i { color: var(--c); font-size: 1rem; }
-    .fig-value { font-size: 2rem; font-weight: 800; color: #2d3748; line-height: 1.25; font-variant-numeric: tabular-nums; }
-    .fig-value small { font-size: 0.9rem; font-weight: 700; color: #718096; margin-left: 3px; }
-    .fig-sub { font-size: 0.75rem; color: #718096; }
-    .s-good .fig-value { color: #2f855a; }
-    .s-warn .fig-value { color: #c27c0e; }
-    .s-bad .fig-value { color: #e53e3e; }
-    .team-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-    .team-link {
-        display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px;
-        border: 1px solid #edf2f7; text-decoration: none; transition: all 0.2s;
-    }
-    .team-link:hover { background: var(--bg); border-color: transparent; text-decoration: none; }
-    .team-link .ic { width: 38px; height: 38px; border-radius: 10px; background: var(--bg); color: var(--c); flex: none; display: flex; align-items: center; justify-content: center; font-size: 1.15rem; }
-    .team-link .nm { font-size: 0.88rem; font-weight: 700; color: #2d3748; }
-    .team-link .ds { font-size: 0.72rem; color: #718096; }
+    .ph-table tbody tr { cursor: pointer; }
+    .ph-team { font-size: 0.75rem; color: var(--erp-muted, #6c757d); margin: 14px 0 6px; }
+    .ph-team:first-child { margin-top: 0; }
 </style>
+<div class="erp-dashboard">
 
-<div class="prod-header d-flex justify-content-between align-items-center">
-    <h2><i class="bi bi-building-gear me-2"></i>업무포털</h2>
-    <div class="date-badge"><i class="bi bi-calendar3 me-1"></i>{{ today|date:"Y년 n월 j일" }}</div>
-</div>
+    <div class="d-flex justify-content-between align-items-center mb-4 pt-2 erp-dashboard-heading">
+        <h1>업무포털</h1>
+        <span class="text-muted small">{{ today|date:"Y-m-d" }}</span>
+    </div>
 
-{% if home.todo %}
-<div class="hd-todo">
-    <div class="ttl"><i class="bi bi-bell-fill me-2"></i>오늘 확인할 일 {{ home.todo|length }}건</div>
-    <div class="hd-pills">
-        {% for item in home.todo %}
-        <a class="hd-pill t-{{ item.tone }}" href="{{ item.url }}">
-            <i class="bi {{ item.icon }}"></i><span>{{ item.what }}</span>
-            {% if item.note %}<span class="note">{{ item.note }}</span>{% endif %}
-            {% if item.count %}<span class="cnt">{{ item.count }}</span>{% endif %}
-        </a>
+    {% if home.figures.today %}
+    <div class="row g-3 mb-4 erp-kpi-strip">
+        {% for f in home.figures.today %}
+        <div class="col-md col-sm-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body">
+                    <div class="small text-muted mb-1">{{ f.label }}</div>
+                    <div class="h3 fw-bold mb-0 {% if f.state == 'bad' %}text-danger{% elif f.state == 'warn' %}text-warning{% else %}erp-kpi-neutral{% endif %}">{{ f.value }}</div>
+                    <div class="small text-muted mt-2">{{ f.sub }}</div>
+                </div>
+            </div>
+        </div>
         {% endfor %}
     </div>
-</div>
-{% else %}
-<div class="hd-todo none"><div class="ttl"><i class="bi bi-check-circle-fill me-2"></i>오늘 확인할 일이 없습니다</div></div>
-{% endif %}
+    {% endif %}
 
-<div class="team-grid">
-    {% for team in home.teams %}
-    <div class="team t-{{ team.tone }}">
-        <div class="team-head"><span class="ic"><i class="bi {{ team.icon }}"></i></span>{{ team.name }}</div>
-        <div class="team-body">
-            {% if team.figures %}
-            <div class="team-figs">
-                {% for f in team.figures %}
-                <a href="{{ f.url }}" class="s-{{ f.state }}">
-                    <div class="fig-label"><i class="bi {{ f.icon }}"></i>{{ f.label }}</div>
-                    <div class="fig-value">{{ f.value }}<small>{{ f.unit }}</small></div>
-                    <div class="fig-sub">{{ f.sub }}</div>
-                </a>
-                {% endfor %}
+    {% if home.figures.check %}
+    <div class="row g-3 mb-4 erp-kpi-strip erp-kpi-strip--secondary">
+        {% for f in home.figures.check %}
+        <div class="col-md col-sm-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body">
+                    <div class="small text-muted mb-1">{{ f.label }}</div>
+                    <div class="h3 fw-bold mb-0 {% if f.state == 'bad' %}text-danger{% elif f.state == 'warn' %}text-warning{% else %}text-secondary{% endif %}">{{ f.value }}</div>
+                    <div class="small text-muted mt-2">{{ f.sub }}</div>
+                </div>
             </div>
-            {% endif %}
-            <div class="team-links">
-                {% for link in team.links %}
-                <a class="team-link" href="{{ link.url }}">
-                    <span class="ic"><i class="bi {{ link.icon }}"></i></span>
-                    <span><span class="nm d-block">{{ link.name }}</span><span class="ds d-block">{{ link.desc }}</span></span>
-                </a>
-                {% endfor %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="row g-4 align-items-stretch erp-dashboard-content">
+        <div class="col-lg-8 d-flex flex-column">
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span>오늘 확인할 일</span>
+                    <span class="small {% if home.todo %}text-danger{% else %}text-muted{% endif %}">{{ home.todo|length }}건</span>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive erp-dashboard-table">
+                        <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
+                            <thead class="table-light sticky-top">
+                                <tr><th style="width: 120px;">담당</th><th class="text-start">확인할 일</th><th class="text-start">내용</th><th style="width: 90px;">건수</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for item in home.todo %}
+                                <tr onclick="location.href='{{ item.url }}'">
+                                    <td class="small text-muted">{{ item.team }}</td>
+                                    <td class="text-start fw-bold">{{ item.what }}</td>
+                                    <td class="text-start small text-muted">{{ item.note }}</td>
+                                    <td class="fw-bold text-danger">{{ item.count }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr>
+                                    <td colspan="4" class="py-4 text-muted">
+                                        <i class="bi bi-check-circle-fill fs-2 text-success d-block mb-2"></i>
+                                        오늘 확인할 일이 없습니다
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span>7일 안 회의</span>
+                    <span class="small text-muted">{{ home.meetings|length }}건</span>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive erp-dashboard-table">
+                        <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
+                            <thead class="table-light sticky-top">
+                                <tr><th style="width: 120px;">날짜</th><th style="width: 90px;">시간</th><th class="text-start">회의</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for m in home.meetings %}
+                                <tr onclick="location.href='{{ m.url }}'">
+                                    <td class="small {% if m.today %}fw-bold text-danger{% endif %}">{% if m.today %}오늘{% else %}{{ m.day }}{% endif %}</td>
+                                    <td class="small">{{ m.time }}</td>
+                                    <td class="text-start">{{ m.title }}</td>
+                                </tr>
+                                {% empty %}
+                                <tr><td colspan="3" class="py-4 text-muted">예정된 회의가 없습니다</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-4 d-flex flex-column">
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-white">바로가기</div>
+                <div class="card-body">
+                    {% for team in home.teams %}
+                    <div class="ph-team">{{ team.name }}</div>
+                    <div class="row g-2">
+                        {% for link in team.links %}
+                        <div class="col-6"><a href="{{ link.url }}" class="btn btn-outline-secondary w-100 py-3">{{ link.name }}</a></div>
+                        {% endfor %}
+                    </div>
+                    {% endfor %}
+                </div>
             </div>
         </div>
     </div>
-    {% endfor %}
 </div>
 {% endblock %}
