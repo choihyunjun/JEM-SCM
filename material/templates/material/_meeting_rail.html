@@ -15,12 +15,13 @@
     .md-rail-group { font-size: 0.74rem; color: var(--erp-muted, #6b7280); padding: 8px 8px 2px; }
     .md-rail a.go { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; font-size: 0.84rem; color: var(--erp-ink, #1f2937); text-decoration: none; line-height: 1.35; }
     .md-rail a.go:hover { background: #f3f4f6; }
-    .md-rail a.go.is-here { background: #f3f4f6; font-weight: 600; box-shadow: inset 2px 0 0 var(--erp-brand, #8b0000); }
     .md-rail a.go .no { width: 16px; flex: none; color: var(--erp-muted, #6b7280); font-size: 0.78rem; }
     .md-rail a.go .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .md-rail a.go .n { color: var(--erp-muted, #6b7280); font-size: 0.78rem; }
     .md-rail a.go .s { flex: none; font-size: 0.72rem; font-weight: 600; color: #6b7280; }
     .md-rail a.go .s.is-amber { color: #b45309; } .md-rail a.go .s.is-green { color: #15803d; } .md-rail a.go .s.is-red { color: #b91c1c; }
+    .md-rail a.go.is-here { background: var(--erp-brand, #900000); color: #fff; font-weight: 600; }
+    .md-rail a.go.is-here .no, .md-rail a.go.is-here .n, .md-rail a.go.is-here .s { color: #fff; }
     .md-rail .tool { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; min-height: 0; padding: 0 8px; border: 0; border-radius: 6px; background: none;
                      font-size: 0.84rem; color: var(--erp-ink, #1f2937); text-align: left; text-decoration: none; }
     .md-rail .tool:hover { background: #f3f4f6; }
