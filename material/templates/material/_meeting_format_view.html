@@ -29,6 +29,11 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     .mf-pnl.is-live td:last-child, .mf-pnl.is-live tr.sum td { padding-right: 22px; }
     .mf-pair { display: grid; grid-template-columns: 20px minmax(0, 1fr) 200px 30px; gap: 8px; align-items: center; margin-bottom: 8px; }
     .mf-pair .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
+    .mf-new { display: grid; grid-template-columns: 20px minmax(0, 1fr) 200px auto 30px; gap: 8px; align-items: center; }
+    .mf-topic + .mf-new { padding-top: 14px; }
+    .mf-topic:has(+ .mf-new.d-none) { border-bottom: 0; padding-bottom: 0; }
+    .mf-new .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
+    .mf-new .dtl-btn-dark { height: 36px; min-height: 0; padding: 0 16px; }
     button.mf-x { width: 30px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9ca3af; font-size: 1.15rem; line-height: 1; }
     button.mf-x:hover { background: #f3f4f6; color: var(--erp-danger, #b91c1c); }
     button.mf-add { height: 30px; min-height: 0; padding: 0 11px; border: 1px solid var(--erp-line, #dbe1e8); border-radius: 6px; background: #fff; font-size: 0.82rem; font-weight: 400; color: #374151; }
@@ -68,7 +73,7 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
         .mf-step { grid-template-columns: minmax(0, 1fr) 118px 90px 30px; } .mf-step.is-view { grid-template-columns: minmax(0, 1fr) 100px 80px; } }
 </style>
 {% elif part == 'topics' %}
-<div class="mf-section">안건별 추진 현황{% if topics %}<span class="side">{{ topics|length }}건</span>{% endif %}</div>
+<div class="mf-section">안건별 추진 현황{% if topics or can_report %}<span class="side">{% if topics %}{{ topics|length }}건{% endif %}{% if can_report %}<button type="button" class="mf-add ms-2" id="mfTopicAdd"><i class="bi bi-plus-lg"></i> 안건 추가</button>{% endif %}</span>{% endif %}</div>
 {% for topic in topics %}
 <div class="mf-topic" id="topic{{ topic.pk }}" data-topic="{{ topic.pk }}">
     <div class="mf-top">
@@ -114,8 +119,18 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     {% endif %}
 </div>
 {% empty %}
-{% if meeting.agenda %}<div class="mf-text">{{ meeting.agenda }}</div>{% else %}<div class="mf-empty">안건이 아직 없습니다.</div>{% endif %}
+{% if meeting.agenda %}<div class="mf-text">{{ meeting.agenda }}</div>{% elif not can_report %}<div class="mf-empty">안건이 아직 없습니다.</div>{% endif %}
 {% endfor %}
+{% if can_report %}
+{# 안건 추가 줄: 안건이 없으면 처음부터 열어 두고, 있으면 [안건 추가]를 눌러 맨 아래에 연다 #}
+<div class="mf-new{% if topics %} d-none{% endif %}" id="mfTopicNew">
+    <span class="mf-no">{{ topics|length|add:1 }}</span>
+    <input type="text" class="form-control" id="mfTopicTitle" maxlength="200" placeholder="안건" aria-label="새 안건">
+    <input type="text" class="form-control" id="mfTopicDept" maxlength="60" placeholder="실행부서" aria-label="새 안건 실행부서">
+    <button type="button" class="dtl-btn-dark" id="mfTopicSave">추가</button>
+    <button type="button" class="mf-x" id="mfTopicCancel" title="닫기" aria-label="닫기">&times;</button>
+</div>
+{% endif %}
 {% elif part == 'pnl' %}
 <div class="mf-section">손익 참고자료{% if period_text %}<span class="fw-normal">{{ period_text }}</span>{% endif %}<span class="side">단위: 원</span></div>
 {% if pnl.filled or can_report %}

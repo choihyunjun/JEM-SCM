@@ -344,6 +344,34 @@ class MeetingFormatTests(TestCase):
         topic.refresh_from_db()
         self.assertEqual((topic.progress, topic.status), ('풀고 고침', 'DONE'))
 
+    def test_topics_are_added_from_the_view_screen(self):
+        self.save(self.rows(topics=[]))
+        meeting = Meeting.objects.get()
+        detail = reverse('material:meeting_detail', args=[meeting.pk])
+        page = self.client.get(detail).content.decode()
+        self.assertIn('id="mfTopicAdd"', page)                                 # 안건이 없으면 추가 줄을 처음부터 열어 둔다
+        self.assertIn('<div class="mf-new" id="mfTopicNew">', page)
+        self.assertNotIn('안건이 아직 없습니다', page)
+        self.client.force_login(self.kim)                                      # 참석자도 안건을 올린다
+        self.assertFalse(self.live(meeting.pk, what='topic_add', title='  ', dept='생산팀').json()['ok'])   # 제목 없는 안건은 받지 않는다
+        state = self.live(meeting.pk, what='topic_add', title='납기 점검', dept='생산1팀').json()
+        self.live(meeting.pk, what='topic_add', title='불량 대책')
+        self.assertEqual((state['ok'], len(state['topics'])), (True, 1))
+        self.assertEqual([(t.order, t.title, t.dept, t.reported_by) for t in meeting.topics.all()],
+                         [(0, '납기 점검', '생산1팀', '김참석'), (1, '불량 대책', '', '김참석')])
+        meeting.refresh_from_db()
+        self.assertEqual(meeting.agenda, '납기 점검\n불량 대책')                # 소집 메일·찾기에 쓰는 안건 글에도 붙는다
+        page = self.client.get(detail).content.decode()
+        self.assertIn('<div class="mf-new d-none" id="mfTopicNew">', page)    # 안건이 있으면 [안건 추가]를 눌러야 열린다
+        self.assertIn('data-live="progress"', page)
+        self.client.force_login(self.lee)                                      # 참석자가 아니면 못 올린다
+        self.live(meeting.pk, what='topic_add', title='남의 안건')
+        self.client.force_login(self.writer)
+        self.client.post(reverse('material:meeting_close', args=[meeting.pk]))
+        self.assertEqual(self.live(meeting.pk, what='topic_add', title='확정 뒤').status_code, 403)   # 확정하면 못 올린다
+        self.assertNotIn('id="mfTopicAdd"', self.client.get(detail).content.decode())
+        self.assertEqual(meeting.topics.count(), 2)
+
     def test_closed_meeting_is_reopened_only_by_an_administrator(self):
         self.save(self.rows())
         meeting = Meeting.objects.get()

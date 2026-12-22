@@ -453,6 +453,29 @@
         document.getElementById('mfFollowAdd').addEventListener('click', () => { followRow({}, true); followNumber(); });
     }
 
+    // ── 안건 추가: 보기 화면에서 안건을 하나 더 올리고, 새로 받은 화면에서 그 안건으로 내려간다 ──
+    const topicNew = document.getElementById('mfTopicNew');
+    if (topicNew) {
+        const topicTitle = document.getElementById('mfTopicTitle'), topicDept = document.getElementById('mfTopicDept'), topicSave = document.getElementById('mfTopicSave');
+        ErpSearchPick.attach(topicTitle, { items: () => required, showAll: true, suggest: true,
+            onPick: item => { if (!topicDept.value.trim() || requiredGroups.has(topicDept.value.trim())) topicDept.value = item.name; } });
+        document.getElementById('mfTopicAdd').addEventListener('click', () => { topicNew.classList.remove('d-none'); topicNew.scrollIntoView({ block: 'nearest' }); topicTitle.focus(); });
+        document.getElementById('mfTopicCancel').addEventListener('click', () => { topicTitle.value = ''; topicDept.value = ''; if (cards.length) topicNew.classList.add('d-none'); });
+        function addTopic() {
+            if (!topicTitle.value.trim()) { topicTitle.focus(); return; }
+            topicSave.disabled = true;
+            post({ what: 'topic_add', title: topicTitle.value.trim(), dept: topicDept.value.trim() }).then(state => {
+                topicSave.disabled = false;
+                if (!state || !state.ok) return;
+                const made = state.topics[state.topics.length - 1];
+                history.replaceState(null, '', location.pathname + location.search + '#topic' + made.id);
+                location.reload();
+            });
+        }
+        topicSave.addEventListener('click', addTopic);
+        topicDept.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTopic(); } });
+    }
+
     // ── 회의록: 한 번에 한 사람만 쓴다 (_meeting_minutes_live.html) ──
     if (editor) minutes = window.MeetingMinutes({ rev: {{ body_rev }}, post: post, after: state => apply(state) });
 

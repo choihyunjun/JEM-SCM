@@ -2,6 +2,7 @@
 
 - 화면은 몇 초마다 live()로 지금 내용을 받아, 자기가 붙잡고 있지 않은 칸을 바꿔 그린다.
 - 칸 하나를 고칠 때마다 live_save()로 그 칸만 보낸다(안건 추진 현황의 칸, 안건의 후속업무 줄 목록, 손익 숫자 한 칸, 다음 회의 보고 안건 목록).
+  안건 자체도 보기 화면에서 하나씩 더 올린다(topic_add). 안건 목록이 바뀌면 다른 사람 화면은 손대고 있지 않을 때 새로 받는다.
 - 회의록은 통짜 글이라 한 번에 한 사람만 쓴다. 쓰는 사람이 WRITER_SECONDS 동안 고치지 않거나 칸을 떠나면 다음 사람이 이어 쓴다.
   쓰는 사람은 [작성 완료]로 차례를 넘긴다. 비회원 링크로 들어온 사람도 회의록은 쓴다(material/meeting_guest.py).
 - 소집자가 [회의록 확정]을 누르면(상태 '회의록 완료') 아무도 고칠 수 없다. 소집자가 확정을 풀면 다시 고칠 수 있다.
@@ -104,6 +105,21 @@ def _save_topic(request, meeting):
         **{field: value}, reported_by=person_name(request.user)[:60], reported_at=timezone.now()))
 
 
+def _add_topic(request, meeting):
+    """보기 화면에서 안건을 하나 더 올린다(맨 뒤). 소집 메일·찾기에 쓰는 안건 글에도 한 줄 붙인다."""
+    from .meetings import person_name
+    title, dept = request.POST.get('title', '').strip()[:200], request.POST.get('dept', '').strip()[:60]
+    if not title:
+        return False
+    with transaction.atomic():
+        last = meeting.topics.order_by('-order').values_list('order', flat=True).first()
+        MeetingTopic.objects.create(meeting=meeting, order=0 if last is None else last + 1, title=title, dept=dept,
+                                    reported_by=person_name(request.user)[:60], reported_at=timezone.now())
+        agenda = '\n'.join(line for line in ((meeting.agenda or '').strip(), title) if line)
+        Meeting.objects.filter(pk=meeting.pk).update(agenda=agenda, updated_at=timezone.now())
+    return True
+
+
 def _save_steps(request, meeting):
     """안건의 후속업무 줄(할 일 / 목표 일정 / 담당자)을 통째로 바꾼다. 셋 다 빈 줄은 버린다."""
     from .meetings import person_name
@@ -157,6 +173,8 @@ def _live_save(request, meeting):
     try:
         if what == 'topic':
             done = _save_topic(request, meeting)
+        elif what == 'topic_add':
+            done = _add_topic(request, meeting)
         elif what == 'steps':
             done = _save_steps(request, meeting)
         elif what == 'pnl':
