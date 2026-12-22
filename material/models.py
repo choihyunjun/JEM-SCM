@@ -2200,6 +2200,8 @@ class MeetingTopic(models.Model):
     progress = models.TextField("진척 현황", blank=True)
     status = models.CharField("진행 상태", max_length=10, blank=True, choices=STATUS_CHOICES)
     source = models.CharField("어디서 왔나", max_length=10, blank=True, choices=SOURCE_CHOICES)   # 이전 회의에서 넘어온 안건
+    # 이월 안건: 지난 회의 후속업무 한 줄마다 이번 결과와 상태. [{text, due, owner, result, state}] material/meeting_format.py
+    checks = models.JSONField("지난 회의 할 일 결과", default=list, blank=True)
     reported_by = models.CharField("적은 사람", max_length=60, blank=True)
     reported_at = models.DateTimeField("적은 시각", null=True, blank=True)
 

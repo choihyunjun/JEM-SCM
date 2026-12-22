@@ -364,6 +364,10 @@ class MeetingFormatTests(TestCase):
         page = self.client.get(detail).content.decode()
         self.assertIn('<div class="mf-new d-none" id="mfTopicNew">', page)    # 안건이 있으면 [안건 추가]를 눌러야 열린다
         self.assertIn('data-live="progress"', page)
+        for topic in meeting.topics.all():                                      # 오른쪽 도구 막대에서 안건마다 바로 간다
+            self.assertIn(f'<a class="go" href="#topic{topic.pk}" data-topic="{topic.pk}"', page)
+        for spot in ('href="#minutes"', 'id="mdRailBack"', 'id="mdRailWrite"', 'id="mdRailTopic"', 'id="minutes"', 'id="comments"'):
+            self.assertIn(spot, page)
         self.client.force_login(self.lee)                                      # 참석자가 아니면 못 올린다
         self.live(meeting.pk, what='topic_add', title='남의 안건')
         self.client.force_login(self.writer)
@@ -371,6 +375,66 @@ class MeetingFormatTests(TestCase):
         self.assertEqual(self.live(meeting.pk, what='topic_add', title='확정 뒤').status_code, 403)   # 확정하면 못 올린다
         self.assertNotIn('id="mfTopicAdd"', self.client.get(detail).content.decode())
         self.assertEqual(meeting.topics.count(), 2)
+
+    def test_last_meetings_to_dos_get_a_result_each(self):
+        self.save(self.rows(topics=[{'id': None, 'title': '납기 점검', 'dept': '생산1팀'}]))
+        meeting = Meeting.objects.get()
+        self.report(meeting.topics.get(), steps=[{'text': '1월 계획 수립', 'due_date': '2026-12-01', 'owner': '김참석'},
+                                                 {'text': '금형 점검', 'due_date': '', 'owner': ''}])
+        self.client.post(reverse('material:meeting_next', args=[meeting.pk]), {'meeting_date': '2027-01-20', 'meeting_time': '10:00'})
+        topic = Meeting.objects.exclude(pk=meeting.pk).get().topics.get(title='납기 점검')
+        # 지난 회의 후속업무가 줄마다 '지난 회의 할 일'로 넘어온다
+        self.assertEqual(topic.checks, [{'text': '1월 계획 수립', 'due': '12/01', 'owner': '김참석', 'result': '', 'state': ''},
+                                        {'text': '금형 점검', 'due': '', 'owner': '', 'result': '', 'state': ''}])
+        detail = reverse('material:meeting_detail', args=[topic.meeting_id])
+        page = self.client.get(detail).content.decode()
+        for text in ('지난 회의 할 일', '이번 결과', 'class="form-control mf-quiet c-result"', '그 밖의 진척 현황'):
+            self.assertIn(text, page)
+        self.assertEqual(page.count('data-live="plan"'), 1)                    # 이월 안건은 추진 계획 칸 대신 할 일 줄로, 필수 보고 안건만 추진 계획 칸
+        self.assertFalse(self.live(topic.meeting_id, what='checks', id=topic.pk, rows=json.dumps([{'result': '한 줄만'}])).json()['ok'])   # 줄 수가 다르면 받지 않는다
+        state = self.live(topic.meeting_id, what='checks', id=topic.pk,
+                          rows=json.dumps([{'result': '수립 완료', 'state': 'DONE', 'text': '글은 못 바꿈'}, {'result': '', 'state': '아무 값'}])).json()
+        topic.refresh_from_db()
+        self.assertEqual([(r['text'], r['result'], r['state']) for r in topic.checks], [('1월 계획 수립', '수립 완료', 'DONE'), ('금형 점검', '', '')])
+        self.assertEqual(state['topics'][0]['checks'][0]['result'], '수립 완료')
+        self.client.post(reverse('material:meeting_close', args=[topic.meeting_id]))
+        page = self.client.get(detail).content.decode()                        # 확정한 뒤에는 결과 표로 보인다
+        self.assertIn('<span class="mf-state is-green">완료</span>', page)
+        self.assertIn('수립 완료', self.client.get(reverse('material:meeting_print', args=[topic.meeting_id])).content.decode())
+
+    def test_status_changed_in_the_latest_meeting_goes_back_to_earlier_meetings(self):
+        self.save(self.rows(topics=[{'id': None, 'title': '납기 점검', 'dept': ''}, {'id': None, 'title': '불량 대책', 'dept': ''}]))
+        first = Meeting.objects.get()
+        for topic in first.topics.all():
+            self.live(first.pk, what='topic', id=topic.pk, field='status', value='DOING')
+        self.client.post(reverse('material:meeting_close', args=[first.pk]))   # 확정한 이전 회의도 상태는 따라 바뀐다
+        self.client.post(reverse('material:meeting_next', args=[first.pk]), {'meeting_date': '2027-01-20', 'meeting_time': '10:00'})
+        second = Meeting.objects.get(previous=first)
+        self.client.post(reverse('material:meeting_next', args=[second.pk]), {'meeting_date': '2027-01-27', 'meeting_time': '10:00'})
+        third = Meeting.objects.get(previous=second)
+        second.topics.filter(title='불량 대책').delete()                        # 중간 회의에 없는 안건은 거기서 멈춘다
+        for title in ('납기 점검', '불량 대책'):
+            self.live(third.pk, what='topic', id=third.topics.get(title=title).pk, field='status', value='DONE')
+        status = lambda meeting, title: meeting.topics.get(title=title).status
+        self.assertEqual([status(m, '납기 점검') for m in (first, second, third)], ['DONE', 'DONE', 'DONE'])
+        self.assertEqual((status(first, '불량 대책'), status(third, '불량 대책')), ('DOING', 'DONE'))
+        self.live(third.pk, what='topic', id=third.topics.get(title='납기 점검').pk, field='status', value='DOING')   # 잘못 눌러 되돌리면 이전 회의도 되돌린다
+        self.assertEqual([status(m, '납기 점검') for m in (first, second)], ['DOING', 'DOING'])
+
+    def test_old_carried_plans_are_split_into_to_dos_and_the_title_shows_the_next_date(self):
+        from datetime import date
+        from material import meeting_format
+        from material.models import MeetingTopicStep
+        self.save(self.rows(topics=[{'id': None, 'title': '납기 점검', 'dept': ''}]))
+        topic = Meeting.objects.get().topics.get()
+        MeetingTopic.objects.filter(pk=topic.pk).update(source='CARRY', plan='시험 (시험팀, 01/16까지)\n대책서 회신\n치수검토 (12/22까지)')
+        topic.refresh_from_db()
+        self.assertEqual([(r['text'], r['due'], r['owner']) for r in meeting_format.check_rows(topic)],
+                         [('시험', '01/16', '시험팀'), ('대책서 회신', '', ''), ('치수검토', '12/22', '')])   # 이 기능 전에 넘어온 안건도 줄로 나눈다
+        steps = [MeetingTopicStep(due_date=date(2026, 12, 30)), MeetingTopicStep(due_date=date(2026, 12, 20)), MeetingTopicStep()]
+        self.assertEqual(meeting_format.due_badge(steps, 'DOING', date(2026, 12, 10)), ('다음 12/20', False))
+        self.assertEqual(meeting_format.due_badge(steps, 'DOING', date(2026, 12, 22)), ('12/20 지남', True))
+        self.assertEqual(meeting_format.due_badge(steps, 'DONE', date(2026, 12, 22)), ('', False))   # 끝난 안건은 일정을 띄우지 않는다
 
     def test_closed_meeting_is_reopened_only_by_an_administrator(self):
         self.save(self.rows())

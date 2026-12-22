@@ -1,0 +1,142 @@
+{% comment %}
+회의 보기 화면 오른쪽 도구 막대: 안건·회의록 사이를 오가는 바로 가기와 자주 쓰는 단추.
+- 화면이 넓으면 본문 오른쪽에 붙어 따라 내려오고, 좁으면 오른쪽 아래 [바로 가기] 단추를 눌러 연다.
+- 바로 가기로 옮겨 가면 [보던 곳으로]가 생겨 한 번에 돌아온다. 지금 보고 있는 곳은 진하게 표시한다.
+- 안건 상태 글자는 본문의 상태 칸을 바꾸면 같이 바뀐다.
+{% endcomment %}
+<style>
+    .md-shell.has-rail { display: grid; grid-template-columns: minmax(0, 1180px) 208px; gap: 20px; justify-content: center; }
+    .md-shell.has-rail > .md-page { margin: 0; max-width: none; }
+    .md-rail { display: none; }
+    .md-shell.has-rail .md-rail { display: block; position: sticky; top: 72px; align-self: start; max-height: calc(100vh - 88px); overflow-y: auto; }
+    .md-rail-box { background: #fff; border: 1px solid var(--erp-line, #e5e7eb); border-radius: 10px; padding: 12px 8px; }
+    .md-rail-box + .md-rail-box { margin-top: 12px; }
+    .md-rail-head { font-size: 0.76rem; font-weight: 600; color: var(--erp-muted, #6b7280); padding: 0 8px 6px; }
+    .md-rail-group { font-size: 0.74rem; color: var(--erp-muted, #6b7280); padding: 8px 8px 2px; }
+    .md-rail a.go { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; font-size: 0.84rem; color: var(--erp-ink, #1f2937); text-decoration: none; line-height: 1.35; }
+    .md-rail a.go:hover { background: #f3f4f6; }
+    .md-rail a.go.is-here { background: #f3f4f6; font-weight: 600; box-shadow: inset 2px 0 0 var(--erp-brand, #8b0000); }
+    .md-rail a.go .no { width: 16px; flex: none; color: var(--erp-muted, #6b7280); font-size: 0.78rem; }
+    .md-rail a.go .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .md-rail a.go .n { color: var(--erp-muted, #6b7280); font-size: 0.78rem; }
+    .md-rail a.go .s { flex: none; font-size: 0.72rem; font-weight: 600; color: #6b7280; }
+    .md-rail a.go .s.is-amber { color: #b45309; } .md-rail a.go .s.is-green { color: #15803d; } .md-rail a.go .s.is-red { color: #b91c1c; }
+    .md-rail .tool { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; min-height: 0; padding: 0 8px; border: 0; border-radius: 6px; background: none;
+                     font-size: 0.84rem; color: var(--erp-ink, #1f2937); text-align: left; text-decoration: none; }
+    .md-rail .tool:hover { background: #f3f4f6; }
+    .md-rail .tool i { width: 16px; color: var(--erp-muted, #6b7280); }
+    .md-rail .tool.is-back { background: #fef3c7; color: #92400e; font-weight: 600; }
+    .md-rail .tool.is-back i { color: #92400e; }
+    .md-rail .tool span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* 좁은 화면: 오른쪽 아래 단추로 연다 */
+    .md-rail-open { display: none; position: fixed; right: 16px; bottom: 16px; z-index: 1030; height: 40px; min-height: 0; padding: 0 14px; border: 1px solid var(--erp-line, #d1d5db);
+                    border-radius: 20px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); font-size: 0.86rem; color: var(--erp-ink, #1f2937); }
+    .md-shell:not(.has-rail) .md-rail-open { display: block; }
+    .md-shell:not(.has-rail) .md-rail.is-open { display: block; position: fixed; right: 16px; bottom: 64px; z-index: 1030; width: 240px; max-height: calc(100vh - 140px); overflow-y: auto;
+                                               box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16); border-radius: 10px; }
+    #mdTop, #topics, #mdPnl, #minutes, #mdFollow, #files, #comments, .mf-topic { scroll-margin-top: 72px; }
+</style>
+<button type="button" class="md-rail-open" id="mdRailOpen"><i class="bi bi-list-ul me-1"></i>바로 가기</button>
+<aside class="md-rail" id="mdRail" aria-label="회의 바로 가기">
+    <div class="md-rail-box">
+        <div class="md-rail-head">바로 가기</div>
+        <a class="go" href="#mdTop"><span class="t">개요</span></a>
+        {% if topics %}
+        <a class="go" href="#topics"><span class="t">안건</span><span class="n">{{ topics|length }}건</span></a>
+        {% for topic in topics %}
+        <a class="go" href="#topic{{ topic.pk }}" data-topic="{{ topic.pk }}" title="{{ topic.title }}"><span class="no">{{ forloop.counter }}</span><span class="t">{{ topic.title }}</span><span class="s is-{{ topic.pill }}">{% if topic.status %}{{ topic.status_label }}{% endif %}</span></a>
+        {% endfor %}
+        {% else %}<a class="go" href="#topics"><span class="t">안건</span></a>{% endif %}
+        {% if is_pnl %}<a class="go" href="#mdPnl"><span class="t">손익 참고자료</span></a>{% endif %}
+        <a class="go" href="#minutes"><span class="t">회의록</span></a>
+        {% if followups or can_report %}<a class="go" href="#mdFollow"><span class="t">다음 회의 보고 안건</span>{% if followups %}<span class="n">{{ followups|length }}</span>{% endif %}</a>{% endif %}
+        <a class="go" href="#files"><span class="t">첨부</span>{% if files %}<span class="n">{{ files|length }}</span>{% endif %}</a>
+        <a class="go" href="#comments"><span class="t">의견</span>{% if comments %}<span class="n">{{ comments|length }}</span>{% endif %}</a>
+    </div>
+    <div class="md-rail-box">
+        <button type="button" class="tool is-back d-none" id="mdRailBack"><i class="bi bi-arrow-return-left"></i><span>보던 곳으로</span></button>
+        {% if can_report %}
+        <button type="button" class="tool" id="mdRailWrite"><i class="bi bi-pencil-square"></i>회의록 쓰기</button>
+        <button type="button" class="tool" id="mdRailTopic"><i class="bi bi-plus-lg"></i>안건 추가</button>
+        {% endif %}
+        {% if previous %}<a class="tool" href="{% url 'material:meeting_detail' previous.pk %}" target="_blank" rel="noopener" onclick="window.open(this.href, 'mtPrevious', 'width=1200,height=900,resizable=yes,scrollbars=yes'); return false;"><i class="bi bi-box-arrow-up-right"></i>이전 회의록 보기</a>{% endif %}
+        <a class="tool" href="{% url 'material:meeting_print' meeting.pk %}" target="_blank"><i class="bi bi-printer"></i>인쇄 / PDF</a>
+        <button type="button" class="tool" id="mdRailUp"><i class="bi bi-arrow-up"></i>맨 위로</button>
+    </div>
+</aside>
+<script>
+(function () {
+    const rail = document.getElementById('mdRail'), shell = rail && rail.closest('.md-shell');
+    if (!shell) return;
+    const opener = document.getElementById('mdRailOpen'), back = document.getElementById('mdRailBack');
+    const links = Array.from(rail.querySelectorAll('a.go'));
+    const spots = links.map(a => ({ a, el: document.querySelector(a.getAttribute('href')) })).filter(spot => spot.el);
+    let saved = null;
+
+    // 본문 칸이 충분히 넓을 때만 옆에 붙인다 (옆 메뉴를 접고 펴도 맞춘다)
+    function fit() { shell.classList.toggle('has-rail', shell.parentElement.clientWidth >= 1260); }
+    new ResizeObserver(fit).observe(shell.parentElement);
+    fit();
+
+    function here() {
+        let found = spots[0];
+        spots.forEach(spot => { if (spot.el.getBoundingClientRect().top <= 120) found = spot; });
+        return found;
+    }
+    function mark() {
+        const now = here();
+        links.forEach(a => a.classList.toggle('is-here', Boolean(now) && a === now.a));
+    }
+    function go(el, focus) {
+        const now = here();
+        const name = !now ? '' : now.a.dataset.topic ? '안건 ' + now.a.querySelector('.no').textContent.trim() : now.a.querySelector('.t').textContent.trim();
+        saved = { y: window.scrollY };
+        back.querySelector('span').textContent = name ? '보던 곳으로 · ' + name : '보던 곳으로';
+        back.classList.remove('d-none');
+        el.scrollIntoView({ block: 'start' });
+        if (focus) focus.focus({ preventScroll: true });
+        rail.classList.remove('is-open');
+    }
+    spots.forEach(spot => spot.a.addEventListener('click', event => { event.preventDefault(); go(spot.el); }));
+    back.addEventListener('click', () => {
+        if (!saved) return;
+        const y = saved.y;
+        saved = null; back.classList.add('d-none');
+        window.scrollTo(0, y);
+    });
+    document.getElementById('mdRailUp').addEventListener('click', () => go(document.getElementById('mdTop')));
+    const write = document.getElementById('mdRailWrite');
+    if (write) write.addEventListener('click', () => {
+        const area = document.getElementById('mtArea');
+        go(document.getElementById('minutes'), area && area.isContentEditable ? area : null);
+    });
+    const topicAdd = document.getElementById('mdRailTopic'), addButton = document.getElementById('mfTopicAdd');
+    if (topicAdd && !addButton) topicAdd.remove();
+    if (topicAdd && addButton) topicAdd.addEventListener('click', () => {
+        go(document.getElementById('topics'));
+        addButton.click();
+        const box = document.getElementById('mfTopicNew');
+        if (box) box.scrollIntoView({ block: 'center' });
+    });
+    if (opener) opener.addEventListener('click', () => rail.classList.toggle('is-open'));
+    document.addEventListener('click', event => {   // 좁은 화면에서 연 막대는 바깥을 누르면 닫는다
+        if (rail.classList.contains('is-open') && !rail.contains(event.target) && !(opener && opener.contains(event.target))) rail.classList.remove('is-open');
+    });
+    window.addEventListener('scroll', mark, { passive: true });
+    mark();
+
+    // 안건 상태 글자: 본문 상태 칸이 바뀌면 같이 바꾼다
+    const PILL = { DOING: 'amber', DONE: 'green', LATE: 'red' };
+    function paint() {
+        rail.querySelectorAll('a.go[data-topic]').forEach(a => {
+            const select = document.querySelector('#topic' + a.dataset.topic + ' select.mf-status');
+            if (!select) return;
+            const s = a.querySelector('.s');
+            s.textContent = select.value ? select.options[select.selectedIndex].text : '';
+            s.className = 's is-' + (PILL[select.value] || 'slate');
+        });
+    }
+    document.querySelectorAll('select.mf-status').forEach(select => new MutationObserver(paint).observe(select, { attributes: true, attributeFilter: ['class'] }));
+    document.addEventListener('change', event => { if (event.target.matches && event.target.matches('select.mf-status')) paint(); });
+})();
+</script>

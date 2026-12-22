@@ -29,6 +29,35 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     .mf-pnl.is-live td:last-child, .mf-pnl.is-live tr.sum td { padding-right: 22px; }
     .mf-pair { display: grid; grid-template-columns: 20px minmax(0, 1fr) 200px 30px; gap: 8px; align-items: center; margin-bottom: 8px; }
     .mf-pair .form-control { height: 36px; min-height: 0; font-size: 0.9rem; }
+    /* 안건 제목 줄: 가장 이른 후속업무 일정, 진행 상태를 색으로 */
+    .mf-top .mf-due { margin-left: auto; font-size: 0.8rem; color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mf-top .mf-due:empty { display: none; }
+    .mf-top .mf-due.is-late { color: var(--erp-danger, #b91c1c); font-weight: 600; }
+    .mf-top .mf-due:not(:empty) + .mf-status, .mf-top .mf-due:not(:empty) + .mf-state { margin-left: 8px; }
+    select.mf-status.is-amber, select.mf-pick.is-amber { background-color: #fef3c7; border-color: #fde68a; color: #92400e; }
+    select.mf-status.is-green, select.mf-pick.is-green { background-color: #dcfce7; border-color: #bbf7d0; color: #166534; }
+    select.mf-status.is-red, select.mf-pick.is-red { background-color: #fee2e2; border-color: #fecaca; color: #991b1b; }
+    select.mf-status, select.mf-pick { font-weight: 600; }
+    select.mf-status option, select.mf-pick option { background: #fff; color: #1f2937; font-weight: 400; }
+    /* 고치는 칸을 평소에는 글처럼: 테두리 없이 두고, 올리면 옅은 바탕, 누르면 입력 칸 */
+    .mf-topic .form-control.mf-quiet { border-color: transparent; background-color: transparent; box-shadow: none; }
+    .mf-topic .form-control.mf-quiet:hover { background-color: #f6f7f9; }
+    .mf-topic .form-control.mf-quiet:focus { background-color: #fff; border-color: #9ca3af; }
+    .mf-topic .form-control.mf-quiet::placeholder { color: #c3c8cf; }
+    .mf-topic textarea.form-control.mf-quiet { min-height: 40px; }
+    .mf-topic input[type=date].mf-quiet:invalid:not(:focus):not(:hover) { color: transparent; }
+    .mf-topic input[type=date].mf-quiet:invalid:not(:focus):not(:hover)::-webkit-calendar-picker-indicator { opacity: 0; }
+    /* 지난 회의 할 일: 할 일 / 목표 / 이번 결과 / 상태 */
+    .mf-checks { margin: 10px 0 0 28px; }
+    .mf-check { display: grid; grid-template-columns: minmax(0, 1fr) 60px minmax(0, 1.1fr) 92px; gap: 10px; align-items: start; padding: 4px 0; border-top: 1px solid var(--erp-line, #eef1f4); }
+    .mf-check.is-head { border-top: 0; padding-bottom: 0; }
+    .mf-check > .mf-text, .mf-check > .mf-when { padding-top: 6px; font-size: 0.9rem; }
+    .mf-check.is-view > span { padding-top: 2px; }
+    .mf-check .mf-when { color: var(--erp-muted, #6b7280); font-variant-numeric: tabular-nums; }
+    .mf-topic .mf-check textarea.form-control { min-height: 34px; padding-top: 6px; padding-bottom: 6px; line-height: 1.5; }
+    .mf-check select.mf-pick { height: 32px; min-height: 0; padding-top: 0; padding-bottom: 0; font-size: 0.82rem; margin-top: 1px; }
+    .mf-check .mf-dept { font-size: 0.8rem; }
+    .mf-one { margin: 12px 0 0 28px; }
     .mf-new { display: grid; grid-template-columns: 20px minmax(0, 1fr) 200px auto 30px; gap: 8px; align-items: center; }
     .mf-topic + .mf-new { padding-top: 14px; }
     .mf-topic:has(+ .mf-new.d-none) { border-bottom: 0; padding-bottom: 0; }
@@ -70,7 +99,11 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     .mf-follow { padding: 7px 0; border-bottom: 1px solid var(--erp-line, #eef1f4); display: flex; align-items: baseline; gap: 8px; font-size: 0.92rem; }
     .mf-follow:last-child { border-bottom: 0; }
     @media (max-width: 760px) { .mf-cols, .mf-kpis { grid-template-columns: minmax(0, 1fr); } .mf-pair { grid-template-columns: 20px minmax(0, 1fr) 110px 30px; }
-        .mf-step { grid-template-columns: minmax(0, 1fr) 118px 90px 30px; } .mf-step.is-view { grid-template-columns: minmax(0, 1fr) 100px 80px; } }
+        .mf-step { grid-template-columns: minmax(0, 1fr) 118px 90px 30px; } .mf-step.is-view { grid-template-columns: minmax(0, 1fr) 100px 80px; }
+        .mf-check { grid-template-columns: minmax(0, 1fr) 84px; } .mf-check > .mf-text:first-child { grid-column: 1 / -1; }
+        .mf-check > .mf-when, .mf-check.is-head { display: none; } }
+    @media (max-width: 560px) { .mf-step, .mf-step-foot { margin-left: 0; } .mf-step { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; }
+        .mf-step.is-view { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .mf-step > :first-child { grid-column: 1 / -1; } }
 </style>
 {% elif part == 'topics' %}
 <div class="mf-section">안건별 추진 현황{% if topics or can_report %}<span class="side">{% if topics %}{{ topics|length }}건{% endif %}{% if can_report %}<button type="button" class="mf-add ms-2" id="mfTopicAdd"><i class="bi bi-plus-lg"></i> 안건 추가</button>{% endif %}</span>{% endif %}</div>
@@ -81,17 +114,36 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
         <span class="mf-name">{{ topic.title }}</span>
         {% if topic.source_label %}<span class="mf-tag">{{ topic.source_label }}</span>{% endif %}
         {% if topic.dept %}<span class="mf-dept">{{ topic.dept }}</span>{% endif %}
+        <span class="mf-due{% if topic.due_late %} is-late{% endif %}" data-due>{{ topic.due_text }}</span>
         {% if can_report %}
-        <select class="form-select mf-status" data-live="status" aria-label="{{ topic.title }} 진행 상태">
+        <select class="form-select mf-status is-{{ topic.pill }}" data-live="status" aria-label="{{ topic.title }} 진행 상태">
             {% for value, label in status_choices %}<option value="{{ value }}" {% if value == topic.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
         {% else %}<span class="mf-state is-{{ topic.pill }}">{{ topic.status_label }}</span>{% endif %}
     </div>
     {% if can_report %}
-    <div class="mf-cols">
-        <div><label class="mf-label" for="mfPlan{{ topic.pk }}">추진 계획</label><textarea id="mfPlan{{ topic.pk }}" class="form-control" maxlength="4000" data-live="plan">{{ topic.plan }}</textarea></div>
-        <div><label class="mf-label" for="mfProgress{{ topic.pk }}">진척 현황</label><textarea id="mfProgress{{ topic.pk }}" class="form-control" maxlength="4000" data-live="progress">{{ topic.progress }}</textarea></div>
+    {% if topic.check_list %}
+    {# 이월 안건: 지난 회의 할 일마다 이번 결과와 상태를 옆에 적는다 #}
+    <div class="mf-checks">
+        <div class="mf-check is-head"><span class="mf-label">지난 회의 할 일</span><span class="mf-label">목표</span><span class="mf-label">이번 결과</span><span class="mf-label">상태</span></div>
+        {% for row in topic.check_list %}
+        <div class="mf-check" data-i="{{ forloop.counter0 }}">
+            <span class="mf-text">{{ row.text|default:"-" }}{% if row.owner %}<span class="mf-dept"> · {{ row.owner }}</span>{% endif %}</span>
+            <span class="mf-when">{{ row.due|default:"-" }}</span>
+            <textarea class="form-control mf-quiet c-result" rows="1" maxlength="1000" placeholder="결과 적기" aria-label="{{ row.text }} 결과">{{ row.result }}</textarea>
+            <select class="form-select mf-pick c-state is-{{ row.pill }}" aria-label="{{ row.text }} 상태">
+                {% for value, label in check_states %}<option value="{{ value }}" {% if value == row.state %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </div>
+        {% endfor %}
     </div>
+    <div class="mf-one"><label class="mf-label" for="mfProgress{{ topic.pk }}">그 밖의 진척 현황</label><textarea id="mfProgress{{ topic.pk }}" class="form-control mf-quiet" maxlength="4000" data-live="progress" placeholder="눌러서 적기">{{ topic.progress }}</textarea></div>
+    {% else %}
+    <div class="mf-cols">
+        <div><label class="mf-label" for="mfPlan{{ topic.pk }}">추진 계획</label><textarea id="mfPlan{{ topic.pk }}" class="form-control mf-quiet" maxlength="4000" data-live="plan" placeholder="눌러서 적기">{{ topic.plan }}</textarea></div>
+        <div><label class="mf-label" for="mfProgress{{ topic.pk }}">진척 현황</label><textarea id="mfProgress{{ topic.pk }}" class="form-control mf-quiet" maxlength="4000" data-live="progress" placeholder="눌러서 적기">{{ topic.progress }}</textarea></div>
+    </div>
+    {% endif %}
     <div class="mf-step is-head"><span class="mf-label">후속업무 진행 계획</span><span class="mf-label">목표 일정</span><span class="mf-label">담당자</span><span></span></div>
     <div class="mf-steps"></div>
     <div class="mf-step-foot">
@@ -100,10 +152,25 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     </div>
     {% else %}
     <div class="mf-view">
+        {% if topic.checks_filled %}
+        <div class="mf-checks">
+            <div class="mf-check is-view is-head"><span class="mf-label">지난 회의 할 일</span><span class="mf-label">목표</span><span class="mf-label">이번 결과</span><span class="mf-label">상태</span></div>
+            {% for row in topic.check_list %}
+            <div class="mf-check is-view">
+                <span class="mf-text">{{ row.text|default:"-" }}{% if row.owner %}<span class="mf-dept"> · {{ row.owner }}</span>{% endif %}</span>
+                <span class="mf-when">{{ row.due|default:"-" }}</span>
+                <span class="mf-text {% if not row.result %}is-none{% endif %}">{{ row.result|default:"-" }}</span>
+                <span>{% if row.state %}<span class="mf-state is-{{ row.pill }}">{{ row.label }}</span>{% else %}-{% endif %}</span>
+            </div>
+            {% endfor %}
+        </div>
+        {% if topic.progress %}<div class="mf-one"><div class="mf-label">그 밖의 진척 현황</div><div class="mf-text">{{ topic.progress }}</div></div>{% endif %}
+        {% else %}
         <div class="mf-cols">
             <div><div class="mf-label">추진 계획</div><div class="mf-text {% if not topic.plan %}is-none{% endif %}">{{ topic.plan|default:"-" }}</div></div>
             <div><div class="mf-label">진척 현황</div><div class="mf-text {% if not topic.progress %}is-none{% endif %}">{{ topic.progress|default:"-" }}</div></div>
         </div>
+        {% endif %}
         {% if topic.step_rows %}
         <div class="mf-step is-view is-head" style="border-top: 0;"><span class="mf-label">후속업무 진행 계획</span><span class="mf-label">목표 일정</span><span class="mf-label">담당자</span></div>
         {% for step in topic.step_rows %}

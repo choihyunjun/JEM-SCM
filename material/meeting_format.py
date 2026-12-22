@@ -4,9 +4,11 @@
   소집자가 회의록을 확정하면('회의록 완료') 확정을 풀 때까지 아무도 고치지 못한다. 그 뒤 [회의 종결]을 하면 관리자만 되돌린다.
 - 손익 참고자료는 양식이 '경영점검회의'일 때만 쓴다. 금액은 원 단위 정수. 영업이익 = 매출 − (재료비+불량비+노무비+경비+판관비).
 - [다음 회의 소집]은 일시를 받아 새 회의를 만들고, 끝나지 않은 안건과 '다음 회의 필수 보고 안건'을 새 회의의 안건으로 옮긴다.
-  이때 지금 회의록은 확정된다.
+  이때 지금 회의록은 확정된다. 옮긴 안건에는 지난 회의 후속업무가 '지난 회의 할 일' 줄(checks)로 들어가고,
+  참석자가 줄마다 이번 결과와 상태(진행·완료·지연)를 적는다.
 """
 import json
+import re
 from datetime import datetime
 
 from django.contrib import messages
@@ -21,6 +23,9 @@ from .models import Meeting, MeetingGuest, MeetingTopic
 PNL_ITEMS = [('sales', '매출'), ('material', '재료비'), ('defect', '불량비'), ('labor', '노무비'), ('expense', '경비'), ('sga', '판관비')]
 PNL_LIMIT = 10 ** 13
 STATUS_PILL = {'': 'slate', 'DOING': 'amber', 'DONE': 'green', 'LATE': 'red'}
+CHECK_STATES = [('', '-'), ('DOING', '진행'), ('DONE', '완료'), ('LATE', '지연')]
+CHECK_LIMIT = 30
+PLAN_LINE = re.compile(r'^(?P<text>.+?) \((?:(?P<owner>[^()]+?), )?(?P<due>\d{2}/\d{2})까지\)$')   # step_line()이 만든 한 줄
 
 
 # ── 손익 참고자료 ──
@@ -118,8 +123,43 @@ def step_data(step):
     return {'text': step.text, 'due_date': step.due_date.isoformat() if step.due_date else '', 'owner': step.owner}
 
 
+def check_row(row):
+    """'지난 회의 할 일' 한 줄을 정해진 모양으로. 알 수 없는 상태는 비운다."""
+    get = row.get if isinstance(row, dict) else (lambda key: '')
+    state = str(get('state') or '')
+    return {'text': str(get('text') or '').strip()[:500], 'due': str(get('due') or '').strip()[:10],
+            'owner': str(get('owner') or '').strip()[:60], 'result': str(get('result') or '').strip()[:1000],
+            'state': state if state in dict(CHECK_STATES) else ''}
+
+
+def check_rows(topic):
+    """이월 안건의 '지난 회의 할 일' 줄. 적어 둔 결과가 있으면 그것을, 없으면 추진 계획 글(지난 회의 후속업무)을 한 줄씩 나눈다."""
+    if topic.checks:
+        return [check_row(row) for row in topic.checks[:CHECK_LIMIT] if isinstance(row, dict)]
+    if topic.source != 'CARRY':
+        return []
+    rows = []
+    for line in (topic.plan or '').splitlines()[:CHECK_LIMIT]:
+        line = line.strip()
+        if not line:
+            continue
+        hit = PLAN_LINE.match(line)
+        rows.append(check_row({'text': hit['text'], 'due': hit['due'], 'owner': hit['owner'] or ''} if hit else {'text': line}))
+    return rows
+
+
+def due_badge(steps, status, today=None):
+    """안건 제목 줄에 붙일 일정: 후속업무 가운데 가장 이른 목표 일정. 이미 지났으면 '지남'으로 빨갛게. 완료한 안건은 없음."""
+    dates = sorted(step.due_date for step in steps if step.due_date)
+    if status == 'DONE' or not dates:
+        return '', False
+    first, today = dates[0], today or timezone.localdate()
+    return (f'{first:%m/%d} 지남', True) if first < today else (f'다음 {first:%m/%d}', False)
+
+
 def decorate_topics(topics):
     today = timezone.localdate()
+    labels = dict(CHECK_STATES)
     for topic in topics:
         topic.pill = STATUS_PILL.get(topic.status, 'slate')
         topic.status_label = topic.get_status_display()
@@ -127,6 +167,11 @@ def decorate_topics(topics):
         topic.step_rows = list(topic.steps.all())                  # 후속업무 줄: 할 일 / 목표 일정 / 담당자
         for step in topic.step_rows:
             step.overdue = bool(step.due_date and step.due_date < today and topic.status != 'DONE')
+        topic.check_list = check_rows(topic)                       # 지난 회의 할 일: 결과 / 상태
+        for row in topic.check_list:
+            row['pill'], row['label'] = STATUS_PILL.get(row['state'], 'slate'), labels[row['state']]
+        topic.checks_filled = any(row['result'] or row['state'] for row in topic.check_list)
+        topic.due_text, topic.due_late = due_badge(topic.step_rows, topic.status, today)
     return topics
 
 
@@ -144,13 +189,16 @@ def carried_topics(meeting):
         if topic.status == 'DONE' or topic.title in seen:
             continue
         seen.add(topic.title)
-        # 후속업무 줄이 새 회의의 추진 계획이 된다
+        # 후속업무 줄이 새 회의의 추진 계획이 되고, 줄마다 결과를 적는 '지난 회의 할 일'이 된다
+        steps = list(topic.steps.all())
         rows.append({'title': topic.title, 'dept': topic.dept, 'source': 'CARRY',
-                     'plan': '\n'.join(step_line(step) for step in topic.steps.all()) or topic.plan})
+                     'plan': '\n'.join(step_line(step) for step in steps) or topic.plan,
+                     'checks': [check_row({'text': step.text, 'due': f'{step.due_date:%m/%d}' if step.due_date else '', 'owner': step.owner})
+                                for step in steps if step.text or step.due_date or step.owner]})
     for item in meeting.followups.all():
         if item.title not in seen:
             seen.add(item.title)
-            rows.append({'title': item.title, 'dept': item.dept, 'plan': '', 'source': 'MUST'})
+            rows.append({'title': item.title, 'dept': item.dept, 'plan': '', 'source': 'MUST', 'checks': []})
     return rows
 
 

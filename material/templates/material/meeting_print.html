@@ -39,6 +39,8 @@
     .grid.steps { margin-top: -1px; }
     .grid.steps th:nth-child(2), .grid.steps th:nth-child(3) { width: 30mm; }
     .grid.steps td:nth-child(2), .grid.steps td:nth-child(3) { text-align: center; white-space: nowrap; }
+    .grid.checks th:nth-child(2), .grid.checks th:nth-child(4) { width: 18mm; }
+    .grid.checks td:nth-child(2), .grid.checks td:nth-child(4) { text-align: center; white-space: nowrap; }
     .grid.num td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .grid.num td:first-child, .grid.num th:first-child { text-align: left; width: 30mm; }
     .grid.num tr.sum td { font-weight: 600; background: #f3f4f6; }
@@ -97,10 +99,18 @@
         {% for topic in topics %}
         <div class="topic">
             <div class="name">{{ forloop.counter }}. {{ topic.title }}{% if topic.source_label %} [{{ topic.source_label }}]{% endif %}<span>{% if topic.dept %}{{ topic.dept }} · {% endif %}{{ topic.status_label }}</span></div>
+            {% if topic.checks_filled %}
+            <table class="grid checks">
+                <tr><th>지난 회의 할 일</th><th>목표</th><th>이번 결과</th><th>상태</th></tr>
+                {% for row in topic.check_list %}<tr><td>{{ row.text|default:"-" }}{% if row.owner %} ({{ row.owner }}){% endif %}</td><td>{{ row.due|default:"-" }}</td><td>{{ row.result|default:"-" }}</td><td>{{ row.label }}</td></tr>{% endfor %}
+            </table>
+            {% if topic.progress %}<table class="grid"><tr><th>그 밖의 진척 현황</th></tr><tr><td>{{ topic.progress }}</td></tr></table>{% endif %}
+            {% else %}
             <table class="grid">
                 <tr><th>추진 계획</th><th>진척 현황</th></tr>
                 <tr><td>{{ topic.plan|default:"-" }}</td><td>{{ topic.progress|default:"-" }}</td></tr>
             </table>
+            {% endif %}
             <table class="grid steps">
                 <tr><th>후속업무 진행 계획</th><th>목표 일정</th><th>담당자</th></tr>
                 {% for step in topic.step_rows %}<tr><td>{{ step.text|default:"-" }}</td><td>{% if step.due_date %}{{ step.due_date|date:"Y-m-d" }}{% else %}-{% endif %}</td><td>{{ step.owner|default:"-" }}</td></tr>

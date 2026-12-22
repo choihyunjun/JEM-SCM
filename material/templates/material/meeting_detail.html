@@ -41,7 +41,8 @@
 </style>
 
 <div class="container-fluid px-4 py-3">
-<div class="md-page mx-auto">
+<div class="md-shell">
+<div class="md-page mx-auto" id="mdTop">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
         <div>
             <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none"><i class="bi bi-arrow-left me-1"></i>회의 관리</a>
@@ -157,12 +158,12 @@
         </div>
     </div>
 
-    <div class="dtl-card mb-3">
+    <div class="dtl-card mb-3" id="topics">
         <div class="p-3 p-md-4">{% include "material/_meeting_format_view.html" with part='topics' %}</div>
     </div>
 
     {% if is_pnl %}
-    <div class="dtl-card mb-3">
+    <div class="dtl-card mb-3" id="mdPnl">
         <div class="p-3 p-md-4">{% include "material/_meeting_format_view.html" with part='pnl' %}</div>
     </div>
     {% endif %}
@@ -176,7 +177,7 @@
     </div>
 
     {% if followups or can_report %}
-    <div class="dtl-card mb-3">
+    <div class="dtl-card mb-3" id="mdFollow">
         <div class="p-3 p-md-4">{% include "material/_meeting_format_view.html" with part='followups' %}</div>
     </div>
     {% endif %}
@@ -228,6 +229,8 @@
         </div>
     </div>
 </div>
+{% include "material/_meeting_rail.html" %}
+</div>
 </div>
 <script>
 (function () {
@@ -268,6 +271,7 @@
 {{ required_topics|json_script:"mdRequiredData" }}
 {% include "_search_pick_script.html" %}
 {{ steps_data|json_script:"mdStepData" }}
+{{ checks_data|json_script:"mdCheckData" }}
 {% include "material/_meeting_minutes_live.html" %}
 <script>
 // 함께 쓰기: 고치는 대로 그 칸만 저장하고, 몇 초마다 다른 사람이 고친 것을 받아 자기가 붙잡고 있지 않은 칸에 그린다 (material/meeting_live.py)
@@ -305,7 +309,7 @@
         el.addEventListener('input', () => { dirty.add(el); if (after) after(); clearTimeout(timers.get(el)); timers.set(el, setTimeout(go, 700)); });
         el.addEventListener('change', () => { if (el.tagName === 'SELECT') dirty.add(el); if (dirty.has(el)) go(); });
     }
-    function grow(box) { box.style.height = 'auto'; box.style.height = Math.max(74, box.scrollHeight + 2) + 'px'; }
+    function grow(box) { box.style.height = 'auto'; box.style.height = Math.max(40, box.scrollHeight + 2) + 'px'; }
     function put(el, value) {                                       // 내가 붙잡고 있는 칸은 건드리지 않는다
         if (el === document.activeElement || dirty.has(el) || el.value === value) return false;
         el.value = value;
@@ -315,10 +319,62 @@
 
     // ── 안건별 추진 현황 ──
     const cards = Array.from(document.querySelectorAll('.mf-topic[data-topic]'));
+    const PILL = { '': 'slate', DOING: 'amber', DONE: 'green', LATE: 'red' };
+    function paintPill(select) { ['slate', 'amber', 'green', 'red'].forEach(name => select.classList.toggle('is-' + name, PILL[select.value] === name)); }
+    function ymd(date) { return date.getFullYear() + '-' + two(date.getMonth() + 1) + '-' + two(date.getDate()); }
+    // 제목 줄 일정: 후속업무 가운데 가장 이른 목표 일정. 지났으면 빨갛게, 완료한 안건은 지운다 (meeting_format.due_badge와 같다)
+    function paintDue(card) {
+        const chip = card.querySelector('[data-due]'), status = card.querySelector('[data-live="status"]');
+        const dates = Array.from(card.querySelectorAll('.mf-steps .u')).map(input => input.value).filter(Boolean).sort();
+        const first = dates[0], late = Boolean(first && first < ymd(new Date()));
+        chip.textContent = !first || (status && status.value === 'DONE') ? '' : (late ? first.slice(5).replace('-', '/') + ' 지남' : '다음 ' + first.slice(5).replace('-', '/'));
+        chip.classList.toggle('is-late', late);
+    }
     cards.forEach(card => card.querySelectorAll('[data-live]').forEach(el => {
         if (el.tagName === 'TEXTAREA') { grow(el); el.addEventListener('input', () => grow(el)); }
+        if (el.tagName === 'SELECT') el.addEventListener('change', () => { paintPill(el); paintDue(card); });
         bind(el, () => post({ what: 'topic', id: card.dataset.topic, field: el.dataset.live, value: el.value }));
     }));
+
+    // ── 지난 회의 할 일(이월 안건): 줄마다 이번 결과와 상태. 고칠 때마다 그 안건의 결과를 통째로 보낸다 ──
+    const checkData = JSON.parse(document.getElementById('mdCheckData').textContent), checkLists = [];
+    function checkList(card) {
+        const rows = Array.from(card.querySelectorAll('.mf-check[data-i]'));
+        if (!rows.length) return null;
+        const list = { dirty: false, timer: null, shown: '' };
+        function fit(area) { area.style.height = 'auto'; area.style.height = Math.max(34, area.scrollHeight + 2) + 'px'; }
+        function values() { return rows.map(row => ({ result: row.querySelector('.c-result').value.trim(), state: row.querySelector('.c-state').value })); }
+        function send() {
+            clearTimeout(list.timer); list.timer = null;
+            const sent = JSON.stringify(values());
+            post({ what: 'checks', id: card.dataset.topic, rows: sent }).then(state => {
+                if (!state) return;
+                if (JSON.stringify(values()) === sent) { list.dirty = false; list.shown = sent; }
+                apply(state);
+            });
+        }
+        function soon(now) { list.dirty = true; clearTimeout(list.timer); list.timer = setTimeout(send, now ? 0 : 700); }
+        rows.forEach(row => {
+            const result = row.querySelector('.c-result'), pick = row.querySelector('.c-state');
+            fit(result);
+            result.addEventListener('input', () => { fit(result); soon(false); });
+            pick.addEventListener('change', () => { paintPill(pick); soon(true); });
+        });
+        list.take = function (data) {                               // 다른 사람이 적은 결과: 내가 붙잡고 있지 않을 때만 바꿔 그린다
+            const given = JSON.stringify((data || []).map(row => ({ result: row.result || '', state: row.state || '' })));
+            if (list.dirty || card.querySelector('.mf-checks').contains(document.activeElement) || given === list.shown || data.length !== rows.length) return;
+            data.forEach((row, i) => {
+                const result = rows[i].querySelector('.c-result'), pick = rows[i].querySelector('.c-state');
+                result.value = row.result || ''; fit(result);
+                pick.value = row.state || ''; paintPill(pick);
+            });
+            list.shown = given;
+        };
+        list.flush = function () { if (list.timer) send(); };
+        list.shown = JSON.stringify((checkData[card.dataset.topic] || []).map(row => ({ result: row.result, state: row.state })));
+        return list;
+    }
+    cards.forEach(card => checkLists.push(checkList(card)));
 
     // ── 후속업무 줄(할 일 / 목표 일정 / 담당자): 줄을 고칠 때마다 그 안건의 줄 목록을 통째로 보낸다 ──
     const stepData = JSON.parse(document.getElementById('mdStepData').textContent), stepLists = [];
@@ -339,12 +395,12 @@
                 apply(state);
             });
         }
-        function soon(now) { list.dirty = true; clearTimeout(list.timer); list.timer = setTimeout(send, now ? 0 : 700); }
+        function soon(now) { list.dirty = true; clearTimeout(list.timer); list.timer = setTimeout(send, now ? 0 : 700); paintDue(card); }
         function add(data, focus) {
-            const row = el('div', 'mf-step'), text = el('textarea', 'form-control s'), due = el('input', 'form-control u'), owner = el('input', 'form-control o'), off = el('button', 'mf-x');
-            text.rows = 1; text.maxLength = 2000; text.value = data.text || ''; text.setAttribute('aria-label', '후속업무 진행 계획');
-            due.type = 'date'; due.value = data.due_date || ''; due.setAttribute('aria-label', '목표 일정');
-            owner.type = 'text'; owner.maxLength = 60; owner.value = data.owner || ''; owner.setAttribute('aria-label', '담당자');
+            const row = el('div', 'mf-step'), text = el('textarea', 'form-control mf-quiet s'), due = el('input', 'form-control mf-quiet u'), owner = el('input', 'form-control mf-quiet o'), off = el('button', 'mf-x');
+            text.rows = 1; text.maxLength = 2000; text.value = data.text || ''; text.placeholder = '할 일 적기'; text.setAttribute('aria-label', '후속업무 진행 계획');
+            due.type = 'date'; due.required = true; due.value = data.due_date || ''; due.setAttribute('aria-label', '목표 일정');   // 비어 있으면 '년-월-일'을 숨긴다
+            owner.type = 'text'; owner.maxLength = 60; owner.value = data.owner || ''; owner.placeholder = '담당자'; owner.setAttribute('aria-label', '담당자');
             off.type = 'button'; off.title = '이 줄 지우기'; off.innerHTML = '&times;';
             off.addEventListener('click', () => { row.remove(); if (!box.children.length) add({}); soon(true); });
             text.addEventListener('input', () => { fit(text); soon(false); });
@@ -360,6 +416,7 @@
             data.forEach(row => add(row));
             if (!box.children.length) add({});
             list.shown = JSON.stringify(data);
+            paintDue(card);
         };
         list.take = function (data) {                               // 다른 사람이 고친 줄: 내가 붙잡고 있지 않을 때만 바꿔 그린다
             if (!list.dirty && !box.contains(document.activeElement) && JSON.stringify(data) !== list.shown) list.render(data);
@@ -480,15 +537,17 @@
     if (editor) minutes = window.MeetingMinutes({ rev: {{ body_rev }}, post: post, after: state => apply(state) });
 
     // ── 받아 온 내용 그리기 ──
-    function busy() { const el = document.activeElement; return dirty.size || followDirty || stepLists.some(list => list.dirty) || (minutes && minutes.busy()) || (el && (el.matches('input, textarea, select') || el.isContentEditable)); }
+    function busy() { const el = document.activeElement; return dirty.size || followDirty || stepLists.some(list => list.dirty) || checkLists.some(list => list && list.dirty) || (minutes && minutes.busy()) || (el && (el.matches('input, textarea, select') || el.isContentEditable)); }
     function apply(state) {
         if (!state || !state.topics) return;
         const ids = state.topics.map(topic => String(topic.id)).join(','), shown = cards.map(card => card.dataset.topic).join(',');
         if (state.locked || ids !== shown) { if (state.locked || !busy()) location.reload(); return; }   // 확정됐거나 안건이 바뀌었으면 화면을 새로 받는다
         state.topics.forEach((topic, i) => {
-            cards[i].querySelectorAll('[data-live]').forEach(el => put(el, topic[el.dataset.live] || ''));
+            cards[i].querySelectorAll('[data-live]').forEach(el => { put(el, topic[el.dataset.live] || ''); if (el.tagName === 'SELECT') paintPill(el); });
             cards[i].querySelector('.mf-by').textContent = topic.by;
             stepLists[i].take(topic.steps || []);
+            if (checkLists[i]) checkLists[i].take(topic.checks || []);
+            paintDue(cards[i]);
         });
         let moved = false;
         pnlInputs.forEach(input => { const number = (state.pnl[input.dataset.pnl] || [])[+input.dataset.col]; moved = put(input, number == null ? '' : pnlText(number)) || moved; });
@@ -503,7 +562,7 @@
             .then(state => { if (asked === seq && !pending) apply(state); if (failed) { failed = false; paint(); } })
             .catch(() => {});
     }, 3000);
-    window.addEventListener('pagehide', () => { timers.forEach((timer, el) => el.dispatchEvent(new Event('change'))); if (followTimer) followSend(); stepLists.forEach(list => list.flush()); if (minutes) minutes.send(); });
+    window.addEventListener('pagehide', () => { timers.forEach((timer, el) => el.dispatchEvent(new Event('change'))); if (followTimer) followSend(); stepLists.forEach(list => list.flush()); checkLists.forEach(list => list && list.flush()); if (minutes) minutes.send(); });
     paint();
 })();
 </script>

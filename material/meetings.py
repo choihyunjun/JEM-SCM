@@ -386,6 +386,9 @@ def _detail_context(request, meeting):
         'required_topics': meeting_items.required_topic_items(),
         'body_rev': meeting.body_rev, 'followups_data': [{'title': f.title, 'dept': f.dept} for f in rows['followups']],
         'steps_data': {str(t.pk): [meeting_format.step_data(step) for step in t.step_rows] for t in rows['topics']},
+        'checks_data': {str(t.pk): [{k: row[k] for k in ('text', 'due', 'owner', 'result', 'state')} for row in t.check_list]
+                        for t in rows['topics'] if t.check_list},
+        'check_states': meeting_format.CHECK_STATES,
         'previous': previous if previous and can_view(request.user, previous) else None,
         'following': following if following and can_view(request.user, following) else None,
         'meeting': meeting, 'comments': comments, 'can_manage': can_manage(request.user, meeting),

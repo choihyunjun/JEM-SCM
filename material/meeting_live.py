@@ -48,6 +48,7 @@ def state(meeting, key, have_rev=None, shown=None):
         'locked': meeting.status != 'PLANNED',
         'topics': [{'id': t.pk, 'plan': t.plan, 'progress': t.progress, 'status': t.status,
                     'steps': [meeting_format.step_data(step) for step in t.steps.all()],
+                    'checks': meeting_format.check_rows(t),
                     'by': f'{t.reported_by} · {timezone.localtime(t.reported_at):%m/%d %H:%M}' if t.reported_at else ''}
                    for t in meeting.topics.prefetch_related('steps')],
         'pnl': meeting_format.pnl_view(meeting)['form'],
@@ -101,8 +102,25 @@ def _save_topic(request, meeting):
     else:
         return False
     topic_id = request.POST.get('id', '')
-    return bool(topic_id.isdigit() and MeetingTopic.objects.filter(pk=int(topic_id), meeting=meeting).update(
-        **{field: value}, reported_by=person_name(request.user)[:60], reported_at=timezone.now()))
+    topic = MeetingTopic.objects.filter(pk=int(topic_id), meeting=meeting).first() if topic_id.isdigit() else None
+    if not topic:
+        return False
+    with transaction.atomic():
+        MeetingTopic.objects.filter(pk=topic.pk).update(**{field: value}, reported_by=person_name(request.user)[:60], reported_at=timezone.now())
+        if field == 'status':
+            status_back(meeting, topic.title, value)
+    return True
+
+
+def status_back(meeting, title, status):
+    """최근 회의에서 바꾼 안건 상태를 이전 회의들의 같은 안건(제목이 같은 안건)에도 넣는다.
+    이전 회의를 거슬러 올라가다 그 안건이 없는 회의가 나오면 멈춘다. 확정·종결한 이전 회의도 상태는 바꾼다(사용자 결정 2026-12-22)."""
+    seen, earlier = {meeting.pk}, meeting.previous
+    while earlier and earlier.pk not in seen:
+        seen.add(earlier.pk)
+        if not MeetingTopic.objects.filter(meeting=earlier, title=title).update(status=status):
+            break
+        earlier = earlier.previous
 
 
 def _add_topic(request, meeting):
@@ -117,6 +135,22 @@ def _add_topic(request, meeting):
                                     reported_by=person_name(request.user)[:60], reported_at=timezone.now())
         agenda = '\n'.join(line for line in ((meeting.agenda or '').strip(), title) if line)
         Meeting.objects.filter(pk=meeting.pk).update(agenda=agenda, updated_at=timezone.now())
+    return True
+
+
+def _save_checks(request, meeting):
+    """이월 안건의 '지난 회의 할 일' 줄마다 결과·상태를 통째로 바꾼다. 할 일 글은 지난 회의에서 온 그대로 둔다."""
+    from .meetings import person_name
+    topic_id, rows = request.POST.get('id', ''), json.loads(request.POST.get('rows') or '[]')
+    topic = MeetingTopic.objects.filter(pk=int(topic_id), meeting=meeting).first() if topic_id.isdigit() else None
+    if not topic or not isinstance(rows, list):
+        return False
+    base = meeting_format.check_rows(topic)
+    if len(rows) != len(base):                                     # 줄 수가 다르면 다른 사람이 바꾼 뒤다: 받지 않는다
+        return False
+    kept = [{**old, 'result': meeting_format.check_row(new)['result'], 'state': meeting_format.check_row(new)['state']}
+            for old, new in zip(base, rows)]
+    MeetingTopic.objects.filter(pk=topic.pk).update(checks=kept, reported_by=person_name(request.user)[:60], reported_at=timezone.now())
     return True
 
 
@@ -177,6 +211,8 @@ def _live_save(request, meeting):
             done = _add_topic(request, meeting)
         elif what == 'steps':
             done = _save_steps(request, meeting)
+        elif what == 'checks':
+            done = _save_checks(request, meeting)
         elif what == 'pnl':
             done = _save_pnl(request, meeting)
         elif what == 'followups':
