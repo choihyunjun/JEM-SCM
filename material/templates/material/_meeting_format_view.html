@@ -40,13 +40,13 @@ part = 'style' | 'topics' | 'pnl' | 'followups'.  can_report이면 그 자리에
     select.mf-status, select.mf-pick { font-weight: 600; }
     select.mf-status option, select.mf-pick option { background: #fff; color: #1f2937; font-weight: 400; }
     /* 고치는 칸을 평소에는 글처럼: 테두리 없이 두고, 올리면 옅은 바탕, 누르면 입력 칸 */
-    .mf-topic .form-control.mf-quiet { border-color: transparent; background-color: transparent; box-shadow: none; }
-    .mf-topic .form-control.mf-quiet:hover { background-color: #f6f7f9; }
+    .mf-topic .form-control.mf-quiet { border-color: #e9ecf0; background-color: #f8f9fb; box-shadow: none; }
+    .mf-topic .form-control.mf-quiet:hover { border-color: #d5d9df; background-color: #f3f4f6; }
     .mf-topic .form-control.mf-quiet:focus { background-color: #fff; border-color: #9ca3af; }
-    .mf-topic .form-control.mf-quiet::placeholder { color: #c3c8cf; }
+    .mf-topic .form-control.mf-quiet::placeholder { color: #a8afb9; }
     .mf-topic textarea.form-control.mf-quiet { min-height: 40px; }
-    .mf-topic input[type=date].mf-quiet:invalid:not(:focus):not(:hover) { color: transparent; }
-    .mf-topic input[type=date].mf-quiet:invalid:not(:focus):not(:hover)::-webkit-calendar-picker-indicator { opacity: 0; }
+    .mf-topic input[type=date].mf-quiet:invalid:not(:focus) { color: #a8afb9; }
+    .mf-topic input[type=date].mf-quiet:invalid:not(:focus)::-webkit-calendar-picker-indicator { opacity: 0.45; }
     /* 지난 회의 할 일: 할 일 / 목표 / 이번 결과 / 상태 */
     .mf-checks { margin: 10px 0 0 28px; }
     .mf-check { display: grid; grid-template-columns: minmax(0, 1fr) 60px minmax(0, 1.1fr) 92px; gap: 10px; align-items: start; padding: 4px 0; border-top: 1px solid var(--erp-line, #eef1f4); }

@@ -74,7 +74,13 @@
     let saved = null;
 
     // 본문 칸이 충분히 넓을 때만 옆에 붙인다 (옆 메뉴를 접고 펴도 맞춘다)
-    function fit() { shell.classList.toggle('has-rail', shell.parentElement.clientWidth >= 1260); }
+    // 맨 위에서는 막대 윗선을 본문 첫 카드(개요) 윗선에 맞춘다 (제목·단추 줄이 접히면 그 높이만큼)
+    const page = shell.querySelector('.md-page'), firstCard = page && page.querySelector('.dtl-card');
+    function fit() {
+        shell.classList.toggle('has-rail', shell.parentElement.clientWidth >= 1260);
+        rail.style.marginTop = shell.classList.contains('has-rail') && firstCard
+            ? Math.max(0, Math.round(firstCard.getBoundingClientRect().top - page.getBoundingClientRect().top)) + 'px' : '';
+    }
     new ResizeObserver(fit).observe(shell.parentElement);
     fit();
 
