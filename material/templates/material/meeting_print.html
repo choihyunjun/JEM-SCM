@@ -28,18 +28,23 @@
     .agenda { white-space: pre-wrap; line-height: 1.7; }
     .box .mt-body { font-size: 13px; line-height: 1.75; }
     .content { min-height: 60mm; }
-    .topic { break-inside: avoid; }
-    .topic + .topic { margin-top: 8px; }
-    .topic .name { padding: 5px 9px; border: 1px solid #111827; border-bottom: 0; font-weight: 600; display: flex; gap: 8px; }
+    /* 안건마다 검은 테두리 상자 하나, 안은 가로줄만 (상자 안에 표를 겹치지 않는다) */
+    .box.topics { border: 0; padding: 0; }
+    .topic { break-inside: avoid; border: 1px solid #111827; }
+    .topic + .topic { margin-top: 12px; }
+    .topic .name { padding: 7px 10px; border-bottom: 1px solid #111827; background: #f3f4f6; font-weight: 600; display: flex; gap: 8px; }
     .topic .name span { font-weight: 400; margin-left: auto; white-space: nowrap; }
+    .topic .grid th, .topic .grid td { border: 0; border-bottom: 1px solid #e5e7eb; padding: 6px 10px; }
+    .topic .grid th { background: none; color: #4b5563; font-size: 11px; text-align: left; border-bottom: 1px solid #d1d5db; }
+    .topic .grid + .grid { margin-top: 6px; }
+    .topic .grid:last-child tr:last-child td { border-bottom: 0; }
     .grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
     .grid th, .grid td { border: 1px solid #111827; padding: 5px 9px; font-size: 12px; line-height: 1.6; vertical-align: top; }
     .grid th { background: #f3f4f6; font-weight: 600; text-align: center; }
     .grid td { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .grid.steps { margin-top: -1px; }
-    .grid.steps th:nth-child(2), .grid.steps th:nth-child(3) { width: 30mm; }
+    .grid.steps th:nth-child(2), .grid.steps th:nth-child(3) { width: 30mm; text-align: center; }
     .grid.steps td:nth-child(2), .grid.steps td:nth-child(3) { text-align: center; white-space: nowrap; }
-    .grid.checks th:nth-child(2), .grid.checks th:nth-child(4) { width: 18mm; }
+    .grid.checks th:nth-child(2), .grid.checks th:nth-child(4) { width: 18mm; text-align: center; }
     .grid.checks td:nth-child(2), .grid.checks td:nth-child(4) { text-align: center; white-space: nowrap; }
     .grid.num td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .grid.num td:first-child, .grid.num th:first-child { text-align: left; width: 30mm; }
@@ -95,7 +100,7 @@
 
     {% if topics %}
     <div class="label">안건별 추진 현황</div>
-    <div class="box">
+    <div class="box topics">
         {% for topic in topics %}
         <div class="topic">
             <div class="name">{{ forloop.counter }}. {{ topic.title }}{% if topic.source_label %} [{{ topic.source_label }}]{% endif %}<span>{% if topic.dept %}{{ topic.dept }} · {% endif %}{{ topic.status_label }}</span></div>
