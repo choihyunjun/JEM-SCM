@@ -9635,62 +9635,10 @@ def api_molding_machines(request):
 @login_required
 @staff_only()
 def production_main(request):
-    """생산현장관리 메인 페이지 - 바로가기 + 현황 요약"""
-    from .models import MoldMaster, MoldingMachine, MoldingDailyRecord, MoldingWorkSetting
-    from django.db.models import Sum
-
-    now = timezone.localtime()
-    today = now.date()
-    year = now.year
-    month = now.month
-
-    # 성형 요약
-    molding_records = MoldingDailyRecord.objects.filter(date__year=year, date__month=month)
-    total_base = molding_records.aggregate(t=Sum('base_minutes'))['t'] or 0
-    total_operating = molding_records.aggregate(t=Sum('operating_minutes'))['t'] or 0
-    molding_util = round(total_operating / total_base * 100, 1) if total_base else 0
-    molding_machine_count = MoldingMachine.objects.filter(is_active=True).count()
-    molding_today_count = molding_records.filter(date=today, status='가동').values('machine').distinct().count()
-
-    # 금형 요약
-    mold_total = MoldMaster.objects.filter(is_active=True).count()
-    # MT 필요 건수 (annotate 사용)
-    from django.db.models.functions import Coalesce
-    from django.db.models import Value, IntegerField
-    molds_qs = MoldMaster.objects.filter(is_active=True).annotate(
-        _ms=Coalesce(Sum('shot_records__shots'), Value(0), output_field=IntegerField())
-    )
-    # MT 주기 설정은 몇 줄뿐이다. 금형마다 DB에서 다시 읽으면(MoldMaster.mt_interval) 금형 2,237개에 조회가
-    # 4,470번 나가 1.7초가 걸렸다 (2026-12-02 운영 측정). 한 번 읽어 두고 같은 규칙으로 계산한다.
-    from .models import MoldMTSetting
-    mt_settings = {s.material_type: s.grade_a for s in MoldMTSetting.objects.all()}
-
-    def mt_interval_of(mold):
-        if not mold.grade:
-            return 30000
-        grade = mold.grade.upper()
-        return mt_settings.get(grade, {'A': 50000, 'B': 30000}.get(grade, 30000))
-
-    mt_need = 0
-    for m in molds_qs:
-        total = m.total_shots_prev + m._ms
-        since_mt = max(total - m.last_mt_shots, 0)
-        interval = mt_interval_of(m)
-        if interval > 0 and since_mt >= interval:
-            mt_need += 1
-
-    context = {
-        'year': year, 'month': month, 'today': today,
-        'molding_util': molding_util,
-        'molding_machine_count': molding_machine_count,
-        'molding_today_count': molding_today_count,
-        'mold_total': mold_total,
-        'mt_need': mt_need,
-    }
-    from . import portal_home                       # 오늘 확인할 일, 현황 숫자, 팀별 바로가기 (material/portal_home.py)
-    context['home'] = portal_home.build(request.user, today, molding_util=molding_util, molding_running=molding_today_count,
-                                        molding_machines=molding_machine_count, mt_need=mt_need, mold_total=mold_total)
-    return render(request, 'material/production_main.html', context)
+    """업무포털 메인 페이지: 공지사항, 이번 주 일정, 내 후속업무, 최근 회의록 (material/portal_home.py)"""
+    from . import portal_home
+    today = timezone.localdate()
+    return render(request, 'material/production_main.html', {'today': today, 'home': portal_home.build(request.user, today)})
 
 
 # =============================================================================

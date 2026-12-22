@@ -2383,3 +2383,21 @@ class BudgetSpend(models.Model):
         verbose_name = "예산 사용 내역"
         verbose_name_plural = "예산 사용 내역"
         ordering = ['-used_on', '-id']
+
+
+class PortalNotice(models.Model):
+    """[업무포털] 사내 공지사항. 협력사도 보는 SCM 공지(orders.Notice)와 따로 둔다. material/portal_notice.py"""
+    title = models.CharField("제목", max_length=200)
+    content = models.TextField("내용", blank=True)
+    is_important = models.BooleanField("중요 공지", default=False)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="작성자")
+    created_at = models.DateTimeField("작성", auto_now_add=True)
+    updated_at = models.DateTimeField("수정", auto_now=True)
+
+    class Meta:
+        verbose_name = "업무포털 공지사항"
+        verbose_name_plural = "업무포털 공지사항"
+        ordering = ['-is_important', '-created_at']
+
+    def __str__(self):
+        return self.title

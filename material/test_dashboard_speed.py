@@ -1,7 +1,7 @@
 """첫 화면 속도 수정(2026-12-02): 숫자는 그대로이고 조회 방식만 바뀌었는지 확인한다.
 
 - WMS 현황판: 날짜 조건을 `date__date`(기록마다 변환)에서 범위 비교로 바꿨다
-- 생산현장 첫 화면: MT 주기 설정을 금형마다 읽지 않고 한 번만 읽는다
+- (생산현장 첫 화면의 MT 집계는 2026-12-22 업무포털 메인을 게시판형으로 바꾸면서 없앴다)
 """
 from datetime import datetime, time, timedelta
 
@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from orders.models import Part
-from .models import MaterialTransaction, MoldMaster, MoldMTSetting, MoldShotRecord, Warehouse
+from .models import MaterialTransaction, Warehouse
 
 IN_TYPES = ['IN_SCM', 'IN_MANUAL', 'IN_ERP', 'RCV_ERP']
 OUT_TYPES = ['OUT_PROD', 'OUT_RETURN', 'OUT_MANUAL', 'OUT_ERP', 'ISU_ERP']
@@ -84,36 +84,3 @@ class DashboardDateRangeTests(TestCase):
             self.client.get(reverse('material:dashboard_api'))
         slow = [q['sql'] for q in queries if 'material_materialtransaction' in q['sql'] and 'django_datetime_cast_date' in q['sql']]
         self.assertEqual(slow, [])
-
-
-class ProductionMainMtTests(TestCase):
-    def setUp(self):
-        self.client.force_login(User.objects.create(username='mold', is_superuser=True))
-        MoldMTSetting.objects.create(material_type='A', grade_a=1000)      # 등급 A의 주기를 설정으로 지정
-        specs = [('A', 1200, 0), ('A', 900, 0), ('B', 31000, 0), ('B', 29000, 0), ('', 30000, 0), ('', 100, 0),
-                 ('C', 45000, 10000), ('A', 5000, 4500)]
-        for i, (grade, shots, last_mt) in enumerate(specs):
-            mold = MoldMaster.objects.create(mold_name=f'M{i}', part_no=f'P{i}', grade=grade, total_shots_prev=shots - 100,
-                                             last_mt_shots=last_mt)
-            MoldShotRecord.objects.create(mold=mold, year=2026, month=11, shots=100)
-        MoldMaster.objects.create(mold_name='inactive', part_no='PX', grade='A', total_shots_prev=99999, is_active=False)
-
-    def by_property(self):
-        """고치기 전 방식: 금형마다 MoldMaster.mt_interval을 읽는다."""
-        return sum(1 for m in MoldMaster.objects.filter(is_active=True)
-                   if m.mt_interval > 0 and m.shots_since_last_mt >= m.mt_interval)
-
-    def test_count_matches_the_per_mold_property(self):
-        expected = self.by_property()
-        self.assertEqual(expected, 4)        # A 1200(설정 1000), B 31000, 등급 없음 30000, C 35000(기본 30000)
-        self.assertEqual(self.client.get(reverse('material:production_main')).context['mt_need'], expected)
-
-    def test_settings_are_read_once_however_many_molds_there_are(self):
-        def setting_queries():
-            with CaptureQueriesContext(connection) as queries:
-                self.client.get(reverse('material:production_main'))
-            return sum('material_moldmtsetting' in q['sql'] for q in queries)
-        self.assertEqual(setting_queries(), 1)
-        for i in range(40):
-            MoldMaster.objects.create(mold_name=f'more{i}', part_no=f'Q{i}', grade='A', total_shots_prev=5000)
-        self.assertEqual(setting_queries(), 1)

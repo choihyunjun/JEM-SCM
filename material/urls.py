@@ -9,6 +9,7 @@ from . import order_backlog
 from . import shipping_spread
 from . import overseas_orders
 from . import budget
+from . import portal_notice
 from . import budget_links
 from . import meetings
 from . import molding_parts
@@ -255,6 +256,9 @@ urlpatterns = [
     # 발주 요청
 
     # 업무포털: 회의
+    path('portal/notices/save/', portal_notice.notice_save, name='portal_notice_save'),
+    path('portal/notices/<int:pk>/save/', portal_notice.notice_save, name='portal_notice_edit'),
+    path('portal/notices/<int:pk>/delete/', portal_notice.notice_delete, name='portal_notice_delete'),
     path('portal/budget/', budget.budget, name='budget'),
     path('portal/budget/upload/', budget.budget_upload, name='budget_upload'),
     path('portal/budget/spend/', budget.budget_spend, name='budget_spend'),

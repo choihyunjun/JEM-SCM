@@ -3,11 +3,12 @@
 {% block title %}업무포털{% endblock %}
 
 {% block production_content %}
-{# 틀은 SCM 대시보드(orders/templates/scm_alert_dashboard.html)와 같다. 자료는 material/portal_home.py 가 만든다. #}
+{# 사내 게시판형. 틀은 SCM 대시보드(orders/templates/scm_alert_dashboard.html)와 같다. 자료는 material/portal_home.py 가 만든다. #}
 <style>
-    .ph-table tbody tr { cursor: pointer; }
-    .ph-team { font-size: 0.75rem; color: var(--erp-muted, #6c757d); margin: 14px 0 6px; }
-    .ph-team:first-child { margin-top: 0; }
+    .ph-table tbody tr[data-href] { cursor: pointer; }
+    .ph-list { height: 300px; overflow-y: auto; }
+    .ph-list .list-group-item { cursor: pointer; }
+    .ph-write { height: 24px; min-height: 0 !important; line-height: 1; font-size: 0.75rem; }
 </style>
 <div class="erp-dashboard">
 
@@ -16,116 +17,184 @@
         <span class="text-muted small">{{ today|date:"Y-m-d" }}</span>
     </div>
 
-    {% if home.figures.today %}
-    <div class="row g-3 mb-4 erp-kpi-strip">
-        {% for f in home.figures.today %}
-        <div class="col-md col-sm-6">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body">
-                    <div class="small text-muted mb-1">{{ f.label }}</div>
-                    <div class="h3 fw-bold mb-0 {% if f.state == 'bad' %}text-danger{% elif f.state == 'warn' %}text-warning{% else %}erp-kpi-neutral{% endif %}">{{ f.value }}</div>
-                    <div class="small text-muted mt-2">{{ f.sub }}</div>
-                </div>
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if home.figures.check %}
-    <div class="row g-3 mb-4 erp-kpi-strip erp-kpi-strip--secondary">
-        {% for f in home.figures.check %}
-        <div class="col-md col-sm-6">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body">
-                    <div class="small text-muted mb-1">{{ f.label }}</div>
-                    <div class="h3 fw-bold mb-0 {% if f.state == 'bad' %}text-danger{% elif f.state == 'warn' %}text-warning{% else %}text-secondary{% endif %}">{{ f.value }}</div>
-                    <div class="small text-muted mt-2">{{ f.sub }}</div>
-                </div>
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
     <div class="row g-4 align-items-stretch erp-dashboard-content">
-        <div class="col-lg-8 d-flex flex-column">
-            <div class="card border-0 shadow-sm mb-4">
+        <div class="col-lg-7">
+            <div class="card border-0 shadow-sm h-100">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <span>오늘 확인할 일</span>
-                    <span class="small {% if home.todo %}text-danger{% else %}text-muted{% endif %}">{{ home.todo|length }}건</span>
+                    <span>공지사항</span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ph-write" data-bs-toggle="modal" data-bs-target="#phNoticeWrite">글쓰기</button>
                 </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive erp-dashboard-table">
-                        <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
-                            <thead class="table-light sticky-top">
-                                <tr><th style="width: 120px;">담당</th><th class="text-start">확인할 일</th><th class="text-start">내용</th><th style="width: 90px;">건수</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for item in home.todo %}
-                                <tr onclick="location.href='{{ item.url }}'">
-                                    <td class="small text-muted">{{ item.team }}</td>
-                                    <td class="text-start fw-bold">{{ item.what }}</td>
-                                    <td class="text-start small text-muted">{{ item.note }}</td>
-                                    <td class="fw-bold text-danger">{{ item.count }}</td>
-                                </tr>
-                                {% empty %}
-                                <tr>
-                                    <td colspan="4" class="py-4 text-muted">
-                                        <i class="bi bi-check-circle-fill fs-2 text-success d-block mb-2"></i>
-                                        오늘 확인할 일이 없습니다
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card border-0 shadow-sm mb-4">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <span>7일 안 회의</span>
-                    <span class="small text-muted">{{ home.meetings|length }}건</span>
-                </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive erp-dashboard-table">
-                        <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
-                            <thead class="table-light sticky-top">
-                                <tr><th style="width: 120px;">날짜</th><th style="width: 90px;">시간</th><th class="text-start">회의</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for m in home.meetings %}
-                                <tr onclick="location.href='{{ m.url }}'">
-                                    <td class="small {% if m.today %}fw-bold text-danger{% endif %}">{% if m.today %}오늘{% else %}{{ m.day }}{% endif %}</td>
-                                    <td class="small">{{ m.time }}</td>
-                                    <td class="text-start">{{ m.title }}</td>
-                                </tr>
-                                {% empty %}
-                                <tr><td colspan="3" class="py-4 text-muted">예정된 회의가 없습니다</td></tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
+                <div class="card-body p-0 ph-list">
+                    <ul class="list-group list-group-flush">
+                        {% for row in home.notices %}
+                        <li class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2" data-bs-toggle="modal" data-bs-target="#phNotice{{ row.notice.pk }}">
+                            <div class="me-auto small">
+                                {% if row.notice.is_important %}<span class="badge bg-danger me-1">중요</span>{% endif %}
+                                <span class="fw-semibold">{{ row.notice.title|truncatechars:40 }}</span>
+                            </div>
+                            <small class="text-muted ms-3 text-nowrap">{{ row.writer }} · {{ row.notice.created_at|date:"m/d" }}</small>
+                        </li>
+                        {% empty %}
+                        <li class="list-group-item text-center py-5 text-muted">등록된 공지사항이 없습니다</li>
+                        {% endfor %}
+                    </ul>
                 </div>
             </div>
         </div>
 
-        <div class="col-lg-4 d-flex flex-column">
-            <div class="card border-0 shadow-sm mb-4">
-                <div class="card-header bg-white">바로가기</div>
-                <div class="card-body">
-                    {% for team in home.teams %}
-                    <div class="ph-team">{{ team.name }}</div>
-                    <div class="row g-2">
-                        {% for link in team.links %}
-                        <div class="col-6"><a href="{{ link.url }}" class="btn btn-outline-secondary w-100 py-3">{{ link.name }}</a></div>
-                        {% endfor %}
-                    </div>
-                    {% endfor %}
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span>이번 주 일정</span>
+                    <span class="small text-muted">오늘부터 7일</span>
+                </div>
+                <div class="card-body p-0 ph-list">
+                    <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
+                        <thead class="table-light sticky-top">
+                            <tr><th style="width: 92px;">날짜</th><th style="width: 56px;">시간</th><th class="text-start">일정</th><th style="width: 100px;">구분</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for row in home.week %}
+                            <tr {% if row.url %}data-href="{{ row.url }}"{% endif %}>
+                                <td class="small {% if row.today %}fw-bold text-danger{% endif %}">{% ifchanged row.day %}{{ row.day }}{% endifchanged %}</td>
+                                <td class="small text-muted">{{ row.time }}</td>
+                                <td class="text-start">{{ row.title }}</td>
+                                <td class="small text-muted text-nowrap">{{ row.kind|truncatechars:8 }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="4" class="py-5 text-muted">7일 안에 잡힌 일정이 없습니다</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-7">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span>내 후속업무</span>
+                    <span class="small text-muted">회의에서 내 이름으로 배정된 일</span>
+                </div>
+                <div class="card-body p-0 ph-list">
+                    <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
+                        <thead class="table-light sticky-top">
+                            <tr><th style="width: 70px;">목표일</th><th style="width: 70px;">남은 날</th><th class="text-start">할 일</th><th class="text-start" style="width: 32%;">회의</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for row in home.steps %}
+                            <tr data-href="{{ row.url }}">
+                                <td class="small">{{ row.due }}</td>
+                                <td class="small">
+                                    {% if row.left is None %}<span class="text-muted">-</span>
+                                    {% elif row.late %}<span class="fw-bold text-danger">{{ row.late }}일 지남</span>
+                                    {% elif row.left == 0 %}<span class="fw-bold text-danger">오늘</span>
+                                    {% elif row.left <= 3 %}<span class="fw-bold text-warning">D-{{ row.left }}</span>
+                                    {% else %}<span class="text-muted">D-{{ row.left }}</span>{% endif %}
+                                </td>
+                                <td class="text-start">{{ row.text|truncatechars:60 }}</td>
+                                <td class="text-start small text-muted">{{ row.meeting|truncatechars:24 }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="4" class="py-5 text-muted">배정된 후속업무가 없습니다</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span>최근 회의록</span>
+                    <a href="{% url 'material:meeting_list' %}" class="small text-muted text-decoration-none">전체 보기</a>
+                </div>
+                <div class="card-body p-0 ph-list">
+                    <table class="table table-hover table-sm mb-0 text-center align-middle ph-table" style="font-size: 0.85rem;">
+                        <thead class="table-light sticky-top">
+                            <tr><th style="width: 70px;">날짜</th><th class="text-start">회의</th><th style="width: 70px;">상태</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for row in home.minutes %}
+                            <tr data-href="{{ row.url }}">
+                                <td class="small">{{ row.day }}</td>
+                                <td class="text-start">{{ row.title }}</td>
+                                <td class="small text-muted">{% if row.closed %}종결{% else %}완료{% endif %}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="3" class="py-5 text-muted">회의록이 아직 없습니다</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
     </div>
 </div>
+
+{% for row in home.notices %}
+<div class="modal fade" id="phNotice{{ row.notice.pk }}" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">{% if row.notice.is_important %}<span class="badge bg-danger me-2">중요</span>{% endif %}{{ row.notice.title }}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3 text-muted small">{{ row.writer }} · {{ row.notice.created_at|date:"Y-m-d H:i" }}</div>
+                <div style="white-space: pre-wrap;">{{ row.notice.content }}</div>
+            </div>
+            <div class="modal-footer">
+                {% if row.can_edit %}
+                <form method="post" action="{% url 'material:portal_notice_delete' row.notice.pk %}" class="me-auto" onsubmit="return confirm('이 공지를 지울까요?');">
+                    {% csrf_token %}<button type="submit" class="btn btn-outline-danger">지우기</button>
+                </form>
+                <button type="button" class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#phNoticeEdit{{ row.notice.pk }}">고치기</button>
+                {% endif %}
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">닫기</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% if row.can_edit %}
+<div class="modal fade" id="phNoticeEdit{{ row.notice.pk }}" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form method="post" action="{% url 'material:portal_notice_edit' row.notice.pk %}">
+                {% csrf_token %}
+                <div class="modal-header"><h5 class="modal-title fw-bold">공지 고치기</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                <div class="modal-body">
+                    <div class="mb-3"><label class="form-label fw-bold">제목</label><input type="text" name="title" class="form-control" maxlength="200" value="{{ row.notice.title }}" required></div>
+                    <div class="mb-3"><label class="form-label fw-bold">내용</label><textarea name="content" class="form-control" rows="8">{{ row.notice.content }}</textarea></div>
+                    <div class="form-check"><input type="checkbox" name="is_important" class="form-check-input" id="phImp{{ row.notice.pk }}" {% if row.notice.is_important %}checked{% endif %}><label class="form-check-label" for="phImp{{ row.notice.pk }}">중요 공지</label></div>
+                </div>
+                <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">취소</button><button type="submit" class="btn btn-primary">저장</button></div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endfor %}
+
+<div class="modal fade" id="phNoticeWrite" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form method="post" action="{% url 'material:portal_notice_save' %}">
+                {% csrf_token %}
+                <div class="modal-header"><h5 class="modal-title fw-bold">공지 올리기</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                <div class="modal-body">
+                    <div class="mb-3"><label class="form-label fw-bold">제목</label><input type="text" name="title" class="form-control" maxlength="200" required></div>
+                    <div class="mb-3"><label class="form-label fw-bold">내용</label><textarea name="content" class="form-control" rows="8"></textarea></div>
+                    <div class="form-check"><input type="checkbox" name="is_important" class="form-check-input" id="phImpNew"><label class="form-check-label" for="phImpNew">중요 공지</label></div>
+                </div>
+                <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">취소</button><button type="submit" class="btn btn-primary">올리기</button></div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.querySelectorAll('.ph-table tr[data-href]').forEach(row => row.addEventListener('click', () => { location.href = row.dataset.href; }));
+</script>
 {% endblock %}
