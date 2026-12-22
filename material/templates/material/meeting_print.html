@@ -30,7 +30,11 @@
     .content { min-height: 60mm; }
     /* 안건마다 검은 테두리 상자 하나, 안은 가로줄만 (상자 안에 표를 겹치지 않는다) */
     .box.topics { border: 0; padding: 0; }
-    .topic { break-inside: avoid; border: 1px solid #111827; }
+    .topic { border: 1px solid #111827; }
+    /* 긴 안건은 쪽 중간에서 나누되(빈 쪽 방지) 제목 띠·머리줄은 첫 줄과 붙이고, 줄 하나는 자르지 않는다. 잘린 상자는 위아래 테두리를 닫는다 */
+    .topic .name, .topic .grid tr:first-child { break-after: avoid; }
+    .topic tr { break-inside: avoid; }
+    .topic, .box { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
     .topic + .topic { margin-top: 12px; }
     .topic .name { padding: 7px 10px; border-bottom: 1px solid #111827; background: #f3f4f6; font-weight: 600; display: flex; gap: 8px; }
     .topic .name span { font-weight: 400; margin-left: auto; white-space: nowrap; }
