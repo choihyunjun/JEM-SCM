@@ -12,6 +12,19 @@ LEGACY_PERMISSIONS = {
     'can_access_scm_admin': 'can_scm_admin',
 }
 PORTAL_PERMISSIONS = ('can_portal_common', 'can_portal_molding', 'can_portal_mold', 'can_portal_planning')
+# 권한 화면에 보이는 WMS 메뉴 칸. 여러 화면이 같이 쓰는 조회 기능(품번 검색, 라벨 조회 등)은
+# 이 중 하나만 있어도 열린다. 예전에는 화면에 없는 '재고 조회' 칸이 있어야 해서 막혔다.
+WMS_SCREEN_PERMISSIONS = (
+    'can_wms_stock_list', 'can_wms_stock_transfer', 'can_wms_transfer_history',
+    'can_wms_transaction_history', 'can_wms_lot_allocation',
+    'can_wms_incoming_process', 'can_wms_incoming_history', 'can_wms_incoming_label',
+    'can_wms_outgoing_process', 'can_wms_outgoing_history', 'can_wms_outbound', 'can_wms_stock_return',
+    'can_wms_bom_list', 'can_wms_bom_upload', 'can_wms_bom_calc',
+    'can_wms_erp_sync', 'can_wms_storage_layout', 'can_wms_storage_rack',
+    'can_wms_storage_setting', 'can_wms_storage_expiry', 'can_wms_transfer_request',
+    'can_wms_purchase_approve',
+)
+LOOKUP_PERMISSIONS = ('can_wms_stock_view',) + PORTAL_PERMISSIONS + WMS_SCREEN_PERMISSIONS
 VENDOR_BLOCKED = {
     'can_scm_order_edit', 'can_scm_incoming_edit', 'can_scm_admin', 'can_scm_report',
 }

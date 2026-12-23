@@ -188,7 +188,7 @@
                                             <td style="width: 30px;">
                                                 <input type="checkbox" name="{{ field_name }}" id="{{ field_name }}"
                                                        class="form-check-input"
-                                                       {% if selected_profile|getattribute:field_name %}checked{% endif %}>
+                                                       {% if field_name == 'can_wms_transfer_approve' %}{% if selected_is_approver %}checked{% endif %}{% elif selected_profile|getattribute:field_name %}checked{% endif %}>
                                             </td>
                                             <td>
                                                 <label class="form-check-label {% if '_edit' in field_name %}text-primary fw-bold{% else %}text-secondary{% endif %}"
@@ -270,7 +270,7 @@
                 <input type="hidden" name="default_role" value="{{ role_code }}">
 
                 <div class="row">
-                    {% for category, fields in permission_fields.items %}
+                    {% for category, fields in role_permission_fields.items %}
                     <div class="col-md-4 mb-3">
                         <div class="card h-100">
                             <div class="card-header py-2

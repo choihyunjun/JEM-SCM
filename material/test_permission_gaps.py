@@ -111,3 +111,89 @@ class PortalTeamPermissionTests(TestCase):
         page = self.client.get(reverse('user_permission_manage'), {'user_id': target.pk})
         for field in self.PAGES:
             self.assertContains(page, field)
+
+
+class TransferApproveBoxTests(TestCase):
+    """권한 화면의 「재료 이동 요청 승인」 체크는 [승인권한 관리] 목록과 같은 것을 넣고 뺀다."""
+
+    def setUp(self):
+        from .models import TransferRequestApprover
+        self.approvers = TransferRequestApprover.objects
+        self.admin = User.objects.create_superuser('box_admin', password='x')
+        self.target = person('box_target', can_wms_transfer_request=True)
+        self.client.force_login(self.admin)
+        self.url = reverse('user_permission_manage')
+
+    def save(self, **boxes):
+        data = {'action': 'save_permissions', 'user_id': self.target.pk, 'role': boxes.pop('role', 'STAFF')}
+        data.update({name: 'on' for name in boxes})
+        self.client.post(self.url, data)
+
+    def test_ticking_the_box_makes_an_approver_and_unticking_removes_it(self):
+        from .views import _can_approve_transfer
+        self.save(can_wms_transfer_request=True, can_wms_transfer_approve=True)
+        self.assertTrue(self.approvers.filter(user=self.target).exists())
+        self.assertTrue(_can_approve_transfer(self.target))
+        page = self.client.get(self.url, {'user_id': self.target.pk})
+        self.assertContains(page, 'id="can_wms_transfer_approve"')
+        self.assertRegex(page.content.decode(), r'name="can_wms_transfer_approve"[^>]*\n[^>]*checked')
+        self.save(can_wms_transfer_request=True)
+        self.assertFalse(self.approvers.filter(user=self.target).exists())
+
+    def test_grant_all_and_revoke_all_include_the_approval(self):
+        self.client.post(self.url, {'action': 'grant_all', 'user_id': self.target.pk})
+        self.assertTrue(self.approvers.filter(user=self.target).exists())
+        self.client.post(self.url, {'action': 'revoke_all', 'user_id': self.target.pk})
+        self.assertFalse(self.approvers.filter(user=self.target).exists())
+
+    def test_vendor_accounts_never_become_approvers(self):
+        self.save(role='VENDOR', can_wms_transfer_approve=True)
+        self.assertFalse(self.approvers.exists())
+
+    def test_role_defaults_do_not_carry_the_approval(self):
+        from orders.models import RoleDefaultPermission
+        self.client.post(self.url, {'action': 'save_role_defaults', 'default_role': 'STAFF',
+                                    'default_can_wms_transfer_approve': 'on',
+                                    'default_can_wms_transfer_request': 'on'})
+        saved = set(RoleDefaultPermission.objects.values_list('permission_field', flat=True))
+        self.assertEqual(saved, {'can_wms_transfer_request'})
+
+
+class HiddenStockBoxTests(TestCase):
+    """화면에 없는 '재고 조회/재고 이동·조정' 칸 없이도, 그 기능이 붙은 화면의 권한으로 열린다."""
+
+    def setUp(self):
+        owner = Vendor.objects.create(name='시험업체', code='V-HID')
+        Part.objects.create(part_no='HID-001', part_name='시험품', part_group='원재료', vendor=owner)
+
+    def opens(self, user, name, **query):
+        self.client.force_login(user)
+        response = self.client.get(reverse(name), query)
+        return response.status_code != 302
+
+    def test_shared_lookups_open_for_any_wms_menu_holder(self):
+        mover = person('hid_mover', can_wms_stock_transfer=True)
+        self.assertTrue(self.opens(mover, 'material:api_part_search', q='HID'))
+        self.assertTrue(self.opens(mover, 'material:api_part_exists', part_no='HID-001'))
+        self.assertTrue(self.opens(person('hid_rack', can_wms_storage_rack=True),
+                                   'material:api_part_search', q='HID'))
+        self.assertTrue(self.opens(person('hid_demand', can_scm_inventory_edit=True),
+                                   'material:api_part_search', q='HID'))
+        self.assertFalse(self.opens(person('hid_none'), 'material:api_part_search', q='HID'))
+
+    def test_screen_permissions_open_the_features_inside_their_screens(self):
+        self.assertTrue(self.opens(person('hid_list', can_wms_stock_list=True), 'material:inventory_summary'))
+        self.assertTrue(self.opens(person('hid_floor', can_portal_common=True), 'material:inventory_check_create'))
+        self.assertTrue(self.opens(person('hid_erp', can_wms_erp_sync=True), 'material:erp_sync'))
+        self.assertFalse(self.opens(person('hid_plain'), 'material:inventory_summary'))
+
+    def test_erp_transfer_apply_button_needs_the_transfer_permission(self):
+        viewer = person('hid_layout', can_wms_storage_layout=True)
+        self.client.force_login(viewer)
+        page = self.client.get(reverse('material:raw_material_layout'), {'view': 'erp'})
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'onclick="applySelected()"')
+        mover = person('hid_layout_mover', can_wms_storage_layout=True, can_wms_stock_transfer=True)
+        self.client.force_login(mover)
+        page = self.client.get(reverse('material:raw_material_layout'), {'view': 'erp'})
+        self.assertContains(page, 'onclick="applySelected()"')

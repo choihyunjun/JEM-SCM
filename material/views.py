@@ -28,7 +28,7 @@ from orders.models import Part, Vendor, Inventory as OldInventory, Demand, Inven
 # WMS 권한 체크 데코레이터
 # =============================================================================
 
-from orders.access import PORTAL_PERMISSIONS
+from orders.access import LOOKUP_PERMISSIONS, PORTAL_PERMISSIONS
 from orders.decorators import staff_only
 
 
@@ -2241,7 +2241,7 @@ import json
 # 같은 현품표를 연달아 읽었을 때 다시 처리하지 않는 시간(초)
 TAG_RESCAN_BLOCK_SECONDS = 10
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required('can_wms_stock_view', 'can_wms_storage_layout', *PORTAL_PERMISSIONS)
 def api_process_tag_scan(request):
     """
     현품표 QR 스캔 시 호출되는 API
@@ -2769,7 +2769,7 @@ def api_process_tag_scan(request):
         }, status=500)
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_label_lookup(request, label_id):
     """PDA로 찍은 라벨 번호 → 품번·수량·LOT·위치 (QR에는 번호만 들어 있다)."""
     from .labels import lookup, scan_id
@@ -2779,7 +2779,7 @@ def api_label_lookup(request, label_id):
     return JsonResponse({'success': True, 'label': info})
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_process_tag_info(request, tag_id):
     """
     현품표 정보 조회 API (GET)
@@ -2825,7 +2825,7 @@ def api_process_tag_info(request, tag_id):
     })
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_scan_history_by_part(request):
     """
     품번별 투입(스캔) 이력 조회 API - 현장(3000) 투입 건만 표시
@@ -2970,7 +2970,7 @@ def api_scan_history_by_part(request):
     return JsonResponse({'success': True, 'part_no': part_no, 'items': items})
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required('can_wms_stock_view', 'can_wms_storage_layout', *PORTAL_PERMISSIONS)
 def api_process_tag_cancel_scan(request):
     """
     투입(스캔) 취소 API
@@ -3846,7 +3846,7 @@ def stock_move(request):
             messages.error(request, f"오류 발생: {str(e)}")
             return redirect('material:stock_move')
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_part_exists(request):
     part_no = (request.GET.get('part_no') or '').strip()
     exists = Part.objects.filter(part_no=part_no).exists()
@@ -5662,7 +5662,7 @@ def inventory_check_list(request):
     })
 
 
-@wms_permission_required('can_wms_stock_edit')
+@wms_permission_required('can_wms_stock_edit', 'can_portal_common')
 def inventory_check_create(request):
     """재고조사 세션 생성"""
     if request.method == 'POST':
@@ -5687,7 +5687,7 @@ def inventory_check_create(request):
     })
 
 
-@wms_permission_required('can_wms_stock_edit')
+@wms_permission_required('can_wms_stock_edit', 'can_portal_common')
 def inventory_check_scan(request, pk):
     """재고조사 QR 스캔 페이지"""
     check = get_object_or_404(InventoryCheckSession.objects.select_related('warehouse'), pk=pk)
@@ -5706,7 +5706,7 @@ def inventory_check_scan(request, pk):
 
 from django.views.decorators.http import require_POST
 
-@wms_permission_required('can_wms_stock_edit')
+@wms_permission_required('can_wms_stock_edit', 'can_portal_common')
 @require_POST
 def inventory_check_scan_api(request, pk):
     """재고조사 QR 스캔 API (AJAX)"""
@@ -5817,7 +5817,7 @@ def inventory_check_scan_api(request, pk):
         }, status=500)
 
 
-@wms_permission_required('can_wms_stock_edit')
+@wms_permission_required('can_wms_stock_edit', 'can_portal_common')
 def inventory_check_complete(request, pk):
     """재고조사 완료"""
     check = get_object_or_404(InventoryCheckSession, pk=pk)
@@ -5898,7 +5898,7 @@ def inventory_check_result(request, pk):
 # 재고 종합 조회 (피벗 테이블)
 # =============================================================================
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_wms_stock_list')
 def inventory_summary(request):
     """재고조사 종합 집계표 - 창고별 피벗 테이블 (스캔 데이터 기반)"""
     from collections import defaultdict
@@ -5975,7 +5975,7 @@ def inventory_summary(request):
     })
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_wms_stock_list')
 def inventory_summary_excel(request):
     """재고조사 종합 집계표 - 엑셀 다운로드 (창고별 피벗)"""
     from collections import defaultdict
@@ -6132,7 +6132,7 @@ def inventory_summary_excel(request):
 # ERP 동기화 - 엑셀 변환 내보내기
 # =============================================================================
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_wms_erp_sync')
 def erp_sync(request):
     """
     ERP 동기화 페이지 - 입고/출고/이동 내역을 ERP 양식 엑셀로 변환
@@ -6187,7 +6187,7 @@ def erp_sync(request):
     return render(request, 'material/erp_sync.html', context)
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_wms_erp_sync')
 def erp_sync_export(request):
     """
     ERP 양식 엑셀 내보내기 - 더존 iCUBE 업로드 형식
@@ -6504,6 +6504,8 @@ def raw_material_layout(request):
         'scan_history_hide_from': config.scan_history_hide_from,
         'scan_history_hide_to': config.scan_history_hide_to,
         'can_edit': can_edit,
+        # ERP 이동 내역 탭의 [선택 반영]은 재고 이동 처리 권한이 있어야 쓸 수 있다
+        'can_apply_erp_transfer': can_edit or has_permission(request.user, 'can_wms_stock_transfer'),
         'target_warehouses': target_warehouses,
     }
 
@@ -6514,7 +6516,7 @@ def raw_material_layout(request):
 # ERP 수기반영 API (3200→3000 이동 내역 조회 + 반영)
 # =============================================================================
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required('can_wms_stock_view', 'can_wms_storage_layout')
 def api_erp_transfer_preview(request):
     """ERP 3200→3000 이동 내역 미리보기 (미반영 건 포함 전체 표시)"""
     date_from = request.GET.get('date_from', '')
@@ -6605,7 +6607,7 @@ def api_erp_transfer_preview(request):
     return JsonResponse({'results': results})
 
 
-@wms_permission_required('can_wms_stock_edit')
+@wms_permission_required('can_wms_stock_edit', 'can_wms_stock_transfer')
 def api_erp_transfer_apply(request):
     """ERP 이동 내역 수기 반영 (이력 등록만, 재고 변경 없음)"""
     if request.method != 'POST':
@@ -7714,7 +7716,7 @@ def production_lot_item_delete(request, item_id):
     return redirect('material:production_lot_item_list')
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_raw_material_labels(request):
     """
     수입검사 건의 발행된 라벨 목록 조회 API
@@ -8051,7 +8053,7 @@ def api_molding_master_lookup(request):
     return JsonResponse({'success': False, 'error': '품번을 찾을 수 없습니다.'})
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS, 'can_scm_inventory_edit')
 def api_part_search(request):
     """
     품목 검색 API - 품번/품명으로 검색
@@ -8108,7 +8110,7 @@ def api_part_search(request):
     return JsonResponse({'results': results})
 
 
-@wms_permission_required('can_wms_stock_view', *PORTAL_PERMISSIONS)
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_labels_for_lot(request):
     """
     [API] 특정 품번+LOT의 사용 가능 라벨 목록 반환
@@ -8280,7 +8282,7 @@ def cancel_stock_move(request, trx_id):
         return JsonResponse({'success': False, 'error': f'취소 처리 중 오류: {str(e)}'})
 
 
-@wms_permission_required('can_wms_stock_view')
+@wms_permission_required(*LOOKUP_PERMISSIONS)
 def api_transfer_detail(request, trx_id):
     """
     [API] 재고이동 트랜잭션 상세 + 연결된 라벨 목록 반환

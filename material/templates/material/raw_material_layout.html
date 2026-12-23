@@ -451,9 +451,11 @@
                         </span>
                         <span id="erpResultCount" class="badge bg-secondary" style="font-size:0.75rem;"></span>
                     </div>
+                    {% if can_apply_erp_transfer %}
                     <button class="btn btn-warning btn-sm" onclick="applySelected()" id="applyBtn">
                         <i class="bi bi-check2-circle me-1"></i>선택 반영
                     </button>
+                    {% endif %}
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover table-sm mb-0" style="font-size:0.85rem;">

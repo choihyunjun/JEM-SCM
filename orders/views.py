@@ -3479,6 +3479,9 @@ def user_permission_manage(request):
             messages.error(request, '권한 관리 메뉴에 접근할 수 없습니다.')
             return redirect('home')
 
+    from .permission_boxes import (TRANSFER_APPROVE, is_transfer_approver,
+                                   set_transfer_approver, without_extra_boxes)
+
     # 권한 필드 정의 (카테고리 > 기능 > View/Edit 분리)
     PERMISSION_FIELDS = {
         'SCM (발주관리)': [
@@ -3523,6 +3526,7 @@ def user_permission_manage(request):
             ('can_wms_storage_setting', '⚙️ 품목 설정'),
             ('can_wms_storage_expiry', '📅 유효기간 관리'),
             ('can_wms_transfer_request', '📩 재료 이동 요청'),
+            (TRANSFER_APPROVE, '✅ 재료 이동 요청 승인'),
             ('can_wms_purchase_approve', '✅ 발주요청 승인/상태관리'),
         ],
         '업무포털 — 팀별 메뉴': [
@@ -3591,6 +3595,13 @@ def user_permission_manage(request):
     if request.method == 'POST' and selected_profile:
         action = request.POST.get('action')
 
+        def set_box(field_name, value):
+            # 승인 체크는 사용자 정보 칸이 아니라 [승인권한 관리] 목록에 저장한다
+            if field_name == TRANSFER_APPROVE:
+                set_transfer_approver(selected_user, value, request.user, selected_profile.role)
+            else:
+                setattr(selected_profile, field_name, value)
+
         if action == 'save_permissions':
             # role 변경
             new_role = request.POST.get('role')
@@ -3604,8 +3615,7 @@ def user_permission_manage(request):
             # 개별 권한 업데이트
             for category, fields in PERMISSION_FIELDS.items():
                 for field_name, _ in fields:
-                    value = request.POST.get(field_name) == 'on'
-                    setattr(selected_profile, field_name, value)
+                    set_box(field_name, request.POST.get(field_name) == 'on')
 
             selected_profile.save()
             messages.success(request, f'{selected_user.username} 사용자의 권한이 저장되었습니다.')
@@ -3615,7 +3625,7 @@ def user_permission_manage(request):
             # 전체 권한 부여
             for category, fields in PERMISSION_FIELDS.items():
                 for field_name, _ in fields:
-                    setattr(selected_profile, field_name, True)
+                    set_box(field_name, True)
             selected_profile.save()
             messages.success(request, f'{selected_user.username} 사용자에게 전체 권한이 부여되었습니다.')
             return redirect(f"{request.path}?user_id={selected_user_id}")
@@ -3624,7 +3634,7 @@ def user_permission_manage(request):
             # 전체 권한 해제
             for category, fields in PERMISSION_FIELDS.items():
                 for field_name, _ in fields:
-                    setattr(selected_profile, field_name, False)
+                    set_box(field_name, False)
             selected_profile.save()
             messages.success(request, f'{selected_user.username} 사용자의 모든 권한이 해제되었습니다.')
             return redirect(f"{request.path}?user_id={selected_user_id}")
@@ -3634,7 +3644,7 @@ def user_permission_manage(request):
         role_to_save = request.POST.get('default_role')
         if role_to_save in ['ADMIN', 'STAFF', 'VENDOR']:
             RoleDefaultPermission.objects.filter(role=role_to_save).delete()
-            for category, fields in PERMISSION_FIELDS.items():
+            for category, fields in without_extra_boxes(PERMISSION_FIELDS).items():
                 for field_name, _ in fields:
                     if request.POST.get(f'default_{field_name}') == 'on':
                         RoleDefaultPermission.objects.create(role=role_to_save, permission_field=field_name)
@@ -3656,6 +3666,8 @@ def user_permission_manage(request):
         'selected_user': selected_user,
         'selected_profile': selected_profile,
         'permission_fields': PERMISSION_FIELDS,
+        'role_permission_fields': without_extra_boxes(PERMISSION_FIELDS),
+        'selected_is_approver': bool(selected_user and is_transfer_approver(selected_user)),
         'role_filter': role_filter,
         'search_q': search_q,
         'role_choices': UserProfile.ROLE_CHOICES,
