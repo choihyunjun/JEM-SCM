@@ -110,6 +110,20 @@ class BudgetTests(TestCase):
         self.client.post(reverse('material:budget_spend_delete', args=[spend.pk]))
         self.assertEqual(self.row('일반소모품')['used'], 2700000)
 
+    def test_saving_spending_leaves_a_comment_text_to_copy_once(self):
+        self.upload()
+        line = self.line('일반소모품')                                         # 월 예산 300,000
+        page = self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-03-05', 'amount': '100,000'}, follow=True)
+        account = line.account_name.replace('(제)', '').replace('(판)', '').strip()
+        text = f'{line.account_no} {account}(일반소모품)' + '\n3월예산 : 300,000\n실적 : 100,000\n잔액 : 200,000'
+        self.assertEqual(page.context['copy_text'], text)
+        self.assertContains(page, 'id="bgCopyText"')
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-03-20', 'amount': '500,000'})
+        self.assertTrue(self.client.session['budget_copy_text'].endswith('실적 : 600,000\n잔액 : △300,000'))
+        self.assertTrue(self.client.get(self.url).context['copy_text'])                 # 저장 뒤 처음 연 화면에서만 복사
+        self.assertEqual(self.client.get(self.url).context['copy_text'], '')
+        self.assertNotContains(self.client.get(self.url), 'id="bgCopyText"')
+
     def test_entered_spending_can_be_corrected_and_removed_from_the_ledger(self):
         self.upload()
         line = self.line('일반소모품')

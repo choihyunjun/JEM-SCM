@@ -397,6 +397,7 @@ def budget(request):
         'open_line': request.GET.get('open', ''),
         'link_rows': _link_rows() if mine is None else None,
         'own_only': mine is not None, 'own_department': getattr(getattr(request.user, 'profile', None), 'department', '') or '',
+        'copy_text': request.session.pop(COPY_KEY, ''),      # 방금 넣은 사용 금액의 댓글용 문구 (한 번만)
     })
 
 
@@ -428,6 +429,23 @@ def budget_upload(request):
     return _back(year)
 
 
+COPY_KEY = 'budget_copy_text'
+
+
+def comment_text(line, month):
+    """사용 입력 뒤 댓글에 붙여 넣을 문구: 그 달 예산·실적·잔액 (화면의 월별 실적과 같은 값)."""
+    cell = _row_of(line)['months'][month - 1]
+    account = re.sub(r'\((제|판)\)\s*$', '', line.account_name).strip()
+    detail = re.sub(r'\s*\((.+?)\)', r' / \1', (line.detail1 or line.item_name)).strip()      # 괄호 안 괄호는 '/'로: AI 구독 / 업무시스템 개발용
+    title = f'{line.account_no} {account}' + (f'({detail})' if detail else '')
+    return '\n'.join([title, f'{month}월예산 : {cell["plan"]:,}', f'실적 : {cell["used"]:,}', f'잔액 : {cell["gap_text"]}'])
+
+
+def _row_of(line):
+    report = build_report(line.year)
+    return next(r for r in report['managed'] + report['excluded'] if r['line'].pk == line.pk)
+
+
 @require_POST
 @wms_permission_required(EDIT)
 def budget_spend(request):
@@ -456,9 +474,11 @@ def budget_spend(request):
         spend.used_on, spend.amount, spend.note = used_on, amount, note
         spend.save(update_fields=['used_on', 'amount', 'note'])
         messages.success(request, f'{name} 사용 내역을 고쳤습니다 ({before:,}원 → {amount:,}원).')
+        request.session[COPY_KEY] = comment_text(line, used_on.month)
     else:
         BudgetSpend.objects.create(line=line, used_on=used_on, amount=amount, user=request.user, note=note)
         messages.success(request, f'{name} 사용 {amount:,}원을 넣었습니다.')
+        request.session[COPY_KEY] = comment_text(line, used_on.month)
     return _back(line.year, request.POST.get('tab', ''), line.pk)
 
 

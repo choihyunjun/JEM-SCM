@@ -102,6 +102,9 @@
     #bgLinks .chips span { display: inline-block; border: 1px solid #cbd5e1; background: #fff; padding: 1px 8px; font-size: .76rem; color: #64748b; line-height: 1.6; }
     #bgLinks .chips input:checked + span { background: #1f2937; border-color: #1f2937; color: #fff; } #bgLinks .chips input:focus-visible + span { outline: 2px solid #1f2937; outline-offset: 1px; }
     #bgLinks .chips label.auto span { background: #e2e8f0; border-color: #cbd5e1; color: #334155; cursor: default; } #bgLinks .chips span.sub { border: 0; padding: 0; background: transparent; color: #94a3b8; } #bgLinks .chips input:checked + span .sub { color: #cbd5e1; }
+    .bg .bg-copy { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--bg-line); background: #f8fafc; font-size: .8rem; color: var(--bg-ink); }
+    .bg .bg-copy .msg { font-weight: 600; white-space: nowrap; } .bg .bg-copy .msg.bad { color: #b91c1c; }
+    .bg .bg-copy .txt { flex: 1; min-width: 0; color: var(--bg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #bgLinks .chips span.none { border: 0; padding: 0; color: #94a3b8; } #bgLinks .modal-footer .hint { margin: 0 auto 0 0; }
 </style>
 
@@ -130,6 +133,31 @@
         {% if report.blank_count %}<button type="button" class="bg-btn on" id="bgBlank" aria-pressed="true">금액 없는 줄 숨김 {{ report.blank_count }}</button>{% endif %}
         {% endif %}
     </form>
+    {% if copy_text %}
+    <div class="bg-copy" id="bgCopy"><span class="msg">댓글용으로 복사했습니다 · Ctrl+V로 붙여 넣기</span><span class="txt">{{ copy_text|linebreaksbr }}</span><button type="button" class="bg-btn">다시 복사</button></div>
+    {{ copy_text|json_script:"bgCopyText" }}
+    <script>
+    (function () {   // 사용 입력을 저장하면 그 달 예산·실적·잔액을 댓글 모양으로 복사해 둔다
+        const box = document.getElementById('bgCopy'), text = JSON.parse(document.getElementById('bgCopyText').textContent);
+        const msg = box.querySelector('.msg');
+        box.querySelector('.txt').innerHTML = box.querySelector('.txt').innerHTML.replace(/<br>/g, ' · ');
+        function copy(manual) {
+            const done = () => { msg.textContent = '댓글용으로 복사했습니다 · Ctrl+V로 붙여 넣기'; msg.classList.remove('bad'); };
+            const fail = () => { msg.textContent = '자동 복사가 막혔습니다 · [다시 복사]를 눌러 주세요'; msg.classList.add('bad'); };
+            if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, () => manual ? legacy() : fail()); return; }
+            legacy();
+            function legacy() {      // 보안 주소가 아니거나 막혔을 때: 누른 순간 예전 방식으로
+                if (!manual) { fail(); return; }
+                const area = document.createElement('textarea'); area.value = text; document.body.appendChild(area); area.select();
+                let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+                area.remove(); ok ? done() : fail();
+            }
+        }
+        box.querySelector('button').addEventListener('click', () => copy(true));
+        copy(false);
+    })();
+    </script>
+    {% endif %}
 
     {% if not has_lines %}
     <div class="bg-empty">{% if own_only and not own_department %}내 계정에 부서가 없어 보여 줄 예산이 없습니다. 관리자에게 부서 등록을 요청해 주세요.{% elif own_only %}{{ own_department }} 예산이 없습니다.{% if can_edit %} 예산 엑셀을 올려 주세요.{% endif %}{% else %}{{ year }}년 예산이 없습니다.{% if can_edit %} 예산 엑셀을 올려 주세요.{% endif %}{% endif %}</div>
