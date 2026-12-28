@@ -86,6 +86,18 @@ class PoChangeTests(TestCase):
         self.assertContains(page, '2줄 · <b>700 kg</b>')
         self.assertContains(page, 'class="ro-line d-none"', count=2)
 
+    def test_change_records_fold_inside_their_order(self):
+        for token, po in (('c1', 'PO1'), ('c2', 'PO7')):
+            ErpPurchaseOrderChange.objects.create(token=token, user=self.admin, action='remove', po_no=po, seq=2, part_no='ZR2',
+                                                  status=ErpPurchaseOrderChange.DONE)
+        self.assertEqual([c.po_no for c in erp_po_change.scm_orders()[0]['changes']], ['PO1'])
+        self.assertEqual([c.po_no for c in erp_po_change.recent_changes(exclude=['PO1'])], ['PO7'])
+        page = self.client.get(reverse('material:resin_order'), {'view': 'po'}).content.decode()
+        body = page[page.index('data-po="PO1"'):page.index('</tbody>', page.index('data-po="PO1"'))]
+        self.assertIn('ro-hist', body)
+        self.assertIn('기록 1건', body)
+        self.assertIn('PO7', page[page.index('지난 취소·수정 기록'):])
+
     def test_cancel_deletes_the_whole_order_in_erp_and_here(self):
         result = self.post(action='cancel', po_no='PO1')
         self.assertEqual(result['status'], 'done')

@@ -306,10 +306,11 @@ def filter_rows(rows, params):
 def resin_order(request):
     """원재료 발주 화면. SCM에 받아 둔 기록(생산출고·입고·ERP 발주)만 읽고 ERP는 부르지 않는다."""
     year, month = _month_param(request)
+    sent_orders = erp_po_change.scm_orders()
     return render(request, 'material/resin_order.html', {
         'order': build_order_report(year, month), 'month': f'{year}-{month:02d}', 'mon': month,
         'can_register': erp_po_register.can_register(request.user), 'pack_kg': erp_po_register.PACK_KG,
-        'sent_orders': erp_po_change.scm_orders(), 'po_changes': erp_po_change.recent_changes(),
+        'sent_orders': sent_orders, 'po_changes': erp_po_change.recent_changes(exclude=[o['po_no'] for o in sent_orders]),
         'today': timezone.localdate(),
     })
 

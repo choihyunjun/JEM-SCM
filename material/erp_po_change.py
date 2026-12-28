@@ -84,14 +84,21 @@ def scm_orders():
             'late': sum(1 for due in waiting if due < today),
             'po_no': order.po_no, 'po_date': order.po_date, 'vendor': vendors.get(order.vendor_code) or request.vendor_name or order.vendor_code,
             'who': who, 'sent_at': request.created_at, 'lines': lines,
-            'cancellable': bool(lines) and all(line['editable'] for line in lines),
+            'cancellable': bool(lines) and all(line['editable'] for line in lines), 'changes': [],
         })
+    by_po = {order['po_no']: order for order in result}
+    for change in _changes().filter(po_no__in=list(by_po)):        # 그 발주의 취소·수정 기록은 발주 안에 접어 둔다
+        by_po[change.po_no]['changes'].append(change)
     return result
 
 
-def recent_changes(limit=10):
-    return list(ErpPurchaseOrderChange.objects.exclude(status=ErpPurchaseOrderChange.SENDING)
-                .select_related('user', 'user__profile')[:limit])
+def _changes():
+    return ErpPurchaseOrderChange.objects.exclude(status=ErpPurchaseOrderChange.SENDING).select_related('user', 'user__profile')
+
+
+def recent_changes(limit=10, exclude=()):
+    """목록에 없는 발주(통째 취소했거나 다 들어온 발주)의 최근 기록. 목록에 있는 발주의 기록은 그 발주 안에 보인다."""
+    return list(_changes().exclude(po_no__in=list(exclude))[:limit])
 
 
 def _live(order):

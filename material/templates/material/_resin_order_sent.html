@@ -17,6 +17,10 @@
     .ry .ro-sent-msg { margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px; font-size: .84rem; }
     .ry .ro-sent-msg.good { background: #f1f5f9; color: #1f2937; } .ry .ro-sent-msg.bad { background: #fef2f2; color: #b91c1c; }
     .ry .ro-log { padding: 4px 0 8px; } .ry .ro-log h6 { padding: 14px 16px 6px; margin: 0; font-size: .85rem; font-weight: 700; color: var(--ry-ink); }
+    .ry table.ro-sent tr.ro-hist td { padding: 10px 16px 12px; background: var(--ry-soft); }
+    .ry .ro-hist-t { margin-bottom: 4px; font-size: .78rem; font-weight: 600; color: var(--ry-muted); }
+    .ry .ro-hist-r { display: grid; grid-template-columns: 90px 90px 130px 1fr auto; gap: 12px; padding: 3px 0; font-size: .8rem; color: var(--ry-ink); }
+    .ry .ro-hist-r .bad { color: #b91c1c; }
     .ry .ro-log td { font-size: .8rem; } .ry .ro-log .bad { color: #b91c1c; }
 </style>
 <div class="ro-sent-note">이 화면에서 ERP에 등록했고 아직 덜 들어온 발주입니다. 입고가 들어온 줄과 마감한 줄은 고칠 수 없습니다.{% if not can_register %} 취소·수정은 발주 등록 권한이 있는 사람만 할 수 있습니다.{% endif %}</div>
@@ -40,7 +44,7 @@
         {% for o in sent_orders %}
         <tbody data-po="{{ o.po_no }}">
             <tr class="ro-group ro-sec fold">
-                <td colspan="8">{{ o.po_no }}<span class="meta">{{ o.vendor }} · {{ o.po_date|date:"m-d" }} 발주 · {{ o.sent_at|date:"m-d H:i" }} {{ o.who }}</span><span class="sum">{{ o.lines|length }}줄 · <b>{{ o.total|kg }} kg</b>{% if o.next_due %} · 납기 <b>{{ o.next_due|date:"m-d" }}</b>{% endif %}{% if o.late %} <span class="v act">지남</span>{% endif %}</span><span class="tg">펼치기 ▼</span>
+                <td colspan="8">{{ o.po_no }}<span class="meta">{{ o.vendor }} · {{ o.po_date|date:"m-d" }} 발주 · {{ o.sent_at|date:"m-d H:i" }} {{ o.who }}</span><span class="sum">{{ o.lines|length }}줄 · <b>{{ o.total|kg }} kg</b>{% if o.next_due %} · 납기 <b>{{ o.next_due|date:"m-d" }}</b>{% endif %}{% if o.late %} <span class="v act">지남</span>{% endif %}{% if o.changes %} · 기록 {{ o.changes|length }}건{% endif %}</span><span class="tg">펼치기 ▼</span>
                     {% if can_register %}{% if o.cancellable %}<button type="button" class="ro-mini del" data-act="cancel">발주 취소</button>{% else %}<span class="lock" style="float: right;">입고 있음 · 통째 취소 불가</span>{% endif %}{% endif %}
                 </td>
             </tr>
@@ -56,6 +60,16 @@
                 <td class="last act">{% if can_register and l.editable %}<button type="button" class="ro-mini" data-act="edit">수량·납기 수정</button> {% if o.lines|length > 1 %}<button type="button" class="ro-mini del" data-act="remove">줄 삭제</button>{% endif %}{% endif %}</td>
             </tr>
             {% endfor %}
+            {% if o.changes %}
+            <tr class="ro-line ro-hist d-none">
+                <td colspan="8">
+                    <div class="ro-hist-t">취소·수정 기록</div>
+                    {% for c in o.changes %}
+                    <div class="ro-hist-r"><span>{{ c.created_at|date:"m-d H:i" }}</span><span>{% if c.user %}{{ c.user.profile.display_name|default:c.user.username }}{% endif %}</span><span>{% if c.seq %}{{ c.seq }}번 줄 {% endif %}{{ c.part_no }}</span><span>{{ c.get_action_display }}{% if c.action == 'change' %} · {{ c.before.quantity|kg }}→{{ c.after.quantity|kg }} kg, 납기 {{ c.before.due|slice:"5:" }}→{{ c.after.due|slice:"5:" }}{% endif %}</span><span class="{% if c.status != 'done' %}bad{% endif %}">{{ c.get_status_display }}{% if c.error %} · {{ c.error }}{% endif %}</span></div>
+                    {% endfor %}
+                </td>
+            </tr>
+            {% endif %}
         </tbody>
         {% endfor %}
     </table>
@@ -65,7 +79,7 @@
 {% endif %}
 {% if po_changes %}
 <div class="ro-log">
-    <h6>최근 취소·수정 기록</h6>
+    <h6>지난 취소·수정 기록</h6>
     <table class="ry-t">
         <tbody>
             {% for c in po_changes %}
