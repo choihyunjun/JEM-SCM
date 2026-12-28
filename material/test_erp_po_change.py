@@ -77,6 +77,15 @@ class PoChangeTests(TestCase):
         self.assertEqual(self.post(action='cancel', po_no='PO9')['status'], 'failed')
         self.assertEqual(self.erp.writes, [])
 
+    def test_orders_start_folded_with_a_summary(self):
+        ErpPurchaseOrderLine.objects.filter(order__po_no='PO1', seq=2).update(due_date=timezone.localdate() - timedelta(days=1))
+        order = erp_po_change.scm_orders()[0]
+        self.assertEqual((order['total'], order['next_due'], order['late']), (700, timezone.localdate() - timedelta(days=1), 1))
+        page = self.client.get(reverse('material:resin_order'), {'view': 'po'})
+        self.assertContains(page, 'ro-sec fold')
+        self.assertContains(page, '2줄 · <b>700 kg</b>')
+        self.assertContains(page, 'class="ro-line d-none"', count=2)
+
     def test_cancel_deletes_the_whole_order_in_erp_and_here(self):
         result = self.post(action='cancel', po_no='PO1')
         self.assertEqual(result['status'], 'done')

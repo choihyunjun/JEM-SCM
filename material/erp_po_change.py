@@ -64,6 +64,7 @@ def scm_orders():
     names = dict(Part.objects.filter(part_no__in=codes).values_list('part_no', 'part_name'))
     vendors = dict(Vendor.objects.filter(erp_code__in=[o.vendor_code for o in orders if o.vendor_code]).values_list('erp_code', 'name'))
     result = []
+    today = timezone.localdate()
     for order in orders:
         request = made[order.po_no]
         lines = []
@@ -76,7 +77,11 @@ def scm_orders():
         if user:
             profile = getattr(user, 'profile', None)
             who = (profile.display_name if profile and profile.display_name else '') or user.get_full_name() or user.username
+        waiting = [line['due_date'] for line in lines if line['due_date'] and line['state'] != '입고 끝']
         result.append({
+            # 접혀 있을 때 머리줄에 보일 요약
+            'total': sum(line['quantity'] for line in lines), 'next_due': min(waiting) if waiting else None,
+            'late': sum(1 for due in waiting if due < today),
             'po_no': order.po_no, 'po_date': order.po_date, 'vendor': vendors.get(order.vendor_code) or request.vendor_name or order.vendor_code,
             'who': who, 'sent_at': request.created_at, 'lines': lines,
             'cancellable': bool(lines) and all(line['editable'] for line in lines),

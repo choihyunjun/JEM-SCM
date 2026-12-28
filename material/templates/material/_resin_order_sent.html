@@ -7,6 +7,9 @@
     .ry table.ro-sent .ro-mini:disabled { opacity: .45; }
     .ry table.ro-sent tr.ro-sec td .meta { margin-left: 14px; font-size: .78rem; font-weight: 400; color: var(--ry-muted); }
     .ry table.ro-sent tr.ro-sec td .ro-mini { float: right; margin-top: -4px; }
+    .ry table.ry-order.ro-sent tr.ro-group.ro-sec td { padding: 13px 16px; border-bottom: 1px solid var(--ry-line); }   /* 접힌 발주는 가는 줄로 */
+    .ry table.ry-order.ro-sent tbody.open tr.ro-group.ro-sec td { border-bottom: 2px solid #1f2937; }
+    .ry table.ro-sent tr.ro-sec .sum .v.act { margin-left: 4px; font-size: .78rem; }
     .ry table.ro-sent input.qty { width: 96px; text-align: right; } .ry table.ro-sent input.due { width: 140px; }
     .ry table.ro-sent input.qty, .ry table.ro-sent input.due { height: 28px; min-height: 0; padding: 0 8px; font-size: .84rem; display: inline-block; }
     .ry table.ro-sent .lock { font-size: .75rem; color: var(--ry-muted); }
@@ -21,6 +24,7 @@
 {% if sent_orders %}
 <div class="ry-scroll">
     <table class="ry-t ry-order ro-sent">
+        <colgroup><col style="width: 64px;"><col style="width: 120px;"><col><col style="width: 110px;"><col style="width: 110px;"><col style="width: 150px;"><col style="width: 100px;"><col style="width: 230px;"></colgroup>
         <thead>
             <tr>
                 <th class="first">순번</th>
@@ -35,13 +39,13 @@
         </thead>
         {% for o in sent_orders %}
         <tbody data-po="{{ o.po_no }}">
-            <tr class="ro-group ro-sec">
-                <td colspan="8">{{ o.po_no }}<span class="meta">{{ o.vendor }} · {{ o.po_date|date:"m-d" }} 발주 · {{ o.sent_at|date:"m-d H:i" }} {{ o.who }}</span>
+            <tr class="ro-group ro-sec fold">
+                <td colspan="8">{{ o.po_no }}<span class="meta">{{ o.vendor }} · {{ o.po_date|date:"m-d" }} 발주 · {{ o.sent_at|date:"m-d H:i" }} {{ o.who }}</span><span class="sum">{{ o.lines|length }}줄 · <b>{{ o.total|kg }} kg</b>{% if o.next_due %} · 납기 <b>{{ o.next_due|date:"m-d" }}</b>{% endif %}{% if o.late %} <span class="v act">지남</span>{% endif %}</span><span class="tg">펼치기 ▼</span>
                     {% if can_register %}{% if o.cancellable %}<button type="button" class="ro-mini del" data-act="cancel">발주 취소</button>{% else %}<span class="lock" style="float: right;">입고 있음 · 통째 취소 불가</span>{% endif %}{% endif %}
                 </td>
             </tr>
             {% for l in o.lines %}
-            <tr data-seq="{{ l.seq }}" data-qty="{{ l.quantity|floatformat:'0u' }}" data-due="{{ l.due_date|date:'Y-m-d' }}">
+            <tr class="ro-line d-none" data-seq="{{ l.seq }}" data-qty="{{ l.quantity|floatformat:'0u' }}" data-due="{{ l.due_date|date:'Y-m-d' }}">
                 <td class="first">{{ l.seq }}</td>
                 <td><span class="pno">{{ l.part_no }}</span></td>
                 <td class="nm">{{ l.name|truncatechars:34 }}</td>
@@ -77,6 +81,30 @@
     </table>
 </div>
 {% endif %}
+<script>
+(function () {   // 발주는 접혀 있다가 머리줄을 누르면 줄이 펼쳐진다. 펼친 발주는 새로 고쳐도 펼친 채로 둔다.
+    const table = document.querySelector('table.ro-sent');
+    if (!table) return;
+    const KEY = 'roSentOpen';
+    let opened = [];
+    try { opened = JSON.parse(sessionStorage.getItem(KEY) || '[]'); } catch (e) { opened = []; }
+    function show(body, open) {
+        body.classList.toggle('open', open);
+        body.querySelectorAll('tr.ro-line').forEach(row => row.classList.toggle('d-none', !open));
+        body.querySelector('.tg').textContent = open ? '접기 ▲' : '펼치기 ▼';
+    }
+    table.querySelectorAll('tbody[data-po]').forEach(body => show(body, opened.includes(body.dataset.po)));
+    table.addEventListener('click', event => {
+        const head = event.target.closest('tr.ro-sec');
+        if (!head || event.target.closest('button')) return;
+        const body = head.closest('tbody'), open = !body.classList.contains('open');
+        show(body, open);
+        opened = opened.filter(po => po !== body.dataset.po);
+        if (open) opened.push(body.dataset.po);
+        try { sessionStorage.setItem(KEY, JSON.stringify(opened)); } catch (e) { /* 저장 못 해도 화면은 동작 */ }
+    });
+})();
+</script>
 {% if can_register %}
 <script>
 (function () {
