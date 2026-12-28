@@ -157,6 +157,8 @@ if DJANGO_ENV == "production":
 # -----------------------------------------------------------------------------
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# GLOW 자동 업데이트로 나눠 줄 새 판을 두는 서버 폴더 (shared_calendar/updates.py, git에 올리지 않음)
+GLOW_RELEASE_DIR = Path(os.environ.get("GLOW_RELEASE_DIR") or BASE_DIR / "glow_releases")
 # 권한을 확인한 뒤에만 내보내는 파일(회의 첨부 등). media와 달리 웹 서버가 직접 내주지 않는다
 PRIVATE_FILE_ROOT = Path(os.getenv("PRIVATE_FILE_ROOT", BASE_DIR / "private_files"))
 

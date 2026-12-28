@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api
+from . import api, updates
 
 app_name = 'shared_calendar'
 
@@ -16,4 +16,6 @@ urlpatterns = [
     path('events/', api.event_create, name='event_create'),
     path('events/<int:pk>/', api.event_update, name='event_update'),
     path('events/<int:pk>/delete/', api.event_delete, name='event_delete'),
+    path('update/', updates.latest, name='update_latest'),
+    path('update/download/', updates.download, name='update_download'),
 ]

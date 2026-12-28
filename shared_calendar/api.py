@@ -18,6 +18,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
+from django.http.response import HttpResponseBase
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
@@ -91,7 +92,8 @@ def _api(method='GET', login=True):
                     if token.last_used_at is None or now - token.last_used_at > datetime.timedelta(hours=1):
                         GlowToken.objects.filter(pk=token.pk).update(last_used_at=now)   # 볼 때마다 쓰지 않는다
                     request.glow_user, request.glow_token = token.user, token
-                return _answer(view(request, *args, **kwargs))
+                result = view(request, *args, **kwargs)
+                return result if isinstance(result, HttpResponseBase) else _answer(result)   # 파일 내려받기는 그대로 보낸다
             except Refused as e:
                 return _answer({'error': e.message, **e.extra}, e.status)
         return inner
