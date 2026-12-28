@@ -19,8 +19,10 @@
     <div class="ry-tabs" id="roTabs" role="tablist" style="margin-top: 0;">
         <button type="button" role="tab" data-view="" class="active">사내 사용 <span class="cnt">{{ order.rows|length }}</span></button>
         <button type="button" role="tab" data-view="supply">사급 · 판매 <span class="cnt">{{ order.supply_rows|length }}</span></button>
+        <button type="button" role="tab" data-view="po">발주 취소·수정 <span class="cnt">{{ sent_orders|length }}</span></button>
     </div>
-    <div class="ry-card" style="margin-top: 12px;">{% include 'material/resin_yield_order.html' %}</div>
+    <div class="ry-card" style="margin-top: 12px;" id="roMain">{% include 'material/resin_yield_order.html' %}</div>
+    <div class="ry-card d-none" style="margin-top: 12px;" id="roSent">{% include 'material/_resin_order_sent.html' %}</div>
 </div>
 
 <div class="modal fade" id="roPick" tabindex="-1" aria-labelledby="roPickTitle" aria-hidden="true">
@@ -56,7 +58,7 @@
     const SECTIONS = [['todo', '발주해야 할 것'], ['wait', '발주 나가 있는 것'], ['ok', '충분한 것']];
     const opened = { ok: false };                         // 충분한 것은 접어 두고, 조건을 걸었을 때만 저절로 펼친다
     const tabs = Array.from(document.querySelectorAll('#roTabs button')), detail = document.getElementById('roDetail');
-    let view = '';                                        // '' 사내 사용, 'supply' 사급 · 판매 (거래처로 나간 원재료)
+    let view = '';                                        // '' 사내 사용, 'supply' 사급 · 판매 (거래처로 나간 원재료), 'po' 발주 취소·수정
     let detailed = false;                                 // 평소에는 꼭 볼 칸만, 자세히를 켜면 모든 칸
     try { detailed = localStorage.getItem('roDetail') === '1'; } catch (error) { /* 저장소를 못 쓰면 기본값 */ }
     const inView = row => (row.dataset.section === 'supply') === (view === 'supply');
@@ -200,6 +202,8 @@
         });
         tabs.forEach(tab => { tab.classList.toggle('active', tab.dataset.view === view); tab.setAttribute('aria-selected', tab.dataset.view === view); });
         root.classList.toggle('ro-supply', view === 'supply'); root.classList.toggle('ro-simple', !detailed);
+        document.getElementById('roMain').classList.toggle('d-none', view === 'po');      // 발주 취소·수정 탭은 따로 된 표
+        document.getElementById('roSent').classList.toggle('d-none', view !== 'po');
         detail.classList.toggle('on', detailed); detail.setAttribute('aria-pressed', detailed);
         excel.classList.toggle('d-none', view === 'supply');   // 엑셀은 사내 사용 목록만 담는다
         [[vendor, 'vendor'], [resin, 'resin']].forEach(([button, kind]) => {
@@ -230,7 +234,7 @@
 
     // 주소에 남아 있던 조건으로 시작한다
     const start = new URLSearchParams(location.search);
-    if (start.get('view') === 'supply') view = 'supply';
+    if (['supply', 'po'].includes(start.get('view'))) view = start.get('view');
     q.value = start.get('q') || '';
     ['vendor', 'resin'].forEach(kind => {
         const names = optionsOf(kind).map(option => option[0]);

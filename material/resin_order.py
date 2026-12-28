@@ -24,7 +24,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from orders.decorators import wms_permission_required
-from . import erp_po_register, erp_purchase_orders
+from . import erp_po_change, erp_po_register, erp_purchase_orders
 from orders.models import Part
 from .models import MaterialStock, MaterialTransaction, ResinType, Warehouse
 from .quantities import stock_total
@@ -309,6 +309,8 @@ def resin_order(request):
     return render(request, 'material/resin_order.html', {
         'order': build_order_report(year, month), 'month': f'{year}-{month:02d}', 'mon': month,
         'can_register': erp_po_register.can_register(request.user), 'pack_kg': erp_po_register.PACK_KG,
+        'sent_orders': erp_po_change.scm_orders(), 'po_changes': erp_po_change.recent_changes(),
+        'today': timezone.localdate(),
     })
 
 

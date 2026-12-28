@@ -2319,6 +2319,31 @@ class ErpPurchaseOrderRequest(models.Model):
         return f"{self.vendor_name or self.vendor_code} {self.po_no or self.get_status_display()}"
 
 
+class ErpPurchaseOrderChange(models.Model):
+    """원재료 발주 화면 「낸 발주」 탭에서 ERP 발주를 취소·수정한 기록. 단가는 남기지 않는다. material/erp_po_change.py"""
+    CANCEL, REMOVE, CHANGE = 'cancel', 'remove', 'change'
+    ACTION_CHOICES = [(CANCEL, '발주 취소'), (REMOVE, '줄 삭제'), (CHANGE, '수량·납기 수정')]
+    SENDING, DONE, FAILED, HALF = 'sending', 'done', 'failed', 'half'
+    STATUS_CHOICES = [(SENDING, '보내는 중'), (DONE, '완료'), (FAILED, '실패'), (HALF, '확인 필요')]
+
+    token = models.CharField("요청 표", max_length=80, unique=True)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="고친 사람")
+    created_at = models.DateTimeField("보낸 시각", auto_now_add=True)
+    action = models.CharField("할 일", max_length=10, choices=ACTION_CHOICES)
+    po_no = models.CharField("발주번호", max_length=20)
+    seq = models.PositiveIntegerField("발주순번", null=True, blank=True)
+    part_no = models.CharField("품번", max_length=50, blank=True, default='')
+    before = models.JSONField("고치기 전(수량·납기)", default=dict, blank=True)
+    after = models.JSONField("고친 뒤(수량·납기)", default=dict, blank=True)
+    status = models.CharField("결과", max_length=10, choices=STATUS_CHOICES, default=SENDING)
+    error = models.CharField("오류", max_length=300, blank=True, default='')
+
+    class Meta:
+        verbose_name = "ERP 발주 취소·수정 기록"
+        verbose_name_plural = "ERP 발주 취소·수정 기록"
+        ordering = ['-created_at']
+
+
 class BudgetLine(models.Model):
     """[업무포털 > 경영관리] 한 해 경비 예산의 한 줄(계정·세목·세부항목). 금액은 원 단위 정수."""
     year = models.PositiveIntegerField("연도", db_index=True)
