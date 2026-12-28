@@ -315,6 +315,8 @@ def build_report(year, team='', today=None, teams=None):
             'blank': budget == 0 and used == 0,
             'search': ' '.join([line.account_no, line.account_name, line.item_no, line.item_name, line.detail1, line.detail2]).lower(),
         }))
+        for spend in rows[-1]['spends']:                 # 사용 내역의 [복사]: 그 내역이 든 달의 댓글용 문구
+            spend.copy_text = _comment(rows[-1], spend.used_on.month)
     managed = [row for row in rows if not row['line'].excluded]
     excluded = [row for row in rows if row['line'].excluded]
     total, excluded_total = _sum(managed, month_now), _sum(excluded, month_now)
@@ -386,10 +388,15 @@ def budget(request):
         spends = spends.filter(line__team__in=teams)
     if team:
         spends = spends.filter(line__team=team)
+    spend_total = spends.aggregate(total=Sum('amount'))['total'] or 0
+    texts = {spend.pk: spend.copy_text for row in report['managed'] + report['excluded'] for spend in row['spends']}
+    spends = list(spends)
+    for spend in spends:
+        spend.copy_text = texts.get(spend.pk, '')
     today = timezone.localdate()
     return render(request, 'material/budget.html', {
         'year': year, 'years': years, 'teams': teams, 'team': team, 'report': report, 'spends': spends,
-        'spend_total': spends.aggregate(total=Sum('amount'))['total'] or 0,
+        'spend_total': spend_total,
         'tab': request.GET.get('tab') if request.GET.get('tab') in ('month', 'spend') else '',
         'can_edit': has_permission(request.user, EDIT),
         'default_day': (today if today.year == year else date(year, 1, 1)).isoformat(),
@@ -434,7 +441,11 @@ COPY_KEY = 'budget_copy_text'
 
 def comment_text(line, month):
     """사용 입력 뒤 댓글에 붙여 넣을 문구: 그 달 예산·실적·잔액 (화면의 월별 실적과 같은 값)."""
-    cell = _row_of(line)['months'][month - 1]
+    return _comment(_row_of(line), month)
+
+
+def _comment(row, month):
+    line, cell = row['line'], row['months'][month - 1]
     account = re.sub(r'\((제|판)\)\s*$', '', line.account_name).strip()
     detail = re.sub(r'\s*\((.+?)\)', r' / \1', (line.detail1 or line.item_name)).strip()      # 괄호 안 괄호는 '/'로: AI 구독 / 업무시스템 개발용
     title = f'{line.account_no} {account}' + (f'({detail})' if detail else '')

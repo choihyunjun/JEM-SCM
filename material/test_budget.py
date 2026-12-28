@@ -124,6 +124,19 @@ class BudgetTests(TestCase):
         self.assertEqual(self.client.get(self.url).context['copy_text'], '')
         self.assertNotContains(self.client.get(self.url), 'id="bgCopyText"')
 
+    def test_each_spending_row_has_a_copy_button_with_its_month_text(self):
+        self.upload()
+        line = self.line('일반소모품')
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-03-05', 'amount': '100,000'})
+        self.client.post(reverse('material:budget_spend'), {'line': line.pk, 'used_on': '2027-05-05', 'amount': '50,000'})
+        page = self.client.get(self.url)
+        march, may = sorted(page.context['spends'], key=lambda spend: spend.used_on)
+        self.assertTrue(march.copy_text.endswith('3월예산 : 300,000\n실적 : 100,000\n잔액 : 200,000'))
+        self.assertTrue(may.copy_text.endswith('5월예산 : 300,000\n실적 : 50,000\n잔액 : 250,000'))
+        self.assertContains(page, 'data-copy="', count=4)                     # 장부의 펼친 줄 + 사용 내역 탭
+        self.assertContains(page, '>삭제</button>')
+        self.assertNotContains(page, '>지우기</button>')
+
     def test_entered_spending_can_be_corrected_and_removed_from_the_ledger(self):
         self.upload()
         line = self.line('일반소모품')

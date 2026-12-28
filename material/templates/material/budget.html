@@ -250,10 +250,10 @@
                         <td class="nm">{{ s.line.detail1 }}</td><td class="nm">{{ s.note }}</td>
                         <td class="n b">{{ s.amount|intcomma }}</td>
                         <td class="sub">{% if s.user %}{{ s.user.profile.display_name|default:s.user.username }}{% endif %}</td>
-                        {% if can_edit %}<td class="c">{% if s.line.closed_at %}<span class="sub">마감</span>{% else %}
+                        {% if can_edit %}<td class="c">{% if s.copy_text %}<button type="button" class="bg-btn sm bg-copy-btn" data-copy="{{ s.copy_text }}">복사</button> {% endif %}{% if s.line.closed_at %}<span class="sub">마감</span>{% else %}
                             <button type="button" class="bg-btn sm bg-edit" data-spend="{{ s.pk }}" data-day="{{ s.used_on|date:'Y-m-d' }}" data-amount="{{ s.amount }}" data-note="{{ s.note }}" data-tab="spend" data-label="{{ s.line.account_name }} › {{ s.line.item_name }}{% if s.line.detail1 %} › {{ s.line.detail1 }}{% endif %}">수정</button>
-                            <form method="post" action="{% url 'material:budget_spend_delete' s.pk %}" class="d-inline" onsubmit="return confirm('이 사용 내역을 지울까요?');">{% csrf_token %}<input type="hidden" name="tab" value="spend">
-                                <button type="submit" class="bg-btn sm">지우기</button>
+                            <form method="post" action="{% url 'material:budget_spend_delete' s.pk %}" class="d-inline" onsubmit="return confirm('이 사용 내역을 삭제할까요?');">{% csrf_token %}<input type="hidden" name="tab" value="spend">
+                                <button type="submit" class="bg-btn sm">삭제</button>
                             </form>{% endif %}</td>{% endif %}
                     </tr>
                     {% endfor %}
@@ -459,6 +459,18 @@
     root.querySelectorAll('.bg-spend').forEach(button => button.addEventListener('click', () => {
         const row = button.closest('tr');
         spendForm('사용 입력', row.dataset.label, row.dataset.left, { line: row.dataset.line, used_on: DEFAULT_DAY });
+    }));
+    // 사용 내역의 [복사]: 그 달 예산·실적·잔액을 댓글 모양으로
+    root.querySelectorAll('.bg-copy-btn').forEach(button => button.addEventListener('click', () => {
+        const text = button.dataset.copy, label = button.textContent;
+        const show = ok => { button.textContent = ok ? '복사됨' : '복사 실패'; setTimeout(() => { button.textContent = label; }, 1500); };
+        const legacy = () => {
+            const area = document.createElement('textarea'); area.value = text; document.body.appendChild(area); area.select();
+            let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+            area.remove(); show(ok);
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(() => show(true), legacy);
+        else legacy();
     }));
     // 넣은 내역 고치기 (장부의 펼친 줄, 사용 내역 탭)
     root.querySelectorAll('.bg-edit').forEach(button => button.addEventListener('click', () => {
