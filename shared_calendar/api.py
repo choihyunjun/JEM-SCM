@@ -147,6 +147,8 @@ def _event_row(event):
             'start': event.start_date.isoformat(), 'end': event.end_date.isoformat(),
             'startTime': _time(event.start_time), 'endTime': _time(event.end_time), 'memo': event.memo,
             'status': event.status, 'revision': event.revision, 'updatedBy': _name(event.updated_by),
+            # 처음 넣은 사람. GLOW가 사람별로 막대 색을 나눌 때 쓴다(계정이 지워졌으면 0과 빈 이름).
+            'createdById': event.created_by_id or 0, 'createdBy': _name(event.created_by),
             'updated': event.updated_at.isoformat() if event.updated_at else ''}
 
 
@@ -166,7 +168,7 @@ def state(request):
         raise Refused('기간이 올바르지 않습니다.')
     calendars = list(_calendars(user).select_related('owner', 'owner__profile').prefetch_related('members', 'members__profile').order_by('name', 'id'))
     events = SharedEvent.objects.filter(calendar__in=calendars, deleted_at__isnull=True, start_date__lte=end, end_date__gte=start) \
-        .select_related('updated_by', 'updated_by__profile').order_by('start_date', 'start_time', 'id')
+        .select_related('updated_by', 'updated_by__profile', 'created_by', 'created_by__profile').order_by('start_date', 'start_time', 'id')
     return {'user': _person(user), 'calendars': [_calendar_row(c, user) for c in calendars], 'events': [_event_row(e) for e in events]}
 
 
@@ -289,7 +291,7 @@ def _event_fields(data, user):
 
 
 def _event(user, pk):
-    event = SharedEvent.objects.select_related('updated_by', 'updated_by__profile').filter(
+    event = SharedEvent.objects.select_related('updated_by', 'updated_by__profile', 'created_by', 'created_by__profile').filter(
         pk=pk, deleted_at__isnull=True, calendar__in=_calendars(user)).first()
     if event is None:
         raise Refused('일정을 찾을 수 없습니다. 다른 사람이 지웠을 수 있습니다.', 404)

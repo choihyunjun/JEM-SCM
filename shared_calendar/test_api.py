@@ -184,6 +184,15 @@ class SharedCalendarApiTests(TestCase):
         self.assertEqual(self.call('kim', 'POST', f"events/{made['id']}/", self.event(calendar, status='끝', revision=3)).status_code, 400)
         self.assertEqual(self.call('kim', 'POST', 'events/', self.event(calendar, status='doing')).json()['event']['status'], 'doing')
 
+    def test_each_event_names_who_first_put_it_in(self):
+        calendar = self.make_calendar()
+        made = self.call('lee', 'POST', 'events/', self.event(calendar)).json()['event']
+        self.assertEqual((made['createdById'], made['createdBy']), (self.lee.id, '이과장'))
+        self.call('kim', 'POST', f"events/{made['id']}/", self.event(calendar, title='고객 감사(변경)', revision=1))
+        seen = self.state('kim')['events'][0]
+        # 다른 사람이 고쳐도 처음 넣은 사람은 그대로이고, 마지막에 고친 사람은 따로 나온다.
+        self.assertEqual((seen['createdById'], seen['createdBy'], seen['updatedBy']), (self.lee.id, '이과장', '김대리'))
+
     def test_bad_event_values_are_refused(self):
         calendar = self.make_calendar()
         for bad in ({'title': ''}, {'start': '2026-12-12', 'end': '2026-12-11'}, {'start': '12/10'}, {'endTime': '10:00'},
