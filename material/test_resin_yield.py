@@ -157,7 +157,7 @@ class ReportTests(TestCase):
                          [7, 'PC', 1010, round(pc['good_kg'], 2), None, None, 0, round(pc['runner_kg'] * 0.8, 2), None,
                           round(round(pc['good_kg'], 2) + round(pc['runner_kg'] * 0.8, 2), 2), round(pc['runner_kg'] * 0.8, 2)])
         self.assertEqual((ws['L5'].value, ws['L7'].value, ws['A9'].value, ws['K9'].value),
-                         ('(10/1~10/31)', 'O', '합   계', ws['K7'].value))
+                         ('(10/1~10/31)', 'O', '합  계', ws['K7'].value))
         others = wb['월별파지집계 (비보고용)']
         self.assertEqual([others.cell(r, 2).value for r in range(6, 13)], ['ABS', 'PA46', 'PA6', 'PA66', 'PBT', 'POM', 'PMMA'])
         self.assertFalse([c for sheet in wb for row in sheet.iter_rows() for c in row if str(c.value or '').startswith('=')])
