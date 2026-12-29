@@ -15,8 +15,33 @@
         <form method="get" class="d-flex align-items-center gap-2">
             <input type="month" name="month" value="{{ month }}" class="ry-ctl" onchange="this.form.submit()" aria-label="조회 월">
             <a href="?month={{ month }}&refresh=1" class="ry-ctl" title="ERP 생산실적을 지금 다시 조회합니다"><i class="bi bi-arrow-clockwise"></i>다시 조회</a>
-            <a href="{% url 'material:resin_yield_excel' %}?month={{ month }}" class="ry-ctl ry-primary"><i class="bi bi-download"></i>엑셀 다운로드</a>
+            <button type="button" class="ry-ctl ry-primary" data-bs-toggle="modal" data-bs-target="#ryExcel"><i class="bi bi-download"></i>엑셀 다운로드</button>
         </form>
+    </div>
+
+    <style>
+        #ryExcel .modal-dialog { max-width: 440px; }
+        #ryExcel .modal-title { font-size: 1rem; font-weight: 700; }
+        #ryExcel .pick { display: block; padding: 14px 16px; border: 1px solid #cbd5e1; border-radius: 8px; color: var(--ry-ink); text-decoration: none; }
+        #ryExcel .pick + .pick { margin-top: 10px; }
+        #ryExcel .pick:hover, #ryExcel .pick:focus-visible { border-color: var(--ry-brand); background: var(--ry-soft); }
+        #ryExcel .pick b { display: block; font-size: .95rem; } #ryExcel .pick span { font-size: .8rem; color: var(--ry-muted); }
+        #ryExcel .out { margin: 12px 0 0; font-size: .8rem; color: var(--ry-muted); }
+    </style>
+    <div class="modal fade" id="ryExcel" tabindex="-1" aria-labelledby="ryExcelTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="ryExcelTitle">{{ year }}년 {{ mon }}월 엑셀 다운로드</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+                </div>
+                <div class="modal-body">
+                    <a class="pick" href="{% url 'material:resin_yield_excel' %}?month={{ month }}"><b>사내용</b><span>품번·재질·원재료별 전체 자료</span></a>
+                    <a class="pick" href="{% url 'material:resin_yield_excel' %}?month={{ month }}&amp;kind=share"><b>전개용</b><span>평광 제공 양식 · 불량·파지 비움, 런너 80%</span></a>
+                    {% if share_left_out %}<p class="out">전개용에서 빠지는 재질: {% for g in share_left_out %}{{ g.key }} {{ g.total_kg|kg }} kg{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+                </div>
+            </div>
+        </div>
     </div>
 
     {% if report.error %}
@@ -295,6 +320,11 @@
         tb.classList.toggle('open');
         tb.querySelector('tr.detail').classList.toggle('d-none');
     }
+
+    // 엑셀을 고르면 창을 닫는다 (내려받기는 그대로 진행)
+    document.querySelectorAll('#ryExcel .pick').forEach(link => link.addEventListener('click', () => {
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('ryExcel')).hide();
+    }));
 
     // 검색 칸은 탭마다 있으므로 화면 전체에서 받는다
     root.addEventListener('input', e => {

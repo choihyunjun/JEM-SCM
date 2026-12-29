@@ -12,6 +12,7 @@ from django.utils import timezone
 from orders.models import Part
 from .models import BOMItem, MaterialTransaction, MoldingMaster, Product, ResinType, Warehouse
 from .resin_yield import build_report, parse_scrap, resin_yield, resin_yield_excel
+from .resin_yield_share import OTHERS, REPORTED, share_rows
 
 
 def erp_rows(*rows):
@@ -140,6 +141,37 @@ class ReportTests(TestCase):
         self.assertEqual((ws['A1'].value, ws['B4'].value), ('생산품목별 원단위 중량 관리기준 자료 (2026년 10월)', 'P-1'))
         self.assertIn('[ 수지별 소계 ]', [ws.cell(r, 1).value for r in range(1, ws.max_row + 1)])
         self.assertEqual((wb['재질별 집계']['B5'].value, wb['재질별 집계']['E4'].value), ('M/B', '①양품중량'))
+
+    def test_share_excel_blanks_defects_and_cuts_runner(self):
+        request = RequestFactory().get('/', {'month': '2026-10', 'kind': 'share'})
+        request.user = User.objects.create(username='ry-share', is_superuser=True)
+        with patch('material.resin_yield.call_erp_api', return_value=erp_rows(('M311', 'P-1', 1000, 10, '00100'))):
+            response = resin_yield_excel(request)
+            report = build_report(2026, 10)
+            page = resin_yield(request).content.decode()
+        wb = openpyxl.load_workbook(BytesIO(response.content))
+        self.assertEqual(wb.sheetnames, ['월별파지집계 (보고용)', '월별파지집계 (비보고용)'])
+        ws = wb['월별파지집계 (보고용)']
+        pc = next(g for g in report['by_resin'] if g['key'] == 'PC')
+        self.assertEqual([ws.cell(7, c).value for c in range(1, 12)],
+                         [7, 'PC', 1010, round(pc['good_kg'], 2), None, None, 0, round(pc['runner_kg'] * 0.8, 2), None,
+                          round(round(pc['good_kg'], 2) + round(pc['runner_kg'] * 0.8, 2), 2), round(pc['runner_kg'] * 0.8, 2)])
+        self.assertEqual((ws['L5'].value, ws['L7'].value, ws['A9'].value, ws['K9'].value),
+                         ('(10/1~10/31)', 'O', '합   계', ws['K7'].value))
+        others = wb['월별파지집계 (비보고용)']
+        self.assertEqual([others.cell(r, 2).value for r in range(6, 13)], ['ABS', 'PA46', 'PA6', 'PA66', 'PBT', 'POM', 'PMMA'])
+        self.assertFalse([c for sheet in wb for row in sheet.iter_rows() for c in row if str(c.value or '').startswith('=')])
+        self.assertIn('kind=share', page)
+        self.assertIn('전개용에서 빠지는 재질: M/B', page)
+
+    def test_share_rows_match_the_given_september_file(self):
+        inner = {'PP': (610150, 565.7274, 1132.5516625), 'PC': (32877, 91.62848, 54.413515), 'PC+ABS': (58866, 551.68678, 177.282025),
+                 'PA46': (187769, 9305.5923, 1162.99), 'PBT': (7402833, 14136.6685, 4956.4399775)}
+        report = {'by_resin': [{'key': k, 'produced': p, 'good_kg': g, 'runner_kg': r} for k, (p, g, r) in inner.items()]}
+        self.assertEqual(share_rows(report, REPORTED), [(5, 'PP', 610150, 565.73, 906.04), (7, 'PC', 32877, 91.63, 43.53),
+                                                        (8, 'PC+ABS', 58866, 551.69, 141.83)])
+        others = {row[1]: row[2:] for row in share_rows(report, OTHERS)}
+        self.assertEqual((others['PA46'], others['PBT'], others['ABS']), ((187769, 9305.59, 0), (7402833, 14136.67, 3965.15), (0, 0, 0)))
 
     def test_month_without_production_still_renders(self):
         # 2026-11-02 운영 500: 실적 0건인 달은 합계 칸이 비어 숫자 필터가 '' 를 받았다

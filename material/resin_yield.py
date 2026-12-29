@@ -30,6 +30,7 @@ from django.utils import timezone
 from orders.decorators import wms_permission_required
 from .erp_api import call_erp_api, fetch_erp_bom
 from .models import BOMItem, MaterialTransaction, MoldingMaster, ResinType
+from .resin_yield_share import build_share_workbook, left_out
 
 WR_API = '/apiproxy/api20A03S00901'
 CACHE_SECONDS = 30 * 60
@@ -369,11 +370,13 @@ def resin_yield(request):
         'report': report, 'month': f'{year}-{month:02d}', 'year': year, 'mon': month,
         'resins': sorted({r['resin'] for r in report.get('lines', [])}),
         'issue_count': sum(len(report.get(k, [])) for k in ('issues', 'unregistered', 'unclassified')),
+        'share_left_out': left_out(report),
     })
 
 
 @wms_permission_required('can_portal_molding')
 def resin_yield_excel(request):
+    """엑셀 내려받기. kind=share면 업체에 주는 전개용 양식, 아니면 사내용."""
     from .resin_yield_excel import build_workbook
 
     year, month = _month_param(request)
@@ -382,8 +385,13 @@ def resin_yield_excel(request):
         return HttpResponse(f"ERP 생산실적 조회 실패: {report['error']}", status=502,
                             content_type='text/plain; charset=utf-8')
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    filename = f'원단위 중량 관리기준 ({year}년 {month}월).xlsx'
+    if request.GET.get('kind') == 'share':
+        profile = getattr(request.user, 'profile', None)
+        author = getattr(profile, 'display_name', '') or request.user.get_full_name() or request.user.username
+        filename, workbook = f'{year}년 {month}월 스크랩 중량 (평광제공용).xlsx', build_share_workbook(report, year, month, author)
+    else:
+        filename, workbook = f'원단위 중량 관리기준 ({year}년 {month}월).xlsx', build_workbook(report, year, month)
     from urllib.parse import quote
     response['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(filename)}"
-    build_workbook(report, year, month).save(response)
+    workbook.save(response)
     return response
