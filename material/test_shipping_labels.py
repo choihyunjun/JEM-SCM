@@ -74,6 +74,17 @@ class ShippingLabelTests(TestCase):
                          ('EKC28-K0141', 'LIF 61M MOVING PLATE', 2000, '20261124', '0001'))
         self.assertTrue(first['barcode']['bars'])
 
+    def test_customer_part_no_is_printed_beside_ours_but_stays_out_of_the_barcode(self):
+        self.items.append(CustomerShipItem.objects.create(customer_part_no='CKC14-30008', part_no='5061-0239',
+                                                          part_name='30F JOINT CAP', box_qty=8000, sort_order=40))
+        self.add('5061-0239', 8000, 1)
+        self.add('EKC28-K0141', 2000, 2)                                         # 두 품번이 같으면 한 번만
+        labels = day_labels(DAY, self.items)
+        self.assertEqual(self.texts(labels), [['P5061-0239Q8000S20261124B0001'], ['PEKC28-K0141Q2000S20261124B0001']])
+        page = self.client.get(self.url, {'date': DAY.isoformat()}).content.decode()
+        self.assertIn('<div class="value">5061-0239 / CKC14-30008</div>', page)
+        self.assertIn('<div class="value">EKC28-K0141</div>', page)
+
     def test_part_filled_box_prints_the_quantity_on_the_list_not_the_box_quantity(self):
         self.add('RKC02-11185', 900, 1)                                          # 샘플: 2,000개 박스에 900개만
         self.add('EKC28-K0141', 4500, 2)                                         # 2,000 + 2,000 + 500

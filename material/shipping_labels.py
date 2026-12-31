@@ -91,7 +91,9 @@ def line_labels(line):
         if line['loose'] and number == len(serials) - 1 and len(serials) == line['boxes']:
             quantity = line['loose']
         text = label_text(row.part_no, quantity, line['lot_text'], serial)
+        # 고객 품번은 글자로만 함께 찍는다(두 품번이 다를 때만). 바코드에는 진영 품번만 들어간다.
         label = {'part_no': row.part_no, 'part_name': item.part_name, 'quantity': quantity,
+                 'customer_part_no': item.customer_part_no if item.customer_part_no != row.part_no else '',
                  'lot_text': line['lot_text'], 'serial': f'{serial:04d}', 'text': text, 'number': serial,
                  'issued': serial in line['issued'],
                  'part_filled': quantity != item.box_qty, 'barcode': None, 'problem': ''}

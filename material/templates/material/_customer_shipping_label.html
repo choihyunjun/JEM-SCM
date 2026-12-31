@@ -1,5 +1,5 @@
 {% load humanize %}<div class="label slot-{{ slot }} {% if not label.issued %}draft{% endif %}">
-    <div class="line"><div class="head">P/NO</div><div class="value">{{ label.part_no }}</div></div>
+    <div class="line"><div class="head">P/NO</div><div class="value">{{ label.part_no }}{% if label.customer_part_no %} / {{ label.customer_part_no }}{% endif %}</div></div>
     <div class="line"><div class="head">품명</div><div class="value name">{{ label.part_name }}</div></div>
     <div class="line"><div class="head">QTY</div><div class="value">{{ label.quantity|intcomma }}</div></div>
     <div class="line"><div class="head small">LOT NO</div><div class="value">{{ label.lot_text }}</div><div class="serial">{{ label.serial }}</div></div>
